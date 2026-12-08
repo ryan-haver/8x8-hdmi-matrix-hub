@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:orei:multi-matrix:registry:v1",
+  "title": "OREI multi-matrix registry v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "installation_id",
+    "devices",
+    "default_device_id",
+    "legacy_aliases",
+    "migration"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "installation_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      },
+      "uniqueItems": true
+    },
+    "default_device_id": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/identifier"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "legacy_aliases": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/legacyAlias"
+      },
+      "uniqueItems": true
+    },
+    "migration": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/migrationMarker"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}(?![\\s\\S])"
+    },
+    "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "evidence_id"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "operator",
+            "verified_hardware"
+          ]
+        },
+        "evidence_id": {
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device_id",
+        "model_id",
+        "lifecycle",
+        "binding"
+      ],
+      "properties": {
+        "device_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "model_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "lifecycle": {
+          "enum": [
+            "registered",
+            "tombstoned"
+          ]
+        },
+        "binding": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/binding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "lifecycle": {
+            "const": "tombstoned"
+          }
+        },
+        "required": [
+          "lifecycle"
+        ]
+      },
+      "then": {
+        "properties": {
+          "binding": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "legacyAlias": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "namespace",
+        "external_id",
+        "device_id",
+        "target_id"
+      ],
+      "properties": {
+        "namespace": {
+          "enum": [
+            "profiles",
+            "scenes",
+            "macros",
+            "shortcuts",
+            "triggers",
+            "unfolded_circle",
+            "home_assistant"
+          ]
+        },
+        "external_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "device_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "target_id": {
+          "$ref": "#/$defs/identifier"
+        }
+      }
+    },
+    "migrationMarker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation_id",
+        "source_digest"
+      ],
+      "properties": {
+        "generation_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "source_digest": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    }
+  }
+}
