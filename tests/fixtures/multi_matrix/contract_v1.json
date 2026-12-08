@@ -84,7 +84,7 @@
       "projection": {
         "schema_version": 1,
         "installation_id": "install-a",
-        "policy_revision": "policy-1",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
         "devices": [
           {
             "device_id": "matrix-a",
@@ -142,7 +142,7 @@
         ]
       },
       "expected": {
-        "revision": "5001ee6d888a4553f1f770755d4dd9df644d0d6a41af5e65375358cf712cae28"
+        "revision": "58af6f2da0a0e16190395f3bf5b82faf109692569adcb22aaf0166227daece51"
       }
     },
     {
@@ -151,7 +151,7 @@
       "projection": {
         "schema_version": 1,
         "installation_id": "install-a",
-        "policy_revision": "policy-1",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
         "devices": [
           {
             "device_id": "matrix-b",
@@ -216,7 +216,7 @@
       },
       "expected": {
         "same_revision_as": "topology_baseline",
-        "revision": "5001ee6d888a4553f1f770755d4dd9df644d0d6a41af5e65375358cf712cae28"
+        "revision": "58af6f2da0a0e16190395f3bf5b82faf109692569adcb22aaf0166227daece51"
       }
     },
     {
@@ -225,7 +225,7 @@
       "projection": {
         "schema_version": 1,
         "installation_id": "install-a",
-        "policy_revision": "policy-1",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
         "devices": [
           {
             "device_id": "matrix-a",
@@ -284,7 +284,7 @@
       },
       "expected": {
         "different_revision_from": "topology_baseline",
-        "revision": "4d6b79fd9ad523ce5d6ed3fd468f2b73c0035d098075c5e6e50ecb1b7a05e11a"
+        "revision": "fb0560582c83b4cb455f55b0ed531d33fce120724bed65dbf961292923648a49"
       }
     },
     {
@@ -293,7 +293,7 @@
       "projection": {
         "schema_version": 1,
         "installation_id": "install-a",
-        "policy_revision": "policy-1",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
         "devices": [
           {
             "device_id": "matrix-a",
