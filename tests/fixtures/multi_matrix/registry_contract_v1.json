@@ -49,11 +49,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -109,11 +115,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -166,11 +178,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -223,11 +241,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -289,15 +313,24 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "scenes",
-          "target_id": "scene-7b"
+          "target_id": "scene-7b",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-b"
         }
       ],
       "expected": {
@@ -353,11 +386,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -413,11 +452,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -473,11 +518,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -539,15 +590,24 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "scenes",
-          "target_id": "scene-7b"
+          "target_id": "scene-7b",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-b"
         }
       ],
       "expected": {
@@ -603,11 +663,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -663,11 +729,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -723,11 +795,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -783,11 +861,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -843,11 +927,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -903,11 +993,17 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
@@ -963,15 +1059,642 @@
       "targets": [
         {
           "namespace": "scenes",
-          "target_id": "scene-7"
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         },
         {
           "namespace": "shortcuts",
-          "target_id": "shortcut-09"
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
         }
       ],
       "expected": {
         "schema_valid": false,
+        "semantic_error": null
+      }
+    },
+    {
+      "id": "alias_target_owned_by_other_device",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7b"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          },
+          {
+            "namespace": "scenes",
+            "external_id": "scene_old.7",
+            "device_id": "matrix-b",
+            "target_id": "scene-7b"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7b",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-b"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "alias_target_device_mismatch"
+      }
+    },
+    {
+      "id": "tombstoned_alias_cannot_bind_replacement_target",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "tombstoned",
+            "binding": null
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-b",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7b"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7b",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-b"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "alias_target_device_mismatch"
+      }
+    },
+    {
+      "id": "one_target_cannot_have_two_alias_owners",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          },
+          {
+            "namespace": "scenes",
+            "external_id": "scene_old.7",
+            "device_id": "matrix-b",
+            "target_id": "scene-7"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7b",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-b"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "alias_target_device_mismatch"
+      }
+    },
+    {
+      "id": "global_target_ineligible_for_legacy_alias",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": null
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "alias_target_device_mismatch"
+      }
+    },
+    {
+      "id": "matching_target_id_in_foreign_installation",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-b",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "unknown_alias_target"
+      }
+    },
+    {
+      "id": "matching_target_id_in_old_generation",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-0",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "unknown_alias_target"
+      }
+    },
+    {
+      "id": "owner_pass_precedes_missing_target_pass",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "missing-scene"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-absent",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "unknown_alias_device"
+      }
+    },
+    {
+      "id": "target_scope_pass_precedes_owner_match_pass",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": {
+          "generation_id": "generation-1",
+          "source_digest": "88302d59e0787b18244957d58a6e308b52299b4746787c5a6a0592f8f0cc2ece"
+        }
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": "generation-1",
+          "device_id": "matrix-b"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": "generation-0",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
+        "semantic_error": "unknown_alias_target"
+      }
+    },
+    {
+      "id": "starting_registry_resolves_same_scope_target",
+      "registry": {
+        "schema_version": 1,
+        "installation_id": "bench-a",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "bk808",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "verified_hardware",
+              "evidence_id": "evidence-a"
+            }
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "bk404",
+            "lifecycle": "registered",
+            "binding": {
+              "kind": "operator",
+              "evidence_id": "binding-b"
+            }
+          }
+        ],
+        "default_device_id": "matrix-a",
+        "legacy_aliases": [
+          {
+            "namespace": "scenes",
+            "external_id": "Scene_OLD.7",
+            "device_id": "matrix-a",
+            "target_id": "scene-7"
+          },
+          {
+            "namespace": "shortcuts",
+            "external_id": "user.AB09",
+            "device_id": "matrix-a",
+            "target_id": "shortcut-09"
+          }
+        ],
+        "migration": null
+      },
+      "targets": [
+        {
+          "namespace": "scenes",
+          "target_id": "scene-7",
+          "installation_id": "bench-a",
+          "generation_id": null,
+          "device_id": "matrix-a"
+        },
+        {
+          "namespace": "shortcuts",
+          "target_id": "shortcut-09",
+          "installation_id": "bench-a",
+          "generation_id": null,
+          "device_id": "matrix-a"
+        }
+      ],
+      "expected": {
+        "schema_valid": true,
         "semantic_error": null
       }
     }

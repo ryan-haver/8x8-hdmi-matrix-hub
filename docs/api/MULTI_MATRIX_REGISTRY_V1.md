@@ -12,20 +12,25 @@ Retirement retains the device ID and model as a `tombstoned` record, clears any 
 
 ### Defaults and aliases
 
-A non-null default must name a device in this installation, including a tombstone when preserving a retired default. Null records that no default is configured. A valid bound and available default resolves to its persisted identity, subject to all later command guards. A tombstone returns `default_device_tombstoned`. A missing default returns `default_device_unavailable`. A registered default with absent or unverified binding returns `binding_unverified`, and a known bound default observed offline returns `default_device_unavailable`. Never choose another device on any of these failures.
+A non-null default must name a device in this installation, including a tombstone when preserving a retired default. Null records that no default is configured. A valid bound and available default resolves to its persisted identity, subject to all later command guards. A tombstone returns `default_device_tombstoned`. A null default returns `default_device_unavailable`. A registered default with absent or unverified binding returns `binding_unverified`, and a known bound default observed offline returns `default_device_unavailable`. Never choose another device on any of these failures.
 
-Legacy aliases use a namespace, an exact `external_id`, the owning `device_id`, and a stable `target_id` in that namespace's collection. Preserve the original external string without folding case, removing punctuation, applying the new ID grammar, or recoding it into a topology ID. The registry maps an existing client ID to a target, while that client's existing ID and route contract remain intact. The alias target must exist in the same installation's atomic generation. A foreign installation, unknown owner, conflicting alias, or missing target prevents publication. Existing globally unscoped legacy calls use only the configured default under the same authority and binding checks.
+Legacy aliases use a namespace, an exact `external_id`, the owning `device_id`, and a stable `target_id` in that namespace's collection. Preserve the original external string without folding case, removing punctuation, applying the new ID grammar, or recoding it into a topology ID. The registry maps an existing client ID to a target, while that client's existing ID and route contract remain intact. Resolve the target by namespace and ID against the same installation and committed generation. Each eligible target has exactly one owning device in the registry, and that device must equal the alias's device ID. Legacy aliases cannot reference global or shared multi-device targets. An alias retains its tombstoned owner for error reporting and cannot reference a replacement device's target. Aliased calls check the alias device's lifecycle, binding, and authority. They never fall through to the default or another device. Legacy calls without an alias or explicit device continue to use only the configured default.
 
 ### Validation layers
 
 The JSON Schema validates closed object shape, version, lexical formats and tombstone binding rules. The registry loader then checks uniqueness of device IDs, active binding evidence and namespace/external-ID pairs, validates all local references, and validates alias targets against the same generation of versioned data. Exact repeated objects are also rejected by schema where the array uses unique items.
 
-Validate semantic errors in this order for deterministic failures in the fixture examples.
+Validate each semantic rule across the entire registry before proceeding to the next rule. Report the first failing rule in this order, independent of the order of the records.
 
-1. Duplicate device ID (`duplicate_device_id`) or binding evidence (`duplicate_binding_evidence`).
-2. Default points outside the registry (`unknown_default_device`).
-3. Duplicate alias key (`duplicate_legacy_alias`).
-4. Alias owner not in this registry (`unknown_alias_device`) or alias target absent from the same installation and generation (`unknown_alias_target`).
+1. Duplicate device ID (`duplicate_device_id`).
+2. Duplicate active binding evidence (`duplicate_binding_evidence`).
+3. Default points outside the registry (`unknown_default_device`).
+4. Duplicate alias key (`duplicate_legacy_alias`).
+5. Alias owner not in this registry (`unknown_alias_device`).
+6. Alias target fails to resolve to one record in the same installation and committed generation (`unknown_alias_target`). A target in another installation or generation does not satisfy this lookup.
+7. Resolved target has no single owner or its owner differs from the alias device (`alias_target_device_mismatch`).
+
+Target ownership and scope come from the validated catalog of the candidate or active generation. Alias fields cannot supply or override those facts.
 
 A schema or semantic error prevents startup writes for the affected installation. Its existing committed generation, original default and data remain available for recovery. Missing or ambiguous bindings on one affected device do not revoke independent verified devices. Unknown versions are never downgraded or overwritten.
 
@@ -39,4 +44,4 @@ Reuse the existing [versioned persistence](../../src/hub/persistence/migrations.
 4. After a crash before activation, the old generation remains authoritative, including if staging was written or unavailable. Quarantine or safely reconcile temporary state by positive evidence. After a crash or acknowledgement loss following activation, recover the committed marker, return the same generation on replay of the same source digest and preserve every allocated ID and alias. Changed source or an inconsistent marker holds for reconciliation rather than allocating new IDs or mixing generations.
 5. Revalidate the current binding, authority and relevant journal before allowing device sends. Migration and recovery themselves issue zero device sends. Physical verification and later release evidence remain separate.
 
-The fixture has structural and semantic registry cases, default resolution cases, a canonical synthetic source manifest and migration event cases. It contains no device addresses, raw credentials or production payloads. It treats revision references in the manifest as fictional version tokens. Exact independent review is required before this candidate becomes an authoritative interface or unblocks P2.
+The fixture has structural and semantic registry cases, default resolution cases, a canonical synthetic source manifest and migration event cases. Each registry case includes the target catalog for validation. A target descriptor has `namespace`, `target_id`, `installation_id`, `generation_id` and `device_id`. A null generation denotes the starting registry with no migration marker. A null device denotes a target with no single owner. The fixture contains no device addresses, raw credentials or production payloads. It treats revision references in the manifest as fictional version tokens. Exact independent review is required before this candidate becomes an authoritative interface or unblocks P2.
