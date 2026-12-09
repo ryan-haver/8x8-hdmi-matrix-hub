@@ -30,3 +30,4 @@ docs/validation/runs/software-waves/** -text
 
 # Preserve original synthetic diagnostic bytes (not accepted feature evidence).
 docs/validation/runs/software-waves/SW-SEC-DATA-02-C1/*.json -text
+tests/fixtures/multi_matrix/registry_contract_v1.json text eol=lf
