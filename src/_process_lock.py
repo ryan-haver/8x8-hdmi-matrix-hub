@@ -16,13 +16,23 @@ Usage::
     lock.acquire()          # raises ProcessLockError if another process holds it
     ...
     lock.release()          # optional; process exit releases it too
+
+With ``confinement=`` (an open :class:`_file_io.ConfinedStorage`), ``path`` is a
+member path relative to that capability's bound root. The lock file is then
+created, opened, checked (regular, one link, not a link or reparse point,
+before it is truncated), compared and removed only through the capability, and
+the lock must be released before the capability is closed. Without the keyword
+nothing changes.
 """
 from __future__ import annotations
 
 import os
 import sys
 from pathlib import Path
-from typing import IO
+from typing import IO, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from _file_io import ConfinedStorage
 
 if sys.platform == "win32":
     import msvcrt
@@ -96,8 +106,16 @@ class ProcessLock:
     # Bounded retries for the POSIX unlink race (see acquire()).
     _MAX_ATTEMPTS = 10
 
-    def __init__(self, path: Path | str) -> None:
-        self.path = Path(path)
+    def __init__(self, path: Path | str, *, confinement: ConfinedStorage | None = None) -> None:
+        self._confinement = confinement
+        self._member: tuple[str, ...] = ()
+        if confinement is None:
+            self.path = Path(path)
+        else:
+            from _file_io import member_parts
+
+            self._member = member_parts(path)  # a strictly contained relative member
+            self.path = confinement.display(self._member)  # for messages only
         self._file: IO[bytes] | None = None
 
     @property
@@ -112,15 +130,21 @@ class ProcessLock:
         """
         if self._file is not None:
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self._confinement is None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+        else:
+            self._confinement.makedirs(self._member[:-1])
         for _ in range(self._MAX_ATTEMPTS):
             # No O_TRUNC: truncating before we own the lock would wipe the
             # current holder's PID.
-            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+            if self._confinement is None:
+                fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
+            else:
+                fd = self._confinement.open_file(self._member, "lock")  # verified before any write
             f = os.fdopen(fd, "r+b", buffering=0)
             try:
                 if not _try_lock(f):
-                    raise ProcessLockError(self.path, read_holder_pid(self.path))
+                    raise ProcessLockError(self.path, self._holder_pid(f))
                 if not self._still_linked(f):
                     # POSIX: the previous holder unlinked the file between our
                     # open() and flock(); we locked an orphaned inode. Retry.
@@ -138,20 +162,61 @@ class ProcessLock:
             return
         raise OSError(f"Lock file {self.path} kept being replaced while acquiring it")
 
+    def _holder_pid(self, f: IO[bytes]) -> int | None:
+        if self._confinement is None:
+            return read_holder_pid(self.path)
+        try:
+            f.seek(0)
+            return int(f.read(64).decode("ascii", "replace").strip())
+        except (OSError, ValueError):
+            return None
+
     def _still_linked(self, f: IO[bytes]) -> bool:
         if sys.platform == "win32":
             return True  # an open file cannot be deleted on Windows
         try:
-            st_path = os.stat(self.path)
+            if self._confinement is None:
+                st_path = os.stat(self.path)
+            else:
+                st_path = self._confinement.lstat(self._member)
+                if st_path is None:
+                    return False
         except FileNotFoundError:
             return False
         st_fd = os.fstat(f.fileno())
         return (st_path.st_dev, st_path.st_ino) == (st_fd.st_dev, st_fd.st_ino)
 
+    def _remove_confined(self, identity: tuple[int, int]) -> None:
+        """Remove the lock file only if it is still the one this lock opened."""
+        from _file_io import ConfinementError
+
+        assert self._confinement is not None
+        try:
+            self._confinement.unlink(self._member, expect=identity)
+        except (FileNotFoundError, PermissionError, ConfinementError):
+            # PermissionError (Windows): another process has it open and may be
+            # about to lock it. ConfinementError: it is no longer ours.
+            pass
+
     def release(self) -> None:
         """Release the lock and remove the lock file. Idempotent."""
         f, self._file = self._file, None
         if f is None:
+            return
+        if self._confinement is not None:
+            st = os.fstat(f.fileno())
+            identity = (st.st_dev, st.st_ino)
+            try:
+                if sys.platform != "win32":
+                    self._remove_confined(identity)  # while still holding the lock
+                try:
+                    _unlock(f)
+                except OSError:
+                    pass
+            finally:
+                f.close()
+            if sys.platform == "win32":
+                self._remove_confined(identity)
             return
         try:
             if sys.platform != "win32":

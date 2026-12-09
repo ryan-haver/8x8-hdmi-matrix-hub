@@ -1,0 +1,741 @@
+{
+  "contract_version": 1,
+  "identity": [
+    {
+      "id": "verified_endpoint_move",
+      "input": {
+        "installation_id": "install-a",
+        "existing_device_id": "matrix-a",
+        "binding_evidence": "verified_unique_hardware",
+        "change": "endpoint_move"
+      },
+      "expected": {
+        "decision": "same_identity_after_revalidation",
+        "device_id": "matrix-a"
+      }
+    },
+    {
+      "id": "matching_address_and_model_only",
+      "input": {
+        "installation_id": "install-a",
+        "existing_device_id": "matrix-a",
+        "binding_evidence": "matching_address_and_model",
+        "change": "rebind"
+      },
+      "expected": {
+        "decision": "binding_unverified",
+        "device_id": null
+      }
+    },
+    {
+      "id": "repeated_port_numbers",
+      "input": {
+        "installation_id": "install-a",
+        "left": {
+          "device_id": "matrix-a",
+          "port_id": "in-1",
+          "number": 1
+        },
+        "right": {
+          "device_id": "matrix-b",
+          "port_id": "in-1",
+          "number": 1
+        }
+      },
+      "expected": {
+        "same_port": false
+      }
+    },
+    {
+      "id": "missing_default_has_no_fallback",
+      "input": {
+        "installation_id": "install-a",
+        "default_device_id": "matrix-a",
+        "default_state": "unavailable",
+        "available_device_ids": [
+          "matrix-b"
+        ]
+      },
+      "expected": {
+        "decision": "default_device_unavailable",
+        "device_id": null
+      }
+    },
+    {
+      "id": "tombstoned_default_has_no_fallback",
+      "input": {
+        "installation_id": "install-a",
+        "default_device_id": "matrix-a",
+        "default_state": "tombstoned",
+        "available_device_ids": [
+          "matrix-b"
+        ]
+      },
+      "expected": {
+        "decision": "default_device_tombstoned",
+        "device_id": null
+      }
+    }
+  ],
+  "revisions": [
+    {
+      "id": "topology_baseline",
+      "kind": "topology",
+      "projection": {
+        "schema_version": 1,
+        "installation_id": "install-a",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "audio": true,
+              "cec": false
+            },
+            "ports": [
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              },
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              }
+            ]
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "cec": false,
+              "audio": false
+            },
+            "ports": [
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              },
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              }
+            ]
+          }
+        ],
+        "connections": [
+          {
+            "connection_id": "trunk-a",
+            "from": {
+              "device_id": "matrix-a",
+              "port_id": "out-1"
+            },
+            "to": {
+              "device_id": "matrix-b",
+              "port_id": "in-1"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "revision": "58af6f2da0a0e16190395f3bf5b82faf109692569adcb22aaf0166227daece51"
+      }
+    },
+    {
+      "id": "observation_and_collection_order",
+      "kind": "topology",
+      "projection": {
+        "schema_version": 1,
+        "installation_id": "install-a",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
+        "devices": [
+          {
+            "device_id": "matrix-b",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "cec": false,
+              "audio": false
+            },
+            "ports": [
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              },
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              }
+            ]
+          },
+          {
+            "device_id": "matrix-a",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "audio": true,
+              "cec": false
+            },
+            "ports": [
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              },
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              }
+            ]
+          }
+        ],
+        "connections": [
+          {
+            "connection_id": "trunk-a",
+            "from": {
+              "device_id": "matrix-a",
+              "port_id": "out-1"
+            },
+            "to": {
+              "device_id": "matrix-b",
+              "port_id": "in-1"
+            }
+          }
+        ]
+      },
+      "observations": {
+        "label": "renamed-matrix",
+        "endpoint_candidate": "endpoint-b",
+        "poll_sequence": 12,
+        "live_input_number": 1
+      },
+      "expected": {
+        "same_revision_as": "topology_baseline",
+        "revision": "58af6f2da0a0e16190395f3bf5b82faf109692569adcb22aaf0166227daece51"
+      }
+    },
+    {
+      "id": "verified_capability_changed",
+      "kind": "topology",
+      "projection": {
+        "schema_version": 1,
+        "installation_id": "install-a",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "audio": true,
+              "cec": false
+            },
+            "ports": [
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              },
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              }
+            ]
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "cec": true,
+              "audio": false
+            },
+            "ports": [
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              },
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              }
+            ]
+          }
+        ],
+        "connections": [
+          {
+            "connection_id": "trunk-a",
+            "from": {
+              "device_id": "matrix-a",
+              "port_id": "out-1"
+            },
+            "to": {
+              "device_id": "matrix-b",
+              "port_id": "in-1"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "different_revision_from": "topology_baseline",
+        "revision": "fb0560582c83b4cb455f55b0ed531d33fce120724bed65dbf961292923648a49"
+      }
+    },
+    {
+      "id": "missing_port_reference",
+      "kind": "topology",
+      "projection": {
+        "schema_version": 1,
+        "installation_id": "install-a",
+        "policy_revision": "cb17861032031078a1ecc67dd6f61c8bd8379cb8c955ea40059621cb5ebdff7e",
+        "devices": [
+          {
+            "device_id": "matrix-a",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "audio": true,
+              "cec": false
+            },
+            "ports": [
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              },
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              }
+            ]
+          },
+          {
+            "device_id": "matrix-b",
+            "model_id": "synthetic-1x1",
+            "capabilities": {
+              "cec": false,
+              "audio": false
+            },
+            "ports": [
+              {
+                "port_id": "in-1",
+                "direction": "input",
+                "number": 1
+              },
+              {
+                "port_id": "out-1",
+                "direction": "output",
+                "number": 1
+              }
+            ]
+          }
+        ],
+        "connections": [
+          {
+            "connection_id": "trunk-a",
+            "from": {
+              "device_id": "matrix-a",
+              "port_id": "out-1"
+            },
+            "to": {
+              "device_id": "matrix-b",
+              "port_id": "missing-in"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "error": "dangling_port_reference",
+        "revision": null
+      }
+    },
+    {
+      "id": "scene_step_order_baseline",
+      "kind": "scene",
+      "projection": {
+        "schema_version": 1,
+        "installation_id": "install-a",
+        "scope": "global",
+        "device_ids": [
+          "matrix-a",
+          "matrix-b"
+        ],
+        "dependency_ids": [
+          "dependency-z",
+          "dependency-a"
+        ],
+        "steps": [
+          {
+            "kind": "route",
+            "device_id": "matrix-a",
+            "source_port_id": "in-1",
+            "destination_port_id": "out-1"
+          },
+          {
+            "kind": "select_audio",
+            "device_id": "matrix-b",
+            "source_port_id": "in-1"
+          }
+        ]
+      },
+      "expected": {
+        "revision": "bf8ac87b640c7ed284da106a66248a2a7855e5273432a2a3f1605f71269372d1"
+      }
+    },
+    {
+      "id": "scene_step_order_changed",
+      "kind": "scene",
+      "projection": {
+        "schema_version": 1,
+        "installation_id": "install-a",
+        "scope": "global",
+        "device_ids": [
+          "matrix-a",
+          "matrix-b"
+        ],
+        "dependency_ids": [
+          "dependency-z",
+          "dependency-a"
+        ],
+        "steps": [
+          {
+            "kind": "select_audio",
+            "device_id": "matrix-b",
+            "source_port_id": "in-1"
+          },
+          {
+            "kind": "route",
+            "device_id": "matrix-a",
+            "source_port_id": "in-1",
+            "destination_port_id": "out-1"
+          }
+        ]
+      },
+      "expected": {
+        "different_revision_from": "scene_step_order_baseline",
+        "revision": "001b8e2ef5fc4b234f579e1523222135c99a7904634e926250c096ec4f1ae39b"
+      }
+    }
+  ],
+  "authority": [
+    {
+      "id": "advance_epoch_after_safe_transition",
+      "input": {
+        "current_mode": "standalone",
+        "epoch": 4,
+        "pending_can_apply": false,
+        "requested_mode": "delegated"
+      },
+      "expected": {
+        "mode": "delegated",
+        "epoch": 5,
+        "old_preview_valid": false
+      }
+    },
+    {
+      "id": "refuse_transition_while_write_can_land",
+      "input": {
+        "current_mode": "delegated",
+        "epoch": 4,
+        "pending_can_apply": true,
+        "requested_mode": "standalone"
+      },
+      "expected": {
+        "outcome": "authority_conflict",
+        "mode": "delegated",
+        "epoch": 4
+      }
+    }
+  ],
+  "receipts": [
+    {
+      "id": "local_durable_intent",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "intent_durable_before_send"
+      },
+      "expected": {
+        "outcome": "accepted",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_intent_admitted",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "one_intent_accepted"
+      },
+      "expected": {
+        "outcome": "delegated_accepted",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 1,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_observe",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "observe",
+        "observation": "one_intent_simulated"
+      },
+      "expected": {
+        "outcome": "simulated_not_applied",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 1,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_fresh_correlated_feedback",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "one_intent_fresh_correlated_application"
+      },
+      "expected": {
+        "outcome": "applied",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 1,
+        "fenced": false
+      }
+    },
+    {
+      "id": "standalone_fresh_correlated_feedback",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "one_direct_send_fresh_correlated_application"
+      },
+      "expected": {
+        "outcome": "applied",
+        "direct_device_sends": 1,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_generation_conflict",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "recipient_rejected_expected_generation"
+      },
+      "expected": {
+        "outcome": "generation_conflict",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 1,
+        "fenced": false
+      }
+    },
+    {
+      "id": "stale_hub_topology",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "preview_topology_stale_before_send"
+      },
+      "expected": {
+        "outcome": "topology_conflict",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_topology_conflict",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "recipient_rejected_topology_revision"
+      },
+      "expected": {
+        "outcome": "topology_conflict",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 1,
+        "fenced": false
+      }
+    },
+    {
+      "id": "out_of_scope_effect",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "effect_out_of_scope"
+      },
+      "expected": {
+        "outcome": "policy_rejected",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_offline",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "positive_non_send_evidence"
+      },
+      "expected": {
+        "outcome": "unreachable_before_send",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "delegated_delivery_unknown",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "one_intent_send_lost_feedback"
+      },
+      "expected": {
+        "outcome": "delivery_unknown",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 1,
+        "fenced": true
+      }
+    },
+    {
+      "id": "matching_readback_cannot_attribute",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "active",
+        "observation": "previous_send_fenced_and_fresh_state_match_without_intent_correlation"
+      },
+      "expected": {
+        "outcome": "converged_unattributed",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": true
+      }
+    },
+    {
+      "id": "pre_state_readback_keeps_fence",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "previous_send_fenced_and_fresh_pre_state_readback_only"
+      },
+      "expected": {
+        "outcome": "delivery_unknown",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": true
+      }
+    },
+    {
+      "id": "no_resume_after_restart",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "recovered_in_flight_without_settled_evidence"
+      },
+      "expected": {
+        "outcome": "delivery_unknown",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": true
+      }
+    },
+    {
+      "id": "wrong_installation",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "preview_installation_mismatch"
+      },
+      "expected": {
+        "outcome": "installation_mismatch",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "unverified_startup_mode",
+      "input": {
+        "mode": "unknown",
+        "companion_mode": null,
+        "observation": "mode_unverified"
+      },
+      "expected": {
+        "outcome": "authority_unknown",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "unverified_companion_mode",
+      "input": {
+        "mode": "delegated",
+        "companion_mode": "unknown",
+        "observation": "required_companion_mode_unverified"
+      },
+      "expected": {
+        "outcome": "authority_unknown",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "stale_epoch",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "preview_epoch_stale"
+      },
+      "expected": {
+        "outcome": "authority_conflict",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    },
+    {
+      "id": "bound_key_different_digest",
+      "input": {
+        "mode": "standalone",
+        "companion_mode": null,
+        "observation": "existing_idempotency_key_different_digest"
+      },
+      "expected": {
+        "outcome": "idempotency_conflict",
+        "direct_device_sends": 0,
+        "companion_intent_sends": 0,
+        "fenced": false
+      }
+    }
+  ],
+  "idempotency": [
+    {
+      "id": "bound_key_same_digest",
+      "input": {
+        "installation_id": "install-a",
+        "principal_id": "principal-a",
+        "idempotency_key": "key-a",
+        "stored_digest": "d5117fb81e0c8fff66a83c990c91012be3dd68e64cf92b44136169d823739d7f",
+        "submitted_digest": "d5117fb81e0c8fff66a83c990c91012be3dd68e64cf92b44136169d823739d7f",
+        "stored_receipt_id": "receipt-a"
+      },
+      "expected": {
+        "receipt_id": "receipt-a",
+        "new_sends": 0
+      }
+    }
+  ]
+}
