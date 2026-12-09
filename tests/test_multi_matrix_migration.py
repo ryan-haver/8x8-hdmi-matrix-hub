@@ -1209,6 +1209,13 @@ def _guard_path_mutations(m: pytest.MonkeyPatch, root: Path) -> list[str]:
         (tempfile, "mkstemp"): lambda a, k: False,
         (shutil, "rmtree"): lambda a, k: False,
     }
+    # The capability asks the OS whether a call supports dir_fd by function identity
+    # (``os.mkdir in os.supports_dir_fd``); a wrapper never is. Each wrapper below is
+    # given exactly the real function's membership, read from the real sets, so the
+    # capability's own check still decides and still refuses where the OS lacks it.
+    capability_sets = ("supports_dir_fd", "supports_fd", "supports_follow_symlinks")
+    capabilities = {attr: set(getattr(os, attr)) for attr in capability_sets}
+    mirrored = {attr: set(real_set) for attr, real_set in capabilities.items()}
     for (owner, name), allow in rules.items():
         real = getattr(owner, name)
 
@@ -1219,6 +1226,11 @@ def _guard_path_mutations(m: pytest.MonkeyPatch, root: Path) -> list[str]:
             return _real(*args, **kwargs)
 
         m.setattr(owner, name, wrapper)
+        for attr, real_set in capabilities.items():
+            if real in real_set:
+                mirrored[attr].add(wrapper)
+    for attr, capability in mirrored.items():
+        m.setattr(os, attr, capability)
     return violations
 
 
