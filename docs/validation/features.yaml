@@ -4799,7 +4799,7 @@ features:
   - docs/validation/evidence/software-waves/W03-CLOSEOUT-20261028/original-cors/F-API-031/2026-10-20-V2-7b07e1cb-sw_api_read_04.wildcard_origin-api.json
   - docs/validation/evidence/software-waves/W03-CLOSEOUT-20261028/original-cors/F-API-031/2026-10-20-V2-7b07e1cb-sw_api_read_04.wildcard_preflight-api.json
   findings: [SEC-02]
-  scenarios: [sw_api_read_04.configured_allowed, sw_api_read_04.configured_allowed_preflight, sw_api_read_04.configured_denied, sw_api_read_04.configured_denied_preflight, sw_api_read_04.default_denied_mutation, sw_api_read_04.default_denied_origin, sw_api_read_04.default_no_origin, sw_api_read_04.default_no_origin_preflight, sw_api_read_04.default_preflight, sw_api_read_04.default_same_origin, sw_api_read_04.wildcard_no_origin, sw_api_read_04.wildcard_origin, sw_api_read_04.wildcard_preflight]
+  scenarios: [sw_api_read_04.configured_allowed, sw_api_read_04.configured_allowed_mutation, sw_api_read_04.configured_allowed_persisted_mutation, sw_api_read_04.configured_allowed_preflight, sw_api_read_04.configured_denied, sw_api_read_04.configured_denied_mutation, sw_api_read_04.configured_denied_persisted_mutation, sw_api_read_04.configured_denied_preflight, sw_api_read_04.default_denied_mutation, sw_api_read_04.default_denied_origin, sw_api_read_04.default_no_origin, sw_api_read_04.default_no_origin_preflight, sw_api_read_04.default_preflight, sw_api_read_04.default_same_origin, sw_api_read_04.default_same_origin_mutation, sw_api_read_04.wildcard_no_origin, sw_api_read_04.wildcard_origin, sw_api_read_04.wildcard_preflight]
 - id: F-API-032
   area: api
   title: 'WebSocket /ws: welcome, status snapshot, get_status, matrix link, errors'
