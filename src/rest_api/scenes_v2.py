@@ -12,6 +12,7 @@ Scenes:
   POST   /api/v2/scenes/{scene_id}/execute — execute scene (optional passcode in body)
   GET    /api/v2/scenes/{scene_id}/history  — execution history
   POST   /api/v2/scenes/{scene_id}/validate — detect conflicts
+  POST   /api/v2/scenes/validate            — detect conflicts in an unsaved draft
   PUT    /api/v2/scenes/{scene_id}/override — set/clear override
   POST   /api/v2/scenes/{scene_id}/steps   — add step
   DELETE /api/v2/scenes/{scene_id}/steps/{index} — remove step
@@ -29,6 +30,7 @@ from typing import Any
 
 from aiohttp import web
 
+from hub.runtime.actions import catalog_changes, pin_response, run_rest_action
 from password import (
     PIN_CLEAR,
     PIN_SET,
@@ -38,6 +40,7 @@ from password import (
     requested_pin_change,
     reset_pin_lockout,
 )
+from rest_api.utils import safe_error_message
 from scene_manager import (
     STEP_TYPE_PROFILE,
     Scene,
@@ -63,47 +66,6 @@ def _get_scene_manager() -> "SceneManager":
     if _phase8_scene_manager is None:
         raise RuntimeError("Phase8 SceneManager not initialized")
     return _phase8_scene_manager
-
-
-class _PasscodeCheckedSceneManager:
-    """
-    The SceneManager as the executor sees it once the REST layer has checked
-    the passcode of ``scene_id`` (with the attempt limiter, off the event
-    loop): the executor's own synchronous re-check would run PBKDF2 on the
-    event loop again (SEC-06), so it is answered from that result.
-    """
-
-    def __init__(self, manager: SceneManager, scene_id: str):
-        self._manager = manager
-        self._scene_id = scene_id
-
-    def verify_passcode(self, scene_id: str, passcode: str) -> bool:
-        if scene_id == self._scene_id:
-            return True
-        return self._manager.verify_passcode(scene_id, passcode)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._manager, name)
-
-
-def _get_executor(passcode_checked_scene: str | None = None):
-    from persistence import get_data_dir
-    from rest_api.utils import get_macro_manager, get_system_shortcut_manager
-    from scene_execution import SceneExecutor
-    from system_shortcuts import SystemShortcutManager as SystemActionManager
-
-    # The hub's shortcut manager (the one the shortcut routes edit); a private
-    # instance only when the REST layer was not set up with one.
-    sam = get_system_shortcut_manager() or SystemActionManager(get_data_dir())
-    scene_manager: Any = _get_scene_manager()
-    if passcode_checked_scene is not None:
-        scene_manager = _PasscodeCheckedSceneManager(scene_manager, passcode_checked_scene)
-    return SceneExecutor(
-        scene_manager=scene_manager,
-        profile_manager=_get_profile_manager(),
-        system_action_manager=sam,
-        macro_manager=get_macro_manager(),
-    )
 
 
 def _get_profile_manager():
@@ -150,6 +112,24 @@ def _scene_dict(mgr: SceneManager, scene: Scene, profiles_map: dict[str, Any]) -
     result["password_protected"] = mgr.is_scene_password_protected(scene.id, profiles_map)
     result["passcode_inherited"] = mgr.is_passcode_inherited(scene.id, profiles_map)
     return result
+
+
+def _output_number(value: Any) -> int:
+    """``output_num`` of an override body as an int; anything that is not a whole number is a ValueError (400)."""
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        raise ValueError("output_num must be an integer")
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError("output_num must be an integer") from None
+
+
+def _override_text(data: dict[str, Any], field: str) -> str:
+    """A name in an override body; a missing one is a KeyError, anything but text a ValueError (400)."""
+    value = data[field]
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    return value
 
 
 def _pin_key(scene_id: str) -> str:
@@ -224,8 +204,21 @@ def _parse_steps(raw: Any) -> list[SceneStep]:
     for i, item in enumerate(raw):
         if not isinstance(item, dict):
             raise ValueError(f"step {i} must be an object")
-        steps.append(SceneStep.from_dict(item))
+        try:
+            steps.append(_parse_step(item))
+        except ValueError as exc:
+            raise ValueError(f"step {i}: {exc}") from None
     return steps
+
+
+def _parse_step(item: dict[str, Any]) -> SceneStep:
+    """One step from a request body; raises ValueError for fields of the wrong JSON type."""
+    for name in ("type", "id"):
+        if name in item and not isinstance(item[name], str):
+            raise ValueError(f"{name} must be a string")
+    if not isinstance(item.get("params", {}), dict):
+        raise ValueError("params must be an object")
+    return SceneStep.from_dict(item)
 
 
 def _parse_overrides(raw: Any) -> dict[str, dict[int, dict[str, bool]]]:
@@ -242,18 +235,13 @@ def _parse_overrides(raw: Any) -> dict[str, dict[int, dict[str, bool]]]:
                 out_num = int(out_str)
             except (TypeError, ValueError):
                 raise ValueError(f"override output {out_str!r} must be a number") from None
+            if out_num in overrides[pid]:
+                raise ValueError(f"override output {out_num} is given twice for {pid!r}")
             overrides[pid][out_num] = settings
     err = validate_overrides(overrides)
     if err:
         raise ValueError(err)
     return overrides
-
-
-def _execution_status(result: Any) -> int:
-    """HTTP status of a scene run (API-08): 200 all steps succeeded, 207 some did, 500 none did."""
-    if result.success:
-        return 200
-    return 207 if result.steps_completed > 0 else 500
 
 
 async def _json_response(success: bool, data: dict = None, error: str = None, status: int = 200) -> web.Response:
@@ -289,6 +277,7 @@ async def handle_list_scenes(request: web.Request) -> web.Response:
         return await _json_response(False, error=str(e), status=500)
 
 
+@catalog_changes
 async def handle_create_scene(request: web.Request) -> web.Response:
     """POST /api/v2/scenes — create a new scene."""
     try:
@@ -299,6 +288,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
 
         try:
             steps = _parse_steps(data.get("steps", []))
+            overrides = _parse_overrides(data.get("overrides", {}))
         except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
         for i, step in enumerate(steps):
@@ -320,6 +310,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
             password_protected=action == PIN_SET,
             passcode_hash=await hash_passcode_async(new_pin) if action == PIN_SET else None,
             profiles_map=profiles_map,
+            overrides=overrides,
         )
         if err:
             return await _json_response(False, error=err, status=400)
@@ -346,6 +337,7 @@ async def handle_get_scene(request: web.Request) -> web.Response:
         return await _json_response(False, error=str(e), status=500)
 
 
+@catalog_changes
 async def handle_update_scene(request: web.Request) -> web.Response:
     """PUT /api/v2/scenes/{scene_id} — update a scene."""
     try:
@@ -415,6 +407,7 @@ async def handle_update_scene(request: web.Request) -> web.Response:
         return await _json_response(False, error=str(e), status=500)
 
 
+@catalog_changes
 async def handle_delete_scene(request: web.Request) -> web.Response:
     """DELETE /api/v2/scenes/{scene_id} — delete a scene."""
     try:
@@ -435,6 +428,8 @@ async def handle_delete_scene(request: web.Request) -> web.Response:
                 return denied
 
         if not mgr.delete_scene(scene_id):
+            if mgr.get_scene(scene_id) is not None:
+                return await _json_response(False, error="Failed to save", status=400)
             return await _json_response(False, error="Scene not found", status=404)
         reset_pin_lockout(_pin_key(scene_id))
         return await _json_response(True, {"deleted": scene_id})
@@ -467,33 +462,13 @@ async def handle_execute_scene(request: web.Request) -> web.Response:
         if mgr.get_scene(scene_id) is None:
             return await _json_response(False, error="Scene not found", status=404)
 
-        # Own or inherited PIN, checked under the attempt limiter with PBKDF2
-        # off the event loop (SEC-04, SEC-06 / F-SEC-007)
-        passcode_checked = None
-        profiles_map = _all_profiles_map()
-        if mgr.is_scene_password_protected(scene_id, profiles_map):
-            denied = await _check_scene_pin(mgr, scene_id, passcode, profiles_map)
-            if denied is not None:
-                return denied
-            passcode_checked = scene_id
-
-        executor = _get_executor(passcode_checked)
-        result = await executor.execute_scene(scene_id, matrix, passcode=passcode)
-
-        if not result.success and result.error in ("passcode_required", "invalid_passcode"):
-            return await _json_response(
-                False,
-                {
-                    "error": result.error,
-                    "scene_id": scene_id,
-                    "requires_scene_passcode": True,
-                },
-                status=403,
-            )
-
-        # API-08: the answer says what happened - 200 every step succeeded,
-        # 207 some did (per-step results in data.step_results), 500 none did.
-        return await _json_response(result.success, result.to_dict(), status=_execution_status(result))
+        result = await run_rest_action("scene", scene_id, passcode=passcode)
+        denied = pin_response(result)
+        if denied is not None:
+            return denied
+        if "scene_id" not in result.data:
+            return await _json_response(False, error=result.error, status=result.status_code)
+        return await _json_response(result.success, result.data, status=result.status_code)
     except json.JSONDecodeError:
         return await _json_response(False, error="Invalid JSON body", status=400)
     except Exception as e:
@@ -546,8 +521,36 @@ async def handle_validate_scene(request: web.Request) -> web.Response:
             },
         )
     except Exception as e:
-        _LOG.error("Error validating scene %s: %s", scene_id, e)
-        return await _json_response(False, error=str(e), status=500)
+        return await _json_response(False, error=safe_error_message(e, f"validate scene {scene_id}"), status=500)
+
+
+async def handle_validate_scene_draft(request: web.Request) -> web.Response:
+    """POST /api/v2/scenes/validate — detect conflicts in unsaved scene steps; nothing is stored."""
+    try:
+        try:
+            data = await request.json()
+        except (ValueError, LookupError):  # not JSON, or not in the encoding the request names
+            return await _json_response(False, error="Invalid JSON body", status=400)
+        if not isinstance(data, dict):
+            return await _json_response(False, error="Body must be a JSON object", status=400)
+        try:
+            steps = _parse_steps(data.get("steps", []))
+            overrides = _parse_overrides(data.get("overrides", {}))
+        except ValueError as exc:
+            return await _json_response(False, error=str(exc), status=400)
+        for i, step in enumerate(steps):
+            err = step.validate()
+            if err:
+                return await _json_response(False, error=f"Step {i}: {err}", status=400)
+
+        draft = Scene(id="", name="", steps=steps, overrides=overrides)
+        conflicts = detect_conflicts(draft, _profile_map(steps))
+        return await _json_response(
+            True,
+            {"conflicts": [c.to_dict() for c in conflicts], "has_conflicts": len(conflicts) > 0},
+        )
+    except Exception as e:
+        return await _json_response(False, error=safe_error_message(e, "validate scene draft"), status=500)
 
 
 # =============================================================================
@@ -555,6 +558,7 @@ async def handle_validate_scene(request: web.Request) -> web.Response:
 # =============================================================================
 
 
+@catalog_changes
 async def handle_set_override(request: web.Request) -> web.Response:
     """
     PUT /api/v2/scenes/{scene_id}/override — set a per-profile output override.
@@ -566,26 +570,33 @@ async def handle_set_override(request: web.Request) -> web.Response:
         data = await request.json()
         mgr = _get_scene_manager()
 
+        if not isinstance(data, dict):
+            return await _json_response(False, error="Body must be a JSON object", status=400)
+        if mgr.get_scene(scene_id) is None:
+            return await _json_response(False, error="Scene not found", status=404)
         scene, err = mgr.set_override(
             scene_id,
-            profile_id=data["profile_id"],
-            output_num=int(data["output_num"]),
-            setting_key=data["setting_key"],
+            profile_id=_override_text(data, "profile_id"),
+            output_num=_output_number(data["output_num"]),
+            setting_key=_override_text(data, "setting_key"),
             disabled=bool(data.get("disabled", True)),
         )
         if err:
             return await _json_response(False, error=err, status=400)
 
-        return await _json_response(True, {"scene": scene.to_dict()})
+        return await _json_response(True, {"scene": _scene_dict(mgr, scene, _all_profiles_map())})
     except json.JSONDecodeError:
         return await _json_response(False, error="Invalid JSON body", status=400)
     except KeyError as e:
         return await _json_response(False, error=f"Missing field: {e}", status=400)
+    except ValueError as e:
+        return await _json_response(False, error=str(e), status=400)
     except Exception as e:
         _LOG.error("Error setting override: %s", e)
         return await _json_response(False, error=str(e), status=500)
 
 
+@catalog_changes
 async def handle_clear_override(request: web.Request) -> web.Response:
     """
     DELETE /api/v2/scenes/{scene_id}/override — remove an override.
@@ -597,20 +608,26 @@ async def handle_clear_override(request: web.Request) -> web.Response:
         data = await request.json()
         mgr = _get_scene_manager()
 
+        if not isinstance(data, dict):
+            return await _json_response(False, error="Body must be a JSON object", status=400)
+        if mgr.get_scene(scene_id) is None:
+            return await _json_response(False, error="Scene not found", status=404)
         scene, err = mgr.clear_override(
             scene_id,
-            profile_id=data["profile_id"],
-            output_num=int(data["output_num"]),
-            setting_key=data["setting_key"],
+            profile_id=_override_text(data, "profile_id"),
+            output_num=_output_number(data["output_num"]),
+            setting_key=_override_text(data, "setting_key"),
         )
         if err:
             return await _json_response(False, error=err, status=400)
 
-        return await _json_response(True, {"scene": scene.to_dict()})
+        return await _json_response(True, {"scene": _scene_dict(mgr, scene, _all_profiles_map())})
     except json.JSONDecodeError:
         return await _json_response(False, error="Invalid JSON body", status=400)
     except KeyError as e:
         return await _json_response(False, error=f"Missing field: {e}", status=400)
+    except ValueError as e:
+        return await _json_response(False, error=str(e), status=400)
     except Exception as e:
         _LOG.error("Error clearing override: %s", e)
         return await _json_response(False, error=str(e), status=500)
@@ -621,6 +638,7 @@ async def handle_clear_override(request: web.Request) -> web.Response:
 # =============================================================================
 
 
+@catalog_changes
 async def handle_add_step(request: web.Request) -> web.Response:
     """
     POST /api/v2/scenes/{scene_id}/steps — add a step to a scene.
@@ -635,7 +653,10 @@ async def handle_add_step(request: web.Request) -> web.Response:
 
         if not isinstance(data, dict):
             return await _json_response(False, error="Body must be a JSON object", status=400)
-        step = SceneStep.from_dict(data)
+        try:
+            step = _parse_step(data)
+        except ValueError as exc:
+            return await _json_response(False, error=str(exc), status=400)
         err = step.validate()
         if err:
             return await _json_response(False, error=err, status=400)
@@ -654,7 +675,7 @@ async def handle_add_step(request: web.Request) -> web.Response:
         if err:
             return await _json_response(False, error=err, status=400)
 
-        return await _json_response(True, {"scene": scene.to_dict()})
+        return await _json_response(True, {"scene": _scene_dict(mgr, scene, _all_profiles_map())})
     except json.JSONDecodeError:
         return await _json_response(False, error="Invalid JSON body", status=400)
     except Exception as e:
@@ -662,6 +683,7 @@ async def handle_add_step(request: web.Request) -> web.Response:
         return await _json_response(False, error=str(e), status=500)
 
 
+@catalog_changes
 async def handle_remove_step(request: web.Request) -> web.Response:
     """
     DELETE /api/v2/scenes/{scene_id}/steps/{index} — remove step at index.
@@ -671,11 +693,13 @@ async def handle_remove_step(request: web.Request) -> web.Response:
         index = int(request.match_info["index"])
         mgr = _get_scene_manager()
 
+        if mgr.get_scene(scene_id) is None:
+            return await _json_response(False, error="Scene not found", status=404)
         scene, err = mgr.remove_step(scene_id, index)
         if err:
             return await _json_response(False, error=err, status=400)
 
-        return await _json_response(True, {"scene": scene.to_dict()})
+        return await _json_response(True, {"scene": _scene_dict(mgr, scene, _all_profiles_map())})
     except (ValueError, KeyError) as e:
         return await _json_response(False, error=f"Invalid index: {e}", status=400)
     except Exception as e:
