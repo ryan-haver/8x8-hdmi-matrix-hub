@@ -844,6 +844,13 @@ class SceneManager:
             candidate.steps = copy.deepcopy(steps)
         if overrides is not None:
             candidate.overrides = copy.deepcopy(overrides)
+        elif steps is not None:
+            # A profile that left the scene takes its exclusions along.
+            before, after = (
+                {step.id for step in s.steps if step.type == STEP_TYPE_PROFILE} for s in (scene, candidate)
+            )
+            for profile_id in before - after:
+                candidate.overrides.pop(profile_id, None)
         if favorite is not None:
             candidate.favorite = favorite
         if dashboard_visible is not None:

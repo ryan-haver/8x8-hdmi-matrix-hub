@@ -58,6 +58,8 @@ class MultiMatrixHarness:
     """Simulated devices of one installation, each with a fresh default state."""
 
     def __init__(self, projection: Mapping[str, Any], topology_revision: str) -> None:
+        if not topology_revision:
+            raise ValueError("a topology without a revision is not valid")
         self.installation_id: str = projection["installation_id"]
         self.topology_revision = topology_revision
         self._ports: dict[PortRef, tuple[str, int]] = {}
@@ -71,7 +73,14 @@ class MultiMatrixHarness:
                 ref = PortRef(device_id, port["port_id"])
                 if ref in self._ports:
                     raise ValueError(f"duplicate port {ref}")
+                if type(port["number"]) is not int:  # True is an int to Python, and would mean port 1
+                    raise ValueError(f"port {ref} has no number")
                 self._ports[ref] = (port["direction"], port["number"])
+        for connection in projection["connections"]:
+            for end, direction in (("from", "output"), ("to", "input")):
+                ref = PortRef(connection[end]["device_id"], connection[end]["port_id"])
+                if self._ports.get(ref, (None, 0))[0] != direction:
+                    raise ValueError(f"connection {connection['connection_id']!r} has no {direction} {ref}")
         self._attempts: list[Attempt] = []
 
     @property

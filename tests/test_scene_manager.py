@@ -249,6 +249,15 @@ class TestSceneManagerSteps:
         assert len(result.steps) == 1
         assert result.steps[0].id == "m1"
 
+    def test_update_steps_drops_exclusions_of_removed_profiles(self, mgr):
+        """Steps sent without overrides keep the exclusions of the profiles that stay."""
+        p1, p2 = (SceneStep(type=STEP_TYPE_PROFILE, id=i) for i in ("p1", "p2"))
+        overrides = {"p1": {1: {"input": True}}, "p2": {2: {"arc": True}}}
+        scene, _ = mgr.create_scene(name="Test", steps=[p1, p2], overrides=overrides)
+        assert mgr.update_scene(scene.id, name="Renamed")[0].overrides == overrides
+        assert mgr.update_scene(scene.id, steps=[p2, p1])[0].overrides == overrides
+        assert mgr.update_scene(scene.id, steps=[p2])[0].overrides == {"p2": {2: {"arc": True}}}
+
     def test_remove_profile_step_drops_its_exclusions(self, mgr, monkeypatch):
         """Adding the profile again later must not bring old exclusions back; a failed save keeps them."""
         scene, _ = mgr.create_scene(

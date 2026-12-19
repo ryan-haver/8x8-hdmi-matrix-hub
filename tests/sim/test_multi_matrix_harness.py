@@ -62,6 +62,20 @@ def test_the_published_vectors_are_the_ones_the_expectations_were_written_for():
     assert make().routes() == {"matrix-a": SEED, "matrix-b": SEED}
 
 
+def test_an_invalid_topology_is_refused():
+    broken = REVISIONS["missing_port_reference"]
+    assert broken["expected"]["revision"] is None
+    with pytest.raises(ValueError, match="revision"):
+        make("missing_port_reference")
+    with pytest.raises(ValueError, match="missing-in"):
+        MultiMatrixHarness(broken["projection"], BASELINE)
+
+    projection = copy.deepcopy(REVISIONS["topology_baseline"]["projection"])
+    projection["devices"][0]["ports"][0]["number"] = True
+    with pytest.raises(ValueError, match="no number"):
+        MultiMatrixHarness(projection, BASELINE)
+
+
 def test_the_same_port_number_on_two_devices_is_two_ports():
     case = IDENTITY["repeated_port_numbers"]
     left, right = case["input"]["left"], case["input"]["right"]

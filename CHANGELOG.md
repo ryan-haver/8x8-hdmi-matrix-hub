@@ -35,9 +35,10 @@ sees what was proved, not only what was merged.
 - Refuse a scene override whose `profile_id` or `setting_key` is not text with
   `400` (was `500`), and an override map that names one output twice, such as
   `"1"` and `"01"` (one was silently dropped).
-- Removing a profile from a scene removes its exclusions too, in the editor and
-  with `DELETE /api/v2/scenes/{scene_id}/steps/{index}`. They used to stay and
-  applied again if the profile was added back.
+- Removing a profile from a scene removes its exclusions too, in the editor,
+  with `DELETE /api/v2/scenes/{scene_id}/steps/{index}` and with a `PUT` that
+  sends new `steps` without `overrides`. They used to stay and applied again if
+  the profile was added back.
 - Refuse a scene step whose `type` or `id` is not text, or whose `params` is
   not an object, with `400`. The public validate routes no longer return the
   text of internal errors.
