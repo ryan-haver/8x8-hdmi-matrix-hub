@@ -44,3 +44,5 @@ b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-imag
 b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:263
 b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:88
 f693b7848c5b973f0c207ae53b8b7dfffc8b5758:docs/production/remediation-20261104/recovery-execution/PRIV_C4_DELIVERY.json:generic-api-key:46
+# Known false positive: a made-up value in a test.
+f216dec54fca1f7453f68fe604e0050df59f964c:tests/test_security_v3_hardening_scenarios.py:generic-api-key:492
