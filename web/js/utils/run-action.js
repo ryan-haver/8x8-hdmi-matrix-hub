@@ -271,19 +271,25 @@ async function runProfileOrScene(kind, id, { name, successMessage } = {}) {
  * one, so when the hub asks for it, prompt and send the same save again.
  * @param {string} label - name shown in the prompt
  * @param {(current?: {current_passcode: string}) => Promise<*>} send - sends the save with these extra fields
+ * @param {() => boolean} isOpen - whether the editor still shows this draft; a closed one is not sent again
  * @returns {Promise<*|null>} the answer, or null when the prompt was cancelled
  */
-async function saveWithCurrentPasscode(label, send) {
+async function saveWithCurrentPasscode(label, send, isOpen) {
+    const requireOpen = () => {
+        if (!isOpen()) throw new Error('it needs the current passcode, but the editor was closed');
+    };
     try {
         return await send();
     } catch (err) {
         if (err?.status !== 403 || err?.code !== 'passcode_required') throw err;
     }
+    requireOpen();
     const passcode = await promptPasscode({
         title: 'Current Passcode Required',
         message: `Enter the current passcode of "${label}" to change its protection:`,
     });
     if (!passcode) return null;
+    requireOpen();
     try {
         return await send({ current_passcode: passcode });
     } catch (err) {

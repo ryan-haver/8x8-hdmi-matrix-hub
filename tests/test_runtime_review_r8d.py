@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import aiohttp
 import pytest
@@ -115,7 +116,8 @@ async def test_late_successful_original_close_hands_off_and_restores_public_comm
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(asyncio.shield(setup), 6)
         elapsed = asyncio.get_running_loop().time() - started
-        assert 5 <= elapsed < 6
+        # The loop may fire a timer one clock step early (15.6 ms on Windows).
+        assert 5 - time.get_clock_info("monotonic").resolution <= elapsed < 6
         restored(runtime, original, address, names, before)
         assert len(clients) == sim.login_count == 1
         (retirement,) = runtime._retirements

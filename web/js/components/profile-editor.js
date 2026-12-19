@@ -280,6 +280,7 @@ class ProfileEditor {
         if (passwordToggle && passwordFields) {
             passwordToggle.addEventListener('change', () => {
                 passwordFields.style.display = passwordToggle.checked ? 'block' : 'none';
+                if (!passwordToggle.checked) this.clearPasscodes();
             });
         }
 
@@ -316,10 +317,17 @@ class ProfileEditor {
         container.querySelector('.icon-option')?.classList.add('selected');
     }
 
+    /** A typed passcode must not stay in the page, or reach the next profile. */
+    clearPasscodes() {
+        this.modal.querySelectorAll('#profile-passcode, #profile-passcode-confirm').forEach(input => { input.value = ''; });
+    }
+
     /**
      * Open modal for creating a new profile
      */
     async openNew() {
+        this.session = {};  // an answer for what the editor showed before must not touch it now
+        this.clearPasscodes();
         this.isEditing = false;
         this.currentProfile = null;
         this.modal.querySelector('#profile-password-protected').checked = false;
@@ -354,6 +362,8 @@ class ProfileEditor {
      * Open modal for editing an existing profile
      */
     async openEdit(profile) {
+        this.session = {};
+        this.clearPasscodes();
         this.isEditing = true;
         this.currentProfile = profile;
         
@@ -409,8 +419,8 @@ class ProfileEditor {
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
         this.currentProfile = null;
-        // A typed passcode must not stay in the page, or reach the next profile.
-        this.modal.querySelectorAll('#profile-passcode, #profile-passcode-confirm').forEach(input => { input.value = ''; });
+        this.session = null;
+        this.clearPasscodes();
     }
 
     /**
@@ -624,6 +634,7 @@ class ProfileEditor {
             return;
         }
 
+        const session = this.session;
         try {
             const saveBtn = this.modal.querySelector('#save-profile-btn');
             saveBtn.disabled = true;
@@ -641,12 +652,12 @@ class ProfileEditor {
                 };
                 if (passwordProtected && passcode) updateData.passcode = passcode;
                 const id = this.currentProfile.id;
-                const result = await RunAction.saveWithCurrentPasscode(name, current => api.updateProfile(id, { ...updateData, ...current }));
+                const result = await RunAction.saveWithCurrentPasscode(name, current => api.updateProfile(id, { ...updateData, ...current }), () => this.session === session);
                 if (!result) return;  // the passcode prompt was cancelled; keep the editor open
 
                 if (result?.success) {
                     toast.success(`Profile "${name}" updated`);
-                    state.updateProfile(this.currentProfile.id, result.data || result);
+                    state.updateProfile(id, result.data || result);
                 } else {
                     throw new Error(result?.error || 'Failed to update profile');
                 }
@@ -676,7 +687,7 @@ class ProfileEditor {
             
             // Refresh scenes list
             this.refreshProfilesList();
-            this.close();
+            if (this.session === session) this.close();
             
         } catch (error) {
             toast.error(`Failed to save profile: ${error.message}`);
@@ -698,13 +709,14 @@ class ProfileEditor {
             return;
         }
         
+        const { session, currentProfile: { id } } = this;
         try {
-            const result = await api.deleteProfile(this.currentProfile.id);
+            const result = await api.deleteProfile(id);
             if (result?.success) {
                 toast.success(`Profile "${name}" deleted`);
-                state.removeScene(this.currentProfile.id);
+                state.removeScene(id);
                 this.refreshProfilesList();
-                this.close();
+                if (this.session === session) this.close();
             } else {
                 throw new Error(result?.error || 'Failed to delete profile');
             }

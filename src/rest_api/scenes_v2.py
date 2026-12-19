@@ -213,8 +213,10 @@ def _parse_steps(raw: Any) -> list[SceneStep]:
 
 def _parse_description(data: dict[str, Any]) -> str | None:
     """The description in a request body, None when it has none; raises ValueError if it is not text."""
-    value = data.get("description")
-    if value is not None and not isinstance(value, str):
+    if "description" not in data:
+        return None
+    value = data["description"]
+    if not isinstance(value, str):
         raise ValueError("description must be a string")
     return value
 

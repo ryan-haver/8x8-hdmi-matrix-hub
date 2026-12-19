@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import pytest
 
@@ -57,7 +58,8 @@ async def deadline_result(setup, started):
     result = await asyncio.wait_for(asyncio.shield(setup), 7)
     elapsed = asyncio.get_running_loop().time() - started
     _LOG.info("Production cleanup deadline returned after %.3fs", elapsed)
-    assert 5 <= elapsed < 7
+    # The loop may fire a timer one clock step early (15.6 ms on Windows).
+    assert 5 - time.get_clock_info("monotonic").resolution <= elapsed < 7
     assert not result.success and not result.connected
     return result
 
@@ -169,7 +171,8 @@ async def test_caller_cancellation_survives_rollback_cleanup_and_recovers(runtim
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(asyncio.shield(setup), 7 if cancel_candidate else 3)
     elapsed = asyncio.get_running_loop().time() - started
-    assert 5 <= elapsed < 7 if cancel_candidate else elapsed < 3
+    # The loop may fire a timer one clock step early (15.6 ms on Windows).
+    assert 5 - time.get_clock_info("monotonic").resolution <= elapsed < 7 if cancel_candidate else elapsed < 3
     assert setup.cancelled()
     assert attempt is original._connect_task and not attempt.done()
     assert_restored(runtime, clients, address, names, saved_storage)

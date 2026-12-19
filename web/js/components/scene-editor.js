@@ -463,7 +463,7 @@ class SceneEditor {
         try {
             if (this.sceneId) {
                 const id = this.sceneId;
-                const saved = await RunAction.saveWithCurrentPasscode(name, current => api.updateScene(id, { ...data, ...current }));
+                const saved = await RunAction.saveWithCurrentPasscode(name, current => api.updateScene(id, { ...data, ...current }), () => this.sceneData === draft);
                 if (!saved) return;  // the passcode prompt was cancelled; keep the draft open
                 toast.success('Scene updated');
             } else {

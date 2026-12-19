@@ -282,12 +282,20 @@ jobs:
           tar -xzf "${archive}" -C "${RUNNER_TEMP}" gitleaks
 
       # gitleaks-action reads only the first 30 commits of a PR, so later ones
-      # went unscanned. This scans every commit the checked-out ref contains.
+      # went unscanned. This scans every commit the checked-out ref contains,
+      # and what each merge commit adds to its parents (remerge).
       # Verified false positives are listed in .gitleaksignore.
+      # gitleaks exits 0 when git fails, so an error or an empty scan fails here.
       - name: Scan every commit
         run: |
-          "${RUNNER_TEMP}/gitleaks" git --redact --verbose --no-banner \
-            --config .gitleaks.toml --log-opts="HEAD" .
+          set -o pipefail
+          log="${RUNNER_TEMP}/gitleaks.log"
+          "${RUNNER_TEMP}/gitleaks" git --redact --verbose --no-banner --no-color \
+            --config .gitleaks.toml --log-opts="--diff-merges=remerge HEAD" . 2>&1 | tee "${log}"
+          if grep -qE ' (ERR|FTL) ' "${log}" || ! grep -qE ' [1-9][0-9]* commits scanned' "${log}"; then
+            echo "::error::gitleaks did not scan the history"
+            exit 1
+          fi
 
   # The one image (D11), built once and started for real (WP-D2, V3 deployment):
   # tests/deploy runs it with the integrations off and with the Remote 3

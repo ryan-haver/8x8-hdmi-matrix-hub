@@ -283,9 +283,150 @@ def test_scene_editor_asks_for_the_current_passcode_when_the_hub_needs_it() -> N
         expect(await save('0000')).toEqual([null, '0000', 'Failed to save scene: the current passcode is wrong']);
         await expect(page.locator('#scene-editor-modal')).toHaveClass(/open/);
         await expect(page.locator('#scene-passcode')).toHaveValue('1357');
+
+        // Closed while the question is open: the cancelled draft is not sent.
+        expect(await page.evaluate(async () => {
+            calls.length = 0;
+            let answer;
+            const ask = confirmDialog.promptPasscode;
+            confirmDialog.promptPasscode = () => new Promise(resolve => { answer = resolve; });
+            const saving = sceneEditor.save();
+            await new Promise(resolve => setTimeout(resolve));
+            sceneEditor.close(); answer('2468'); await saving;
+            confirmDialog.promptPasscode = ask;
+            return calls;
+        })).toEqual([null, 'Failed to save scene: it needs the current passcode, but the editor was closed']);
+        await page.evaluate(() => sceneEditor.open('s'));
+        await page.locator('#scene-passcode').fill('1357');
         expect(await save('2468')).toEqual([null, '2468', 'Scene updated']);
         await expect(page.locator('#scene-editor-modal')).not.toHaveClass(/open/);
     """)
+
+
+def test_profile_editor_keeps_passcodes_and_late_answers_to_their_own_profile() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.state = { updateProfile: id => calls.push('state ' + id), removeScene: id => calls.push('removed ' + id) };
+            window.toast = { success: message => calls.push(message), error: message => calls.push(message) };
+            window.Helpers = { escapeHtml: value => String(value) };
+            window.confirm = () => true;
+            window.waiting = [];
+            window.prompts = [];
+            window.confirmDialog = { promptPasscode: () => new Promise(resolve => prompts.push(resolve)) };
+            const wait = (...sent) => new Promise((resolve, reject) => waiting.push({ sent, resolve, reject }));
+            api.updateProfile = wait;
+            api.deleteProfile = wait;
+        });
+        await page.addScriptTag({ path: 'web/js/utils/run-action.js' });
+        await page.addScriptTag({ path: 'web/js/components/profile-editor.js' });
+        await page.evaluate(() => {
+            window.editor = window.profileEditor || new ProfileEditor();
+            for (const name of ['loadMacros', 'loadExecutionLog', 'renderRoutingPreview', 'renderMacroList',
+                'selectPowerMacros', 'refreshProfilesList']) editor[name] = async () => {};
+            editor.validate = () => true;
+            editor.getFormValues = () => ({ name: editor.currentProfile?.name, icon: 'x', outputs: {}, macros: [] });
+            window.open_ = id => editor.openEdit({ id, name: id, password_protected: true });
+            window.settle = () => new Promise(resolve => setTimeout(resolve));
+            window.refuse = (i, code) => waiting[i].reject(Object.assign(new Error(code), { status: 403, code }));
+        });
+        const modal = page.locator('#profile-editor-modal');
+        const typed = () => page.evaluate(() => ['#profile-passcode', '#profile-passcode-confirm']
+            .map(id => editor.modal.querySelector(id).value).join());
+        const type = () => page.evaluate(() => ['#profile-passcode', '#profile-passcode-confirm']
+            .forEach(id => { editor.modal.querySelector(id).value = '2468'; }));
+        const took = () => page.evaluate(() => calls.splice(0));
+
+        // Typed passcodes go when protection is switched off and when another profile opens without closing.
+        await page.evaluate(() => open_('a'));
+        await type();
+        await page.evaluate(() => { const box = editor.modal.querySelector('#profile-password-protected');
+            box.checked = false; box.dispatchEvent(new Event('change')); });
+        expect(await typed()).toBe(',');
+        await type();
+        await page.evaluate(() => editor.openNew());
+        expect(await typed()).toBe(',');
+        await type();
+        await page.evaluate(() => open_('a'));
+        expect(await typed()).toBe(',');
+
+        // Cancelled or wrong: the editor stays open with the new passcode still typed.
+        await type();
+        for (const answer of [null, '0000']) {
+            await page.evaluate(async value => {
+                waiting.length = prompts.length = 0;
+                const saving = editor.save();
+                refuse(0, 'passcode_required'); await settle();
+                prompts[0](value); await settle();
+                if (value) refuse(1, 'invalid_passcode');
+                await saving;
+            }, answer);
+            expect(await took()).toEqual(answer ? ['Failed to save profile: the current passcode is wrong'] : []);
+            await expect(modal).toHaveClass(/visible/);
+            expect(await typed()).toBe('2468,2468');
+        }
+
+        // A save or deletion that ends after another profile was opened belongs to the first one.
+        for (const [method, expected] of [['save', ['Profile "a" updated', 'state a']], ['delete', ['Profile "a" deleted', 'removed a']]]) {
+            await page.evaluate(async name => {
+                waiting.length = 0;
+                await open_('a');
+                const running = editor[name]();
+                await open_('b');
+                waiting[0].resolve({ success: true });
+                await running;
+            }, method);
+            expect(await took()).toEqual(expected);
+            await expect(modal).toHaveClass(/visible/);
+            expect(await page.evaluate(() => editor.currentProfile.id)).toBe('b');
+        }
+
+        // Closed while saving: a finished save is reported once, without an error.
+        await page.evaluate(async () => {
+            waiting.length = 0;
+            const saving = editor.save();
+            editor.close();
+            waiting[0].resolve({ success: true });
+            await saving;
+        });
+        expect(await took()).toEqual(['Profile "b" updated', 'state b']);
+
+        // Closed before the passcode was asked for, or before it was given: nothing more is sent.
+        for (const early of [true, false]) {
+            const counts = await page.evaluate(async closeFirst => {
+                waiting.length = prompts.length = 0;
+                await open_('a');
+                const saving = editor.save();
+                if (closeFirst) editor.close();
+                refuse(0, 'passcode_required'); await settle();
+                if (!closeFirst) { editor.close(); prompts[0]('2468'); }
+                await saving;
+                return [waiting.length, prompts.length];
+            }, early);
+            expect(counts).toEqual([1, early ? 0 : 1]);
+            expect(await took()).toEqual(['Failed to save profile: it needs the current passcode, but the editor was closed']);
+        }
+    """, scripts=())
+
+
+def test_the_debug_log_masks_secrets() -> None:
+    browser_check("""
+        await page.addScriptTag({ path: 'web/js/utils/logger.js' });
+        const logged = await page.evaluate(() => {
+            const lines = [];
+            window.debugPanel = { addLog: line => lines.push(line) };
+            Object.defineProperty(Logger, 'debug', { value: false });  // this blank page has no localStorage
+            const body = { name: 'Kids', passcode: '2468', current_passcode: '1357', pin: '8642', password_protected: true,
+                setting_key: 'hdcp', nested: [{ password: 'hunter', token: 'abc', key: 'def' }], input: 3 };
+            Logger.api('PUT', '/x', body);
+            Logger.api('GET', '/y');
+            Logger.apiResponse('/x', body);
+            return { lines, untouched: body.passcode };
+        });
+        const masked = '{"name":"Kids","passcode":"***","current_passcode":"***","pin":"***","password_protected":true,'
+            + '"setting_key":"hdcp","nested":[{"password":"***","token":"***","key":"***"}],"input":3}';
+        expect(logged.lines).toEqual([`[Matrix API] PUT /x ${masked}`, '[Matrix API] GET /y', `[Matrix API] Response /x: ${masked}`]);
+        expect(logged.untouched).toBe('2468');
+    """, scripts=())
 
 
 def test_standalone_macro_editor_validation_picker_create_update_and_delete() -> None:

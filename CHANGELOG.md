@@ -48,8 +48,13 @@ sees what was proved, not only what was merged.
 - The scene and profile editors ask for the current passcode when a change
   needs it. Changing or removing a passcode there always failed before. A
   failed scene save now says why.
-- A passcode typed in the profile editor is cleared when the editor closes. It
-  used to carry over to the next profile opened.
+- A passcode typed in the profile editor is cleared when the editor closes,
+  opens another profile or switches protection off. It used to carry over to the
+  next profile opened.
+- Closing the profile editor, or opening another profile, while a save or
+  deletion is running no longer reports a false error or changes the other one.
+- The debug panel masks passcodes, PINs, passwords, keys and tokens in the
+  requests and answers it keeps. They used to stay readable in the page.
 - The scene editor clears a typed passcode when it closes or protection is
   switched off, and keeps the cursor in place while it checks for conflicts.
 - Run Remote 3 setup/reconfiguration through the shared runtime. Flic and

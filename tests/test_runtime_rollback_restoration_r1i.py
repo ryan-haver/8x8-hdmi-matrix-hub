@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 import aiohttp
 import pytest
@@ -332,7 +333,8 @@ async def test_production_deadline_plus_unreleased_close_settles_within_two_phas
         result = await asyncio.wait_for(asyncio.shield(setup), 6)
         elapsed = asyncio.get_running_loop().time() - started
         _LOG.info("Unreleased close returned after %.3fs across two production cleanup phases", elapsed)
-        assert 10 <= elapsed < 11
+        # The loop may fire each phase's timer one clock step early (15.6 ms on Windows).
+        assert 10 - 2 * time.get_clock_info("monotonic").resolution <= elapsed < 11
         assert not result.success and not result.connected
         assert not setup.cancelled() and setup.cancelling() == 0
         restored(runtime, original, address, names, before)
@@ -343,7 +345,7 @@ async def test_production_deadline_plus_unreleased_close_settles_within_two_phas
         # if the real resource only closes after shutdown has returned.
         stopped = asyncio.get_running_loop().time()
         await asyncio.wait_for(runtime.stop(), 6)
-        assert 5 <= asyncio.get_running_loop().time() - stopped < 6
+        assert 5 - time.get_clock_info("monotonic").resolution <= asyncio.get_running_loop().time() - stopped < 6
         assert retirement in runtime._retirements and not retirement.done()
         count = sim.login_count
         release.set()

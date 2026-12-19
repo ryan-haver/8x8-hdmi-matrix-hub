@@ -65,8 +65,9 @@ async def test_description_is_saved_and_kept_by_other_updates(data_hub):
     assert [s["description"] for s in saved["scenes"] if s["id"] == scene["id"]] == ["Sunday match"]
     resp = await data_hub.put(url, json={"description": ""})
     assert (await body(resp))["data"]["scene"]["description"] == ""
-    assert (await data_hub.put(url, json={"description": 5})).status == 400
-    assert (await data_hub.post("/api/v2/scenes", json={"name": "Bad", "description": []})).status == 400
+    for bad in (5, [], None):
+        assert (await data_hub.put(url, json={"description": bad})).status == 400
+        assert (await data_hub.post("/api/v2/scenes", json={"name": "Bad", "description": bad})).status == 400
 
 
 async def test_create_with_a_profile_step_while_profiles_exist(data_hub):
@@ -420,7 +421,8 @@ async def test_wait_delays_next_device_write(data_hub, simulator):
     started = time.monotonic()
     resp = await data_hub.post(f"/api/v2/scenes/{scene['id']}/execute")
     assert resp.status == 200, await resp.text()
-    assert time.monotonic() - started >= 0.5
+    # The loop may fire a timer one clock step early (15.6 ms on Windows).
+    assert time.monotonic() - started >= 0.5 - time.get_clock_info("monotonic").resolution
     commands = {e["command"]: e for e in simulator.log if e["command"] in ("set beep", "video switch")}
     assert commands["video switch"]["t"] - commands["set beep"]["t"] >= 0.5
 
