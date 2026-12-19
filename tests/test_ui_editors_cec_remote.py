@@ -174,6 +174,85 @@ def test_scene_step_bridge_replaces_all_prompt_paths_without_changing_markup() -
     """)
 
 
+def test_scene_editor_draft_survives_slow_answers_and_leaves_nothing_behind() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.state = { profiles: [], loadPhase8Scenes: () => {} };
+            window.toast = { success: () => {}, error: message => calls.push(message) };
+            window.Helpers = { escapeHtml: value => String(value) };
+            window.answers = [];
+            api.validateSceneDraft = () => new Promise((resolve, reject) => answers.push({ resolve, reject }));
+            const scene = { name: 'Saved', steps: [{ type: 'profile', id: 'a' }, { type: 'profile', id: 'b' }],
+                overrides: { b: { 1: { arc: true } } } };
+            api.getScene = async () => ({ data: { scene: structuredClone(scene) } });
+            window.conflicts = { data: { conflicts: [{ output: 2, setting: 'input',
+                profiles: [{ id: 'a', value: 1 }, { id: 'b', value: 2 }] }] } };
+        });
+        await page.addScriptTag({ path: 'web/js/components/scene-editor.js' });
+        const opened = () => page.waitForFunction(() => sceneEditor.modal.classList.contains('open'));
+        const draft = () => page.evaluate(() => sceneEditor.sceneData);
+        const answer = index => page.evaluate(async i => { answers[i].resolve(conflicts); await new Promise(r => setTimeout(r)); }, index);
+
+        // An answer that arrives while someone types keeps the text, the focus and the caret.
+        await page.evaluate(() => { sceneEditor.open('s'); });
+        await opened();
+        await page.locator('#scene-desc').fill('long text');
+        await page.locator('#scene-desc').press('Home');
+        await answer(0);
+        await expect(page.locator('.conflict-choice')).toHaveCount(2);
+        await page.keyboard.type('A ');
+        await expect(page.locator('#scene-desc')).toHaveValue('A long text');
+
+        // Ticking and unticking an exclusion leaves the draft as it was.
+        await page.locator('.conflict-choice input').first().check();
+        expect((await draft()).overrides).toEqual({ a: { 2: { input: true } }, b: { 1: { arc: true } } });
+        await page.locator('.conflict-choice input').first().uncheck();
+        expect((await draft()).overrides).toEqual({ b: { 1: { arc: true } } });
+
+        // Removing a profile removes its exclusions, and a failed check does not keep the old conflicts.
+        await page.locator('.remove-step-btn').nth(1).click();
+        expect((await draft()).overrides).toEqual({});
+        await page.evaluate(() => answers[1].reject(new Error('offline')));
+        await expect(page.locator('.conflict-choice')).toHaveCount(0);
+
+        // A passcode goes when protection is switched off and when the editor closes.
+        const passcode = () => page.evaluate(() => document.getElementById('scene-passcode').value);
+        await page.locator('#scene-password-protected').check();
+        await page.locator('#scene-passcode').fill('2468');
+        await page.locator('#scene-password-protected').uncheck();
+        expect(await passcode()).toBe('');
+        await page.locator('#scene-password-protected').check();
+        await page.locator('#scene-passcode').fill('2468');
+        await page.evaluate(() => sceneEditor.close());
+        expect(await passcode()).toBe('');
+        await page.evaluate(async () => { await sceneEditor.validateScene(); await sceneEditor.save(); });
+
+        // Late answers for a closed editor, and for an older question, change nothing.
+        await page.evaluate(() => { sceneEditor.open('s'); });
+        await opened();
+        await page.evaluate(() => sceneEditor.close());
+        await answer(2);
+        expect(await draft()).toBe(null);
+        await page.evaluate(() => { sceneEditor.open('s'); });
+        await opened();
+        await page.evaluate(() => { sceneEditor.validateScene(); });
+        await page.evaluate(async () => { answers[4].resolve({ data: { conflicts: [] } }); await new Promise(r => setTimeout(r)); });
+        await answer(3);
+        await expect(page.locator('.conflict-choice')).toHaveCount(0);
+
+        // Of two scenes opened quickly, the last one stays, whichever loads first.
+        await page.evaluate(async () => {
+            sceneEditor.close();
+            const loads = [];
+            api.getScene = id => new Promise(resolve => loads.push(() => resolve({ data: { scene: { name: id, steps: [] } } })));
+            const first = sceneEditor.open('first'), second = sceneEditor.open('second');
+            loads[1](); await second; loads[0](); await first;
+        });
+        await expect(page.locator('#scene-editor-name')).toHaveValue('second');
+        expect(await page.evaluate(() => calls)).toEqual([]);
+    """)
+
+
 def test_standalone_macro_editor_validation_picker_create_update_and_delete() -> None:
     browser_check("""
         await page.evaluate(() => {

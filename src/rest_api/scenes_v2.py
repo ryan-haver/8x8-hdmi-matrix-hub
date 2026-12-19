@@ -40,6 +40,7 @@ from password import (
     requested_pin_change,
     reset_pin_lockout,
 )
+from rest_api.utils import safe_error_message
 from scene_manager import (
     STEP_TYPE_PROFILE,
     Scene,
@@ -203,8 +204,21 @@ def _parse_steps(raw: Any) -> list[SceneStep]:
     for i, item in enumerate(raw):
         if not isinstance(item, dict):
             raise ValueError(f"step {i} must be an object")
-        steps.append(SceneStep.from_dict(item))
+        try:
+            steps.append(_parse_step(item))
+        except ValueError as exc:
+            raise ValueError(f"step {i}: {exc}") from None
     return steps
+
+
+def _parse_step(item: dict[str, Any]) -> SceneStep:
+    """One step from a request body; raises ValueError for fields of the wrong JSON type."""
+    for name in ("type", "id"):
+        if name in item and not isinstance(item[name], str):
+            raise ValueError(f"{name} must be a string")
+    if not isinstance(item.get("params", {}), dict):
+        raise ValueError("params must be an object")
+    return SceneStep.from_dict(item)
 
 
 def _parse_overrides(raw: Any) -> dict[str, dict[int, dict[str, bool]]]:
@@ -507,20 +521,22 @@ async def handle_validate_scene(request: web.Request) -> web.Response:
             },
         )
     except Exception as e:
-        _LOG.error("Error validating scene %s: %s", scene_id, e)
-        return await _json_response(False, error=str(e), status=500)
+        return await _json_response(False, error=safe_error_message(e, f"validate scene {scene_id}"), status=500)
 
 
 async def handle_validate_scene_draft(request: web.Request) -> web.Response:
     """POST /api/v2/scenes/validate — detect conflicts in unsaved scene steps; nothing is stored."""
     try:
-        data = await request.json()
+        try:
+            data = await request.json()
+        except (ValueError, LookupError):  # not JSON, or not in the encoding the request names
+            return await _json_response(False, error="Invalid JSON body", status=400)
         if not isinstance(data, dict):
             return await _json_response(False, error="Body must be a JSON object", status=400)
         try:
             steps = _parse_steps(data.get("steps", []))
             overrides = _parse_overrides(data.get("overrides", {}))
-        except (TypeError, ValueError) as exc:
+        except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
         for i, step in enumerate(steps):
             err = step.validate()
@@ -533,11 +549,8 @@ async def handle_validate_scene_draft(request: web.Request) -> web.Response:
             True,
             {"conflicts": [c.to_dict() for c in conflicts], "has_conflicts": len(conflicts) > 0},
         )
-    except json.JSONDecodeError:
-        return await _json_response(False, error="Invalid JSON body", status=400)
     except Exception as e:
-        _LOG.error("Error validating a scene draft: %s", e)
-        return await _json_response(False, error=str(e), status=500)
+        return await _json_response(False, error=safe_error_message(e, "validate scene draft"), status=500)
 
 
 # =============================================================================
@@ -640,7 +653,10 @@ async def handle_add_step(request: web.Request) -> web.Response:
 
         if not isinstance(data, dict):
             return await _json_response(False, error="Body must be a JSON object", status=400)
-        step = SceneStep.from_dict(data)
+        try:
+            step = _parse_step(data)
+        except ValueError as exc:
+            return await _json_response(False, error=str(exc), status=400)
         err = step.validate()
         if err:
             return await _json_response(False, error=err, status=400)

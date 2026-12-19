@@ -83,6 +83,10 @@ class SceneEditor {
 
     close() {
         this.openRequest++;
+        this.validationRequest++;
+        this.formDraft = null;
+        const passcode = document.getElementById('scene-passcode');
+        if (passcode) passcode.value = '';  // never leave a typed passcode in the closed form
         this.modal.classList.remove('open');
         this.modal.setAttribute('aria-hidden', 'true');
         this.sceneId = null;
@@ -103,6 +107,9 @@ class SceneEditor {
         const passcode = this.formDraft === this.sceneData ? document.getElementById('scene-passcode').value : '';
         this.captureForm();
         const d = this.sceneData;
+        // Rendering can happen while someone types: give the field its focus and caret back.
+        const focused = body.contains(document.activeElement) ? document.activeElement : null;
+        const focus = focused?.id && { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd };
 
         body.innerHTML = `
             <div class="form-group">
@@ -160,10 +167,16 @@ class SceneEditor {
 
         document.getElementById('scene-passcode').value = passcode;
         this.formDraft = d;
+        if (focus) {
+            const field = document.getElementById(focus.id);
+            field?.focus({ preventScroll: true });
+            if (typeof focus.start === 'number') field?.setSelectionRange(focus.start, focus.end);
+        }
 
         // Password toggle
         document.getElementById('scene-password-protected').addEventListener('change', (e) => {
             document.getElementById('scene-passcode-group').style.display = e.target.checked ? 'block' : 'none';
+            if (!e.target.checked) document.getElementById('scene-passcode').value = '';
         });
 
         // Add step buttons
@@ -177,7 +190,8 @@ class SceneEditor {
         body.onclick = (e) => {
             if (e.target.closest('.remove-step-btn')) {
                 const idx = parseInt(e.target.closest('.remove-step-btn').dataset.index);
-                this.sceneData.steps.splice(idx, 1);
+                const [removed] = this.sceneData.steps.splice(idx, 1);
+                this.dropOverridesOf(removed);
                 this.render();
                 this.validateScene();
                 return;
@@ -221,6 +235,13 @@ class SceneEditor {
         delete outputs[output][setting];
         if (Object.keys(outputs[output]).length === 0) delete outputs[output];
         if (Object.keys(outputs).length === 0) delete this.sceneData.overrides[pid];
+    }
+
+    /** A profile that left the scene takes its exclusions along, so adding it again starts clean. */
+    dropOverridesOf(step) {
+        if (step?.type !== 'profile' || !this.sceneData.overrides) return;
+        if (this.sceneData.steps.some(s => s.type === 'profile' && s.id === step.id)) return;
+        delete this.sceneData.overrides[step.id];
     }
 
     renderStepsList() {
@@ -390,27 +411,31 @@ class SceneEditor {
     /** Show the conflicts of the draft, saved or not. The hub only reads it. */
     async validateScene() {
         const draft = this.sceneData;
+        if (!draft) return;
         const request = ++this.validationRequest;
+        const show = (conflicts) => {
+            // The editor was closed, shows another scene, or asked again since.
+            if (this.sceneData !== draft || request !== this.validationRequest) return;
+            if (JSON.stringify(conflicts) === JSON.stringify(this.conflicts)) return;
+            this.conflicts = conflicts;
+            this.render();
+        };
         const steps = draft.steps || [];
         if (!steps.some(step => step.type === 'profile')) {
-            if (this.conflicts.length) {
-                this.conflicts = [];
-                this.render();
-            }
+            show([]);
             return;
         }
         try {
             const result = await api.validateSceneDraft({ steps, overrides: draft.overrides || {} });
-            // The editor was closed, shows another scene, or asked again since.
-            if (this.sceneData !== draft || request !== this.validationRequest) return;
-            this.conflicts = result.data?.conflicts || [];
-            this.render();
+            show(result.data?.conflicts || []);
         } catch (err) {
+            show([]);  // the old answer is about other steps
             console.warn('Failed to check the scene for conflicts:', err);
         }
     }
 
     async save() {
+        if (!this.sceneData) return;  // already closed
         // UI-26: index.html has a hidden legacy #scene-name; this editor's field has its own id
         const name = document.getElementById('scene-editor-name').value.trim();
         if (!name) {

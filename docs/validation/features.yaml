@@ -5659,7 +5659,7 @@ features:
 - id: F-DOM-016
   area: domain
   title: Validate a scene and detect conflicting steps
-  claim: POST /api/v2/scenes/{id}/validate
+  claim: POST /api/v2/scenes/{id}/validate for a saved scene, POST /api/v2/scenes/validate for an unsaved draft
   interfaces:
     rest: ['POST /api/v2/scenes/{scene_id}/validate', POST /api/v2/scenes/validate]
     ui: [editor/scene/conflicts, editor/scene/validation-error]

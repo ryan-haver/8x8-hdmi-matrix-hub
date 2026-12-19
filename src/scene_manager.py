@@ -902,9 +902,14 @@ class SceneManager:
         if not (0 <= index < len(scene.steps)):
             return None, f"Invalid step index: {index}"
         step = scene.steps[index]
+        previous = scene.overrides
         scene.remove_step(index)
+        # A profile that left the scene takes its exclusions along.
+        if step.type == STEP_TYPE_PROFILE and all(s.type != STEP_TYPE_PROFILE or s.id != step.id for s in scene.steps):
+            scene.overrides = {pid: outputs for pid, outputs in previous.items() if pid != step.id}
         if not self._save():
             scene.steps.insert(index, step)
+            scene.overrides = previous
             return None, "Failed to save"
         return scene, None
 

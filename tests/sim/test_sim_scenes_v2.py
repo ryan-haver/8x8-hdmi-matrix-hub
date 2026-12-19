@@ -271,6 +271,11 @@ async def test_validate_draft_agrees_with_the_saved_scene(data_hub):
         {"steps": [{"type": "nope", "id": "x"}]},
         {"steps": [{"type": "profile", "id": ""}]},
         {"steps": [{"type": "profile", "id": "movie_night", "params": 5}]},
+        {"steps": [{"type": "profile", "id": "movie_night", "params": ["ab"]}]},
+        {"steps": [{"type": [], "id": "x"}]},
+        {"steps": [{"type": "profile", "id": ["movie_night"]}]},
+        {"steps": [{"type": "profile", "id": 123}]},
+        {"steps": [{"type": "system_action", "id": ["x"]}]},
         {"steps": [], "overrides": None},
         {"steps": [], "overrides": {"movie_night": {"9": {"input": True}}}},
         {"steps": [], "overrides": {"movie_night": {"1": {"nope": True}}}},
@@ -280,6 +285,36 @@ async def test_validate_draft_refuses_a_bad_body(data_hub, payload):
     resp = await data_hub.post("/api/v2/scenes/validate", json=payload)
     assert resp.status == 400, await resp.text()
     assert (await body(resp))["success"] is False
+
+
+@pytest.mark.parametrize(
+    ("raw", "content_type"),
+    [(b"{", "application/json"), (b'{"steps": "\xff"}', "application/json"), (b"{}", "application/json; charset=nope")],
+)
+async def test_validate_draft_refuses_an_unreadable_body(data_hub, raw, content_type):
+    resp = await data_hub.post("/api/v2/scenes/validate", data=raw, headers={"Content-Type": content_type})
+    assert resp.status == 400, await resp.text()
+
+
+async def test_validate_hides_the_details_of_an_internal_error(data_hub, monkeypatch):
+    """Both validate routes are public."""
+
+    def broken(*_args):
+        raise RuntimeError("secret detail")
+
+    monkeypatch.setattr("rest_api.scenes_v2.detect_conflicts", broken)
+    for path in ("validate", "scene_goodnight01/validate"):
+        resp = await data_hub.post(f"/api/v2/scenes/{path}", json={"steps": []})
+        assert resp.status == 500
+        assert "secret detail" not in await resp.text()
+
+
+@pytest.mark.parametrize("step", [{"type": [], "id": "x"}, {"type": "profile", "id": 1}, {"type": "macro", "id": "x", "params": []}])
+async def test_step_fields_of_the_wrong_type_are_400(data_hub, step):
+    bodies = {"name": "Bad", "steps": [step]}
+    assert (await data_hub.post("/api/v2/scenes", json=bodies)).status == 400
+    assert (await data_hub.put("/api/v2/scenes/scene_goodnight01", json=bodies)).status == 400
+    assert (await data_hub.post("/api/v2/scenes/scene_goodnight01/steps", json=step)).status == 400
 
 
 async def test_history_404(data_hub):

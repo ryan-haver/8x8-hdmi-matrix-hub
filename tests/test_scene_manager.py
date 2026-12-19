@@ -249,6 +249,23 @@ class TestSceneManagerSteps:
         assert len(result.steps) == 1
         assert result.steps[0].id == "m1"
 
+    def test_remove_profile_step_drops_its_exclusions(self, mgr, monkeypatch):
+        """Adding the profile again later must not bring old exclusions back; a failed save keeps them."""
+        scene, _ = mgr.create_scene(
+            name="Test",
+            steps=[SceneStep(type=STEP_TYPE_PROFILE, id="p1"), SceneStep(type=STEP_TYPE_PROFILE, id="p2")],
+            overrides={"p1": {1: {"input": True}}, "p2": {2: {"arc": True}}},
+        )
+        before = mgr.get_scene(scene.id).to_dict()
+        monkeypatch.setattr(mgr, "_save", lambda: False)
+        assert mgr.remove_step(scene.id, 0)[0] is None
+        assert mgr.get_scene(scene.id).to_dict() == before
+        monkeypatch.undo()
+
+        result, err = mgr.remove_step(scene.id, 0)
+        assert err is None
+        assert result.overrides == {"p2": {2: {"arc": True}}}
+
 
 class TestSceneManagerOverrides:
     """Tests for SceneManager override management."""
