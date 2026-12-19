@@ -212,6 +212,10 @@ async def test_delete_reports_a_failed_save_and_keeps_the_scene(data_hub, monkey
         {"profile_id": "game_day", "output_num": True, "setting_key": "audio_mute"},
         {"profile_id": "game_day", "output_num": 1.5, "setting_key": "audio_mute"},
         {"profile_id": "game_day", "output_num": [3], "setting_key": "audio_mute"},
+        {"profile_id": ["game_day"], "output_num": 3, "setting_key": "audio_mute"},
+        {"profile_id": 7, "output_num": 3, "setting_key": "audio_mute"},
+        {"profile_id": "game_day", "output_num": 3, "setting_key": {"audio_mute": True}},
+        {"profile_id": "game_day", "output_num": 3, "setting_key": None},
     ],
 )
 async def test_override_with_a_bad_body_is_400_and_changes_nothing(data_hub, method, payload):
@@ -438,6 +442,18 @@ async def test_create_with_invalid_overrides_is_400_and_creates_nothing(data_hub
     )
     assert resp.status == 400, await resp.text()
     assert (await body(await data_hub.get("/api/v2/scenes")))["data"]["count"] == 3
+
+
+@pytest.mark.parametrize("second", [{"input": False}, {"nope": "bad"}])
+async def test_an_output_named_twice_in_overrides_is_refused(data_hub, second):
+    """``"1"`` and ``"01"`` are one output; the later entry silently replaced the earlier one."""
+    overrides = {"game_day": {"1": {"input": True}, "01": second}}
+    before = (await body(await data_hub.get("/api/v2/scenes")))["data"]
+    for method, path in (("post", "/api/v2/scenes"), ("put", "/api/v2/scenes/scene_goodnight01"),
+                         ("post", "/api/v2/scenes/validate")):
+        resp = await getattr(data_hub, method)(path, json={"name": "Twice", "overrides": overrides})
+        assert resp.status == 400, await resp.text()
+    assert (await body(await data_hub.get("/api/v2/scenes")))["data"] == before
 
 
 async def test_create_without_overrides_has_none(data_hub):

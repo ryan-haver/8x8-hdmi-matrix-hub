@@ -32,6 +32,9 @@ sees what was proved, not only what was merged.
   **Cancel** discards them. Before, ticking one changed the hub at once. A new
   scene now offers exclusions before its first save, through the read-only
   `POST /api/v2/scenes/validate`.
+- Refuse a scene override whose `profile_id` or `setting_key` is not text with
+  `400` (was `500`), and an override map that names one output twice, such as
+  `"1"` and `"01"` (one was silently dropped).
 - Run Remote 3 setup/reconfiguration through the shared runtime. Flic and
   Home Assistant discovery follow their startup flags and share the same hub
   client.

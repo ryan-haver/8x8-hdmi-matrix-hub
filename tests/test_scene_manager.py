@@ -289,6 +289,25 @@ class TestSceneManagerOverrides:
         overrides["p1"][1]["input"] = False
         assert mgr.get_scene(scene.id).overrides == {"p1": {1: {"input": True}}}
 
+    def test_stored_steps_and_overrides_are_not_shared_with_the_caller(self, mgr):
+        def step():
+            return SceneStep(type="system_action", id="route_all_to_output", params={"output": 1})
+
+        first, added, replaced = step(), step(), step()
+        scene, err = mgr.create_scene(name="Own copy", steps=[first])
+        assert err is None
+        assert mgr.add_step(scene.id, added)[1] is None
+        first.params["output"] = added.params["output"] = 8
+        assert [s.params for s in mgr.get_scene(scene.id).steps] == [{"output": 1}, {"output": 1}]
+
+        overrides = {"p1": {1: {"input": True}}}
+        assert mgr.update_scene(scene.id, steps=[replaced], overrides=overrides)[1] is None
+        replaced.params["output"] = 8
+        overrides["p1"][1]["input"] = False
+        stored = mgr.get_scene(scene.id)
+        assert [s.params for s in stored.steps] == [{"output": 1}]
+        assert stored.overrides == {"p1": {1: {"input": True}}}
+
     def test_create_with_invalid_overrides_stores_nothing(self, mgr):
         """An invalid map is refused before anything is stored or written."""
         mgr.create_scene(name="Existing")

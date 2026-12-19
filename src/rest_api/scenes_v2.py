@@ -123,6 +123,14 @@ def _output_number(value: Any) -> int:
         raise ValueError("output_num must be an integer") from None
 
 
+def _override_text(data: dict[str, Any], field: str) -> str:
+    """A name in an override body; a missing one is a KeyError, anything but text a ValueError (400)."""
+    value = data[field]
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    return value
+
+
 def _pin_key(scene_id: str) -> str:
     """Attempt-limiter key of a scene (SEC-06)."""
     return f"scene:{scene_id}"
@@ -213,6 +221,8 @@ def _parse_overrides(raw: Any) -> dict[str, dict[int, dict[str, bool]]]:
                 out_num = int(out_str)
             except (TypeError, ValueError):
                 raise ValueError(f"override output {out_str!r} must be a number") from None
+            if out_num in overrides[pid]:
+                raise ValueError(f"override output {out_num} is given twice for {pid!r}")
             overrides[pid][out_num] = settings
     err = validate_overrides(overrides)
     if err:
@@ -553,9 +563,9 @@ async def handle_set_override(request: web.Request) -> web.Response:
             return await _json_response(False, error="Scene not found", status=404)
         scene, err = mgr.set_override(
             scene_id,
-            profile_id=data["profile_id"],
+            profile_id=_override_text(data, "profile_id"),
             output_num=_output_number(data["output_num"]),
-            setting_key=data["setting_key"],
+            setting_key=_override_text(data, "setting_key"),
             disabled=bool(data.get("disabled", True)),
         )
         if err:
@@ -591,9 +601,9 @@ async def handle_clear_override(request: web.Request) -> web.Response:
             return await _json_response(False, error="Scene not found", status=404)
         scene, err = mgr.clear_override(
             scene_id,
-            profile_id=data["profile_id"],
+            profile_id=_override_text(data, "profile_id"),
             output_num=_output_number(data["output_num"]),
-            setting_key=data["setting_key"],
+            setting_key=_override_text(data, "setting_key"),
         )
         if err:
             return await _json_response(False, error=err, status=400)

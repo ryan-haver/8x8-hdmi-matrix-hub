@@ -750,7 +750,7 @@ class SceneManager:
                 return None, err
 
         scene_id = f"scene_{uuid.uuid4().hex[:12]}"
-        step_list = steps or []
+        step_list = copy.deepcopy(steps or [])
 
         # Password inheritance: scene containing a protected profile must itself be protected
         if not password_protected and self.steps_reference_protected_profile(step_list, profiles_map):
@@ -831,9 +831,9 @@ class SceneManager:
         if icon is not None:
             candidate.icon = icon
         if steps is not None:
-            candidate.steps = list(steps)
+            candidate.steps = copy.deepcopy(steps)
         if overrides is not None:
-            candidate.overrides = overrides
+            candidate.overrides = copy.deepcopy(overrides)
         if favorite is not None:
             candidate.favorite = favorite
         if dashboard_visible is not None:
@@ -888,7 +888,7 @@ class SceneManager:
         if not valid:
             return None, "; ".join(errors)
 
-        scene.steps.append(step)
+        scene.steps.append(copy.deepcopy(step))
         if not self._save():
             scene.steps.pop()
             return None, "Failed to save"
