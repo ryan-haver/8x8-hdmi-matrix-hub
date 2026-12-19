@@ -47,12 +47,22 @@ class SceneEditor {
         this.modal.querySelector('#scene-editor-cancel').addEventListener('click', () => this.close());
         this.modal.querySelector('#scene-editor-save').addEventListener('click', () => this.save());
 
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.modal.classList.contains('open')) this.close();
+        });
+
         document.body.appendChild(this.modal);
     }
 
     async open(sceneId) {
         const request = ++this.openRequest;
-        const result = sceneId ? await api.getScene(sceneId) : null;
+        let result = null;
+        try {
+            if (sceneId) result = await api.getScene(sceneId);
+        } catch (err) {
+            if (request === this.openRequest) toast.error(`Failed to open scene: ${err.message}`);
+            return;
+        }
         if (request !== this.openRequest) return;  // another scene was opened meanwhile
 
         this.sceneId = sceneId;

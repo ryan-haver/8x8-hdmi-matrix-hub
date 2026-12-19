@@ -785,6 +785,16 @@ class GeneralDrawer {
         this.backdrop.classList.remove("open");
         document.body.style.overflow = "";
 
+        // Typed PINs and a new API key must not stay in the closed drawer.
+        this.container.querySelectorAll("#general-admin-current-pin, #general-admin-pin-input, #general-control-pin-input")
+            .forEach((input) => { input.value = ""; });
+        this.lastCreatedApiKey = null;
+        const banner = this.container.querySelector("#general-api-key-created-banner");
+        if (banner) {
+            banner.style.display = "none";
+            banner.innerHTML = "";
+        }
+
         if (this.focusTrap) {
             this.focusTrap.deactivate();
         }

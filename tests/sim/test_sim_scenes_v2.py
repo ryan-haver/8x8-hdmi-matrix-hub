@@ -70,6 +70,17 @@ async def test_description_is_saved_and_kept_by_other_updates(data_hub):
         assert (await data_hub.post("/api/v2/scenes", json={"name": "Bad", "description": bad})).status == 400
 
 
+async def test_name_and_description_must_be_text_of_a_sensible_length(data_hub):
+    limits = {"name": 200, "description": 2000}
+    scene = await create(data_hub, **{field: "x" * limit for field, limit in limits.items()})
+    url = f"/api/v2/scenes/{scene['id']}"
+    for field, limit in limits.items():
+        for bad in ("x" * (limit + 1), 5, None):
+            assert (await data_hub.put(url, json={field: bad})).status == 400
+            assert (await data_hub.post("/api/v2/scenes", json={"name": "Bad", field: bad})).status == 400
+    assert (await body(await data_hub.get(url)))["data"]["scene"]["name"] == "x" * 200
+
+
 async def test_create_with_a_profile_step_while_profiles_exist(data_hub):
     """API-05: the protected-profile check used ``p.id`` on the dicts ``list_profiles()`` returns -> 500."""
     scene = await create(data_hub, name="Game", steps=[{"type": "profile", "id": "game_day"}])
@@ -424,7 +435,8 @@ async def test_wait_delays_next_device_write(data_hub, simulator):
     # The loop may fire a timer one clock step early (15.6 ms on Windows).
     assert time.monotonic() - started >= 0.5 - time.get_clock_info("monotonic").resolution
     commands = {e["command"]: e for e in simulator.log if e["command"] in ("set beep", "video switch")}
-    assert commands["video switch"]["t"] - commands["set beep"]["t"] >= 0.5
+    # Wall-clock times rounded to 1 ms, on top of that clock step.
+    assert commands["video switch"]["t"] - commands["set beep"]["t"] >= 0.45
 
 
 async def test_overrides_leave_the_setting_unchanged(data_hub, simulator):

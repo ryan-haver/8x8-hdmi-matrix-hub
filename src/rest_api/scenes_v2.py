@@ -40,6 +40,7 @@ from password import (
     requested_pin_change,
     reset_pin_lockout,
 )
+from rest_api.macros import MAX_DESCRIPTION_LEN, MAX_NAME_LEN
 from rest_api.utils import safe_error_message
 from scene_manager import (
     STEP_TYPE_PROFILE,
@@ -211,13 +212,15 @@ def _parse_steps(raw: Any) -> list[SceneStep]:
     return steps
 
 
-def _parse_description(data: dict[str, Any]) -> str | None:
-    """The description in a request body, None when it has none; raises ValueError if it is not text."""
-    if "description" not in data:
+def _parse_text(data: dict[str, Any], field: str, max_length: int) -> str | None:
+    """A text field of a request body, None when absent; raises ValueError if it is not text or too long."""
+    if field not in data:
         return None
-    value = data["description"]
+    value = data[field]
     if not isinstance(value, str):
-        raise ValueError("description must be a string")
+        raise ValueError(f"{field} must be a string")
+    if len(value) > max_length:
+        raise ValueError(f"{field} exceeds {max_length} characters")
     return value
 
 
@@ -299,7 +302,8 @@ async def handle_create_scene(request: web.Request) -> web.Response:
         try:
             steps = _parse_steps(data.get("steps", []))
             overrides = _parse_overrides(data.get("overrides", {}))
-            description = _parse_description(data)
+            name = _parse_text(data, "name", MAX_NAME_LEN)
+            description = _parse_text(data, "description", MAX_DESCRIPTION_LEN)
         except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
         for i, step in enumerate(steps):
@@ -315,7 +319,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
         # profile must itself be protected) with the profile map (SEC-05).
         profiles_map = _all_profiles_map()
         scene, err = mgr.create_scene(
-            name=data.get("name", "Unnamed Scene"),
+            name="Unnamed Scene" if name is None else name,
             icon=data.get("icon", "🎬"),
             steps=steps,
             password_protected=action == PIN_SET,
@@ -370,7 +374,8 @@ async def handle_update_scene(request: web.Request) -> web.Response:
                 steps = _parse_steps(data["steps"])
             if "overrides" in data:
                 overrides = _parse_overrides(data["overrides"])
-            description = _parse_description(data)
+            name = _parse_text(data, "name", MAX_NAME_LEN)
+            description = _parse_text(data, "description", MAX_DESCRIPTION_LEN)
         except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
 
@@ -399,7 +404,7 @@ async def handle_update_scene(request: web.Request) -> web.Response:
         # The manager enforces PIN inheritance with the profile map
         scene, err = mgr.update_scene(
             scene_id,
-            name=data.get("name"),
+            name=name,
             description=description,
             icon=data.get("icon"),
             steps=steps,

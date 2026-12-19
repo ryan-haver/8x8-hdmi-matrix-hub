@@ -291,7 +291,7 @@ class MatrixAPI {
             const data = await this._request('DELETE', path, {
                 body,
                 timeout,
-                message: (response) => `HTTP ${response.status}: ${response.statusText}`,
+                message: (response, errorData) => errorData?.error || `HTTP ${response.status}`,
             });
             Logger.apiResponse(path, data);
             return data;

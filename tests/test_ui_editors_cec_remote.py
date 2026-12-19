@@ -240,6 +240,17 @@ def test_scene_editor_draft_survives_slow_answers_and_leaves_nothing_behind() ->
         await answer(3);
         await expect(page.locator('.conflict-choice')).toHaveCount(0);
 
+        // Escape closes the editor, and a scene that cannot be loaded says so and opens nothing.
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#scene-editor-modal')).not.toHaveClass(/open/);
+        expect(await page.evaluate(async () => {
+            const load = api.getScene;
+            api.getScene = async () => { throw new Error('offline'); };
+            await sceneEditor.open('s');
+            api.getScene = load;
+            return [calls.splice(0), sceneEditor.modal.classList.contains('open')];
+        })).toEqual([['Failed to open scene: offline'], false]);
+
         // Of two scenes opened quickly, the last one stays, whichever loads first.
         await page.evaluate(async () => {
             sceneEditor.close();
@@ -430,6 +441,41 @@ def test_deleting_something_protected_asks_for_its_passcode() -> None:
         expect(await remove(null)).toEqual([...asked, null]);
         expect(await remove('0000')).toEqual([...asked, { current_passcode: '0000' }, 'the current passcode is wrong']);
         expect(await remove('2468')).toEqual([...asked, { current_passcode: '2468' }, { success: true }]);
+    """, scripts=())
+
+
+def test_the_general_drawer_forgets_typed_pins_and_a_new_key_when_it_closes() -> None:
+    browser_check("""
+        await page.evaluate(() => { window.state = { on: () => {}, info: {} }; });
+        for (const path of ['constants.js', 'utils/helpers.js', 'components/general-drawer.js']) await page.addScriptTag({ path: `web/js/${path}` });
+        const left = await page.evaluate(() => {
+            const drawer = window.generalDrawer || new GeneralDrawer();
+            const pins = ['#general-admin-current-pin', '#general-admin-pin-input', '#general-control-pin-input']
+                .map(id => drawer.container.querySelector(id));
+            pins.forEach(input => { input.value = '2468'; });
+            const banner = drawer.container.querySelector('#general-api-key-created-banner');
+            banner.innerHTML = 'New key: abc';
+            drawer.lastCreatedApiKey = { id: '1', key: 'abc' };
+            drawer.close();
+            return [pins.map(input => input.value).join(), banner.innerHTML, drawer.lastCreatedApiKey];
+        });
+        expect(left).toEqual([',,', '', null]);
+    """, scripts=())
+
+
+def test_a_refused_deletion_shows_the_reason_of_the_hub() -> None:
+    browser_check("""
+        await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '' }));
+        await page.goto('http://hub.test/');  // the client reads localStorage, which a blank page has not
+        for (const path of ['constants.js', 'utils/logger.js', 'api.js']) await page.addScriptTag({ path: `web/js/${path}` });
+        const messages = await page.evaluate(async () => {
+            const answers = ['{"success": false, "error": "Too many wrong passcodes"}', 'null'];
+            window.fetch = async () => new Response(answers.shift(), { status: 429 });
+            const client = new MatrixAPI('http://hub.test');
+            const remove = () => client.deleteScene('s').catch(error => error.message);
+            return [await remove(), await remove()];
+        });
+        expect(messages).toEqual(['Too many wrong passcodes', 'HTTP 429']);
     """, scripts=())
 
 
