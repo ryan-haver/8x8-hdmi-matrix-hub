@@ -5624,7 +5624,7 @@ features:
   title: Scene overrides (per-run changes to a profile step)
   claim: docs/PHASE_8_SPEC.md overrides
   interfaces:
-    rest: ['PUT|DELETE /api/v2/scenes/{scene_id}/override']
+    rest: [POST /api/v2/scenes, 'PUT|DELETE /api/v2/scenes/{scene_id}/override']
   target: V3
   current: V3
   basis: 'WP-C4 V3: browser-run scenes apply routing while leaving an overridden input, audio mute or enabled setting unchanged on the simulator. Disabled outputs still receive all unskipped state writes.'

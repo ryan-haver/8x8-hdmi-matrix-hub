@@ -22,6 +22,9 @@ sees what was proved, not only what was merged.
   matrix owner, REST/WebSocket state and action runner.
 - Prepare persisted stores before manager construction; fail safely on corrupt,
   ambiguous or unsupported data rather than overwriting it with defaults.
+- Keep per-output exclusions (`overrides`) sent when a scene is created with
+  `POST /api/v2/scenes`. They were silently dropped, so the first run could
+  switch an excluded output. An invalid map is now refused with `400`.
 - Run Remote 3 setup/reconfiguration through the shared runtime. Flic and
   Home Assistant discovery follow their startup flags and share the same hub
   client.

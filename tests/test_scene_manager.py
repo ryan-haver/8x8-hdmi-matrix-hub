@@ -273,6 +273,42 @@ class TestSceneManagerOverrides:
         updated = mgr.get_scene(scene.id)
         assert "hdcp" not in updated.overrides.get("p1", {}).get(1, {})
 
+    def test_create_with_overrides_survives_reload(self, mgr):
+        """Overrides given at creation are saved with the scene."""
+        overrides = {"p1": {1: {"input": True}, 2: {"audio_mute": False}}}
+        scene, err = mgr.create_scene(name="Test", overrides=overrides)
+        assert err is None
+        assert scene.overrides == overrides
+        reloaded = SceneManager(data_dir=mgr.data_dir).get_scene(scene.id)
+        assert reloaded is not None and reloaded.overrides == overrides
+
+    def test_create_does_not_share_the_callers_overrides(self, mgr):
+        """Changing the map after creation must not change the stored scene."""
+        overrides = {"p1": {1: {"input": True}}}
+        scene, _ = mgr.create_scene(name="Test", overrides=overrides)
+        overrides["p1"][1]["input"] = False
+        assert mgr.get_scene(scene.id).overrides == {"p1": {1: {"input": True}}}
+
+    def test_create_with_invalid_overrides_stores_nothing(self, mgr):
+        """An invalid map is refused before anything is stored or written."""
+        mgr.create_scene(name="Existing")
+        before = mgr.scenes_file.read_bytes()
+        scene, err = mgr.create_scene(name="Test", overrides={"p1": {9: {"input": True}}})
+        assert scene is None and "must be 1-8" in err
+        assert [s.name for s in mgr.list_scenes()] == ["Existing"]
+        assert mgr.scenes_file.read_bytes() == before
+
+    def test_create_with_overrides_rolls_back_a_failed_save(self, mgr, monkeypatch):
+        """A failed save leaves no scene in memory for a later save to write."""
+        mgr.create_scene(name="Existing")
+        before = mgr.scenes_file.read_bytes()
+        with monkeypatch.context() as patch:
+            patch.setattr(mgr, "_save", lambda: False)
+            scene, err = mgr.create_scene(name="Test", overrides={"p1": {1: {"input": True}}})
+        assert scene is None and err == "Failed to save"
+        assert [s.name for s in mgr.list_scenes()] == ["Existing"]
+        assert mgr.scenes_file.read_bytes() == before
+
 
 class TestSceneManagerPassword:
     """Tests for SceneManager password verification and inheritance."""

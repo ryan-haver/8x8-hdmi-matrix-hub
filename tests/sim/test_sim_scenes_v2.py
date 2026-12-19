@@ -336,6 +336,66 @@ async def test_overrides_leave_the_setting_unchanged(data_hub, simulator):
     assert all(m[0] != 3 for m in mutes)
 
 
+async def test_overrides_given_at_creation_are_saved_and_applied(data_hub, simulator):
+    """POST dropped ``overrides``: the first run switched an output the scene had excluded."""
+    simulator.state.outputs[0].source = 7
+    simulator.state.outputs[2].audio_mute = 0
+    overrides = {"game_day": {"1": {"input": True}, "2": {"input": False}, "3": {"audio_mute": True}}}
+    scene = await create(data_hub, name="Game", steps=[{"type": "profile", "id": "game_day"}], overrides=overrides)
+    assert scene["overrides"] == overrides
+    saved = (await body(await data_hub.get(f"/api/v2/scenes/{scene['id']}")))["data"]["scene"]
+    assert saved["overrides"] == overrides
+    resp = await data_hub.post(f"/api/v2/scenes/{scene['id']}/execute")
+    assert resp.status == 200, await resp.text()
+    outs = simulator.state.outputs
+    assert outs[0].source == 7  # excluded: left alone
+    assert outs[1].source == 5 and outs[2].source == 5  # not excluded: routed
+    assert outs[2].audio_mute == 0  # mute excluded: left alone
+    switched = [e["payload"]["source"] for e in sim_writes(simulator, "video switch")]
+    assert switched and all(output != 1 for output, _ in switched)
+    assert all(e["payload"]["mute"][0] != 3 for e in sim_writes(simulator, "set output audio mute"))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        None,
+        [],
+        "text",
+        {"game_day": []},
+        {"game_day": {"x": {"input": True}}},
+        {"game_day": {"9": {"input": True}}},
+        {"game_day": {"1": {"nope": True}}},
+        {"game_day": {"1": {"input": "yes"}}},
+    ],
+)
+async def test_create_with_invalid_overrides_is_400_and_creates_nothing(data_hub, overrides):
+    """The same checks as PUT, before anything is created."""
+    resp = await data_hub.post(
+        "/api/v2/scenes",
+        json={"name": "Bad", "steps": [{"type": "profile", "id": "game_day"}], "overrides": overrides},
+    )
+    assert resp.status == 400, await resp.text()
+    assert (await body(await data_hub.get("/api/v2/scenes")))["data"]["count"] == 3
+
+
+async def test_create_without_overrides_has_none(data_hub):
+    scene = await create(data_hub, name="Game", steps=[{"type": "profile", "id": "game_day"}])
+    assert scene["overrides"] == {}
+
+
+async def test_create_with_overrides_keeps_the_protected_profile_rule(data_hub):
+    """A protected profile still needs a scene PIN; with one, the overrides are kept."""
+    scene = {
+        "name": "Kids",
+        "steps": [{"type": "profile", "id": "kids_gaming"}],
+        "overrides": {"kids_gaming": {"1": {"input": True}}},
+    }
+    assert (await data_hub.post("/api/v2/scenes", json=scene)).status == 400
+    created = await create(data_hub, **scene, password_protected=True, passcode=PASSCODE)
+    assert created["overrides"] == scene["overrides"]
+
+
 async def test_execute_macro_and_shortcut_steps(data_hub, simulator):
     """Macro steps send CEC frames (VAL-02); mute-all mutes every output."""
     resp = await data_hub.post("/api/v2/scenes/scene_goodnight01/execute")

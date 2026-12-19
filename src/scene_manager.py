@@ -727,6 +727,7 @@ class SceneManager:
         passcode: str | None = None,
         passcode_hash: str | None = None,
         profiles_map: dict[str, Any] | None = None,
+        overrides: dict[str, dict[int, dict[str, bool]]] | None = None,
     ) -> tuple[Scene | None, str | None]:
         """
         Create a new scene.
@@ -739,8 +740,15 @@ class SceneManager:
         :param passcode_hash: Already-hashed passcode, used instead of ``passcode``
                               (the REST layer hashes in a thread, SEC-06)
         :param profiles_map: ``{profile_id: Profile}`` for the inheritance check
+        :param overrides: ``{profile_id: {output_num: {setting_key: disabled}}}``,
+                          saved with the scene in the same write
         :returns: (created_scene, error_string) — scene is None if error
         """
+        if overrides is not None:
+            err = validate_overrides(overrides)
+            if err:
+                return None, err
+
         scene_id = f"scene_{uuid.uuid4().hex[:12]}"
         step_list = steps or []
 
@@ -763,6 +771,7 @@ class SceneManager:
             name=name,
             icon=icon,
             steps=step_list,
+            overrides=copy.deepcopy(overrides or {}),
             password_protected=password_protected,
             passcode_hash=passcode_hash,
         )

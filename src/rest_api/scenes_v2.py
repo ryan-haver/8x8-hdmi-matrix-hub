@@ -263,6 +263,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
 
         try:
             steps = _parse_steps(data.get("steps", []))
+            overrides = _parse_overrides(data.get("overrides", {}))
         except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
         for i, step in enumerate(steps):
@@ -284,6 +285,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
             password_protected=action == PIN_SET,
             passcode_hash=await hash_passcode_async(new_pin) if action == PIN_SET else None,
             profiles_map=profiles_map,
+            overrides=overrides,
         )
         if err:
             return await _json_response(False, error=err, status=400)
