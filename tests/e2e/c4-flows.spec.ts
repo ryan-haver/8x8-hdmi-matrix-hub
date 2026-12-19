@@ -204,6 +204,49 @@ test('scene editor: saves the description and changes a passcode with the curren
   }
 });
 
+test('a protected scene and profile are deleted with their passcode', async ({ page }) => {
+  const hub = await hubApi('10.250.0.47');
+  const profileId = 'e2e_delete_locked';
+  const scene = await hub.post('/api/v2/scenes', {
+    data: { name: 'Delete locked', password_protected: true, passcode: '2468' },
+  });
+  const { id } = (await scene.json()).data.scene;
+  const profile = await hub.post('/api/profile', {
+    data: { id: profileId, name: 'Delete locked', outputs: { 1: { input: 1 } }, password_protected: true, passcode: '2468' },
+  });
+  expect(profile.ok(), await profile.text()).toBe(true);
+  /** Accept "Delete?" and then give the passcode; resolves with the text of the prompt. */
+  const confirmAndAnswer = () => new Promise<string>((resolve) => {
+    page.once('dialog', async (dialog) => {
+      const prompt = answerPrompt(page, '2468');
+      await dialog.accept();
+      resolve(await prompt);
+    });
+  });
+  try {
+    await preparePage(page);
+    await openUi(page);
+    await page.locator('.tab-btn[data-tab="profiles"]:visible').first().click();
+    await page.locator(`#scenes-list .edit-scene-btn[data-scene-id="${profileId}"]`).click();
+    await page.locator('#profile-editor-modal.visible').waitFor();
+    let prompt = confirmAndAnswer();
+    await page.locator('#delete-profile-btn').click();
+    expect(await prompt).toContain('to delete it');
+    await expect(page.locator('#profile-editor-modal')).not.toHaveClass(/visible/);
+    expect((await hub.get(`/api/profile/${profileId}`)).status()).toBe(404);
+
+    await settingsScenes(page);
+    prompt = confirmAndAnswer();
+    await page.locator(`#settings-drawer .delete-scene-btn[data-id="${id}"]`).click();
+    expect(await prompt).toContain('to delete it');
+    await expect.poll(async () => (await hub.get(`/api/v2/scenes/${id}`)).status()).toBe(404);
+  } finally {
+    await hub.delete(`/api/v2/scenes/${id}`, { headers: { 'X-Passcode': '2468' } });
+    await hub.delete(`/api/profile/${profileId}`, { headers: { 'X-Passcode': '2468' } });
+    await hub.dispose();
+  }
+});
+
 test('profile editor: removes a passcode with the current one and forgets a typed one', async ({ page }) => {
   const hub = await hubApi('10.250.0.46');
   const id = 'e2e_locked_profile';

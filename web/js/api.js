@@ -431,8 +431,9 @@ class MatrixAPI {
         return this.put(`/api/profile/${id}`, updates);
     }
 
-    async deleteProfile(id) {
-        return this.delete(`/api/profile/${id}`);
+    /** @param {{current_passcode: string}} [body] - needed for a protected profile */
+    async deleteProfile(id, body) {
+        return this.delete(`/api/profile/${id}`, { body });
     }
 
     async recallProfile(id, { passcode } = {}) {
@@ -789,8 +790,9 @@ class MatrixAPI {
         return this.put(`/api/v2/scenes/${id}`, data);
     }
 
-    async deleteScene(id) {
-        return this.delete(`/api/v2/scenes/${id}`);
+    /** @param {{current_passcode: string}} [body] - needed for a protected scene */
+    async deleteScene(id, body) {
+        return this.delete(`/api/v2/scenes/${id}`, { body });
     }
 
     async executeScene(id, { passcode } = {}) {

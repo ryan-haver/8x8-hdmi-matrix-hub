@@ -408,6 +408,31 @@ def test_profile_editor_keeps_passcodes_and_late_answers_to_their_own_profile() 
     """, scripts=())
 
 
+def test_deleting_something_protected_asks_for_its_passcode() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.answers = [];
+            window.confirmDialog = { promptPasscode: async options => { calls.push(options.message); return answers.shift(); } };
+            window.remove = async body => {
+                calls.push(body ?? null);
+                const code = !body ? 'passcode_required' : body.current_passcode !== '2468' && 'invalid_passcode';
+                if (code) throw Object.assign(new Error(code), { status: 403, code });
+                return { success: true };
+            };
+        });
+        await page.addScriptTag({ path: 'web/js/utils/run-action.js' });
+        const remove = answer => page.evaluate(async value => {
+            calls.length = 0; answers.push(value);
+            const result = await RunAction.deleteWithPasscode('Kids', remove).catch(error => error.message);
+            return [...calls, result];
+        }, answer);
+        const asked = [null, 'Enter the current passcode of "Kids" to delete it:'];
+        expect(await remove(null)).toEqual([...asked, null]);
+        expect(await remove('0000')).toEqual([...asked, { current_passcode: '0000' }, 'the current passcode is wrong']);
+        expect(await remove('2468')).toEqual([...asked, { current_passcode: '2468' }, { success: true }]);
+    """, scripts=())
+
+
 def test_the_debug_log_masks_secrets() -> None:
     browser_check("""
         await page.addScriptTag({ path: 'web/js/utils/logger.js' });

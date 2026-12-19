@@ -53,6 +53,8 @@ sees what was proved, not only what was merged.
   next profile opened.
 - Closing the profile editor, or opening another profile, while a save or
   deletion is running no longer reports a false error or changes the other one.
+- Deleting a protected profile or scene in the web UI asks for its passcode. It
+  always failed before, without a message for a scene.
 - The debug panel masks passcodes, PINs, passwords, keys and tokens in the
   requests and answers it keeps. They used to stay readable in the page.
 - The scene editor clears a typed passcode when it closes or protection is

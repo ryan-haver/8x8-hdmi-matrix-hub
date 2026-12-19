@@ -711,8 +711,9 @@ class ProfileEditor {
         
         const { session, currentProfile: { id } } = this;
         try {
-            const result = await api.deleteProfile(id);
-            if (result?.success) {
+            const result = await RunAction.deleteWithPasscode(name, body => api.deleteProfile(id, body));
+            if (!result) return;  // the passcode prompt was cancelled
+            if (result.success) {
                 toast.success(`Profile "${name}" deleted`);
                 state.removeScene(id);
                 this.refreshProfilesList();
