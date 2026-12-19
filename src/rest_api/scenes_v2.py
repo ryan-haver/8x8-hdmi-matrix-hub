@@ -403,6 +403,8 @@ async def handle_delete_scene(request: web.Request) -> web.Response:
                 return denied
 
         if not mgr.delete_scene(scene_id):
+            if mgr.get_scene(scene_id) is not None:
+                return await _json_response(False, error="Failed to save", status=400)
             return await _json_response(False, error="Scene not found", status=404)
         reset_pin_lockout(_pin_key(scene_id))
         return await _json_response(True, {"deleted": scene_id})

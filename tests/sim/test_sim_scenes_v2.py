@@ -20,6 +20,8 @@ import time
 
 import pytest
 
+from scene_manager import SceneManager
+
 from .conftest import CEC_IN_POWER_OFF as IN_POWER_OFF
 from .conftest import CEC_IN_POWER_ON as IN_POWER_ON
 from .conftest import CEC_OUT_POWER_OFF as OUT_POWER_OFF
@@ -183,6 +185,18 @@ async def test_set_and_clear_an_override(data_hub):
     assert resp.status == 404
     assert (await data_hub.delete("/api/v2/scenes/nope/override", json=override)).status == 404
     assert (await data_hub.delete("/api/v2/scenes/nope/steps/0")).status == 404
+
+
+async def test_delete_reports_a_failed_save_and_keeps_the_scene(data_hub, monkeypatch):
+    """A failed save answered 404 "Scene not found" and the scene was gone until a restart."""
+    before = (await body(await data_hub.get("/api/v2/scenes")))["data"]
+    with monkeypatch.context() as patch:
+        patch.setattr(SceneManager, "_save", lambda self: False)
+        resp = await data_hub.delete("/api/v2/scenes/scene_goodnight01")
+        assert resp.status == 400  # as the other scene edits answer a failed save
+        assert (await body(resp))["error"] == "Failed to save"
+    assert (await body(await data_hub.get("/api/v2/scenes")))["data"] == before
+    assert (await data_hub.delete("/api/v2/scenes/scene_goodnight01")).status == 200
 
 
 @pytest.mark.parametrize("method", ["put", "delete"])

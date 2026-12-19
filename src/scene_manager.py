@@ -923,9 +923,10 @@ class SceneManager:
         err = validate_overrides({profile_id: {output_num: {setting_key: disabled}}})
         if err:
             return None, err
+        previous = copy.deepcopy(scene.overrides)
         scene.set_override(profile_id, output_num, setting_key, disabled)
         if not self._save():
-            scene.clear_override(profile_id, output_num, setting_key)
+            scene.overrides = previous
             return None, "Failed to save"
         return scene, None
 
@@ -940,8 +941,10 @@ class SceneManager:
         scene = self._scenes.get(scene_id)
         if scene is None:
             return None, "Scene not found"
+        previous = copy.deepcopy(scene.overrides)
         scene.clear_override(profile_id, output_num, setting_key)
         if not self._save():
+            scene.overrides = previous
             return None, "Failed to save"
         return scene, None
 
@@ -952,11 +955,15 @@ class SceneManager:
     # ---- Delete ----
 
     def delete_scene(self, scene_id: str) -> bool:
-        """Delete a scene by ID."""
-        if scene_id in self._scenes:
-            del self._scenes[scene_id]
-            return self._save()
-        return False
+        """Delete a scene by ID. Returns False, and keeps the scene, if it cannot be saved."""
+        if scene_id not in self._scenes:
+            return False
+        previous = self._scenes
+        self._scenes = {sid: scene for sid, scene in previous.items() if sid != scene_id}
+        if not self._save():
+            self._scenes = previous
+            return False
+        return True
 
     # ---- Display helpers ----
 

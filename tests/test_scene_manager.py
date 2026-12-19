@@ -309,6 +309,35 @@ class TestSceneManagerOverrides:
         assert [s.name for s in mgr.list_scenes()] == ["Existing"]
         assert mgr.scenes_file.read_bytes() == before
 
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda m, sid: m.set_override(sid, "p1", 1, "input", disabled=False),  # replace a value
+            lambda m, sid: m.set_override(sid, "p1", 1, "hdcp"),  # add a setting
+            lambda m, sid: m.set_override(sid, "p2", 3, "hdcp"),  # add a profile
+            lambda m, sid: m.clear_override(sid, "p1", 1, "input"),
+            lambda m, sid: m.delete_scene(sid),
+        ],
+        ids=["replace", "add-setting", "add-profile", "clear", "delete"],
+    )
+    def test_a_failed_save_changes_nothing_now_or_later(self, mgr, monkeypatch, change):
+        """The refused change used to stay in memory, so the next good save wrote it."""
+        overrides = {"p1": {1: {"input": True}}}
+        scene, _ = mgr.create_scene(name="First", overrides=overrides)
+        other, _ = mgr.create_scene(name="Second")
+        with monkeypatch.context() as patch:
+            patch.setattr(mgr, "_save", lambda: False)
+            result = change(mgr, scene.id)
+        assert result is False or result == (None, "Failed to save")
+        assert [s.name for s in mgr.list_scenes()] == ["First", "Second"]
+        assert mgr.get_scene(scene.id).overrides == overrides
+
+        _, err = mgr.update_scene(other.id, name="Renamed")  # unrelated save that works
+        assert err is None
+        reloaded = SceneManager(data_dir=mgr.data_dir)
+        assert [s.name for s in reloaded.list_scenes()] == ["First", "Renamed"]
+        assert reloaded.get_scene(scene.id).overrides == overrides
+
 
 class TestSceneManagerPassword:
     """Tests for SceneManager password verification and inheritance."""

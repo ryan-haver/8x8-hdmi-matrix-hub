@@ -25,6 +25,9 @@ sees what was proved, not only what was merged.
 - Keep per-output exclusions (`overrides`) sent when a scene is created with
   `POST /api/v2/scenes`. They were silently dropped, so the first run could
   switch an excluded output. An invalid map is now refused with `400`.
+- Undo a scene deletion or exclusion change that could not be saved. It stayed
+  in memory, so a later save could make it permanent. `DELETE` now reports the
+  failed save instead of `404`.
 - Run Remote 3 setup/reconfiguration through the shared runtime. Flic and
   Home Assistant discovery follow their startup flags and share the same hub
   client.
