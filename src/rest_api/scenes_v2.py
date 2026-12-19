@@ -211,6 +211,14 @@ def _parse_steps(raw: Any) -> list[SceneStep]:
     return steps
 
 
+def _parse_description(data: dict[str, Any]) -> str | None:
+    """The description in a request body, None when it has none; raises ValueError if it is not text."""
+    value = data.get("description")
+    if value is not None and not isinstance(value, str):
+        raise ValueError("description must be a string")
+    return value
+
+
 def _parse_step(item: dict[str, Any]) -> SceneStep:
     """One step from a request body; raises ValueError for fields of the wrong JSON type."""
     for name in ("type", "id"):
@@ -289,6 +297,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
         try:
             steps = _parse_steps(data.get("steps", []))
             overrides = _parse_overrides(data.get("overrides", {}))
+            description = _parse_description(data)
         except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
         for i, step in enumerate(steps):
@@ -311,6 +320,7 @@ async def handle_create_scene(request: web.Request) -> web.Response:
             passcode_hash=await hash_passcode_async(new_pin) if action == PIN_SET else None,
             profiles_map=profiles_map,
             overrides=overrides,
+            description=description or "",
         )
         if err:
             return await _json_response(False, error=err, status=400)
@@ -358,6 +368,7 @@ async def handle_update_scene(request: web.Request) -> web.Response:
                 steps = _parse_steps(data["steps"])
             if "overrides" in data:
                 overrides = _parse_overrides(data["overrides"])
+            description = _parse_description(data)
         except ValueError as exc:
             return await _json_response(False, error=str(exc), status=400)
 
@@ -387,6 +398,7 @@ async def handle_update_scene(request: web.Request) -> web.Response:
         scene, err = mgr.update_scene(
             scene_id,
             name=data.get("name"),
+            description=description,
             icon=data.get("icon"),
             steps=steps,
             overrides=overrides,

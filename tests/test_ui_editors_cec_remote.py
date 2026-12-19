@@ -253,6 +253,41 @@ def test_scene_editor_draft_survives_slow_answers_and_leaves_nothing_behind() ->
     """)
 
 
+def test_scene_editor_asks_for_the_current_passcode_when_the_hub_needs_it() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.state = { loadPhase8Scenes: () => {} };
+            window.toast = { success: message => calls.push(message), error: message => calls.push(message) };
+            window.Helpers = { escapeHtml: value => String(value) };
+            window.answers = [];
+            window.confirmDialog = { promptPasscode: async () => answers.shift() };
+            const refuse = code => { throw Object.assign(new Error(code), { status: 403, code }); };
+            api.getScene = async () => ({ data: { scene: { name: 'Kids', password_protected: true, steps: [] } } });
+            api.updateScene = async (id, data) => {
+                calls.push(data.current_passcode ?? null);
+                if (!data.current_passcode) refuse('passcode_required');
+                if (data.current_passcode !== '2468') refuse('invalid_passcode');
+                return { success: true };
+            };
+        });
+        await page.addScriptTag({ path: 'web/js/utils/run-action.js' });
+        await page.addScriptTag({ path: 'web/js/components/scene-editor.js' });
+        await page.evaluate(() => sceneEditor.open('s'));
+        await page.locator('#scene-passcode').fill('1357');
+        const save = answer => page.evaluate(async value => {
+            calls.length = 0; answers.push(value); await sceneEditor.save(); return calls;
+        }, answer);
+
+        // Cancelled or wrong: the draft stays open with the new passcode still typed.
+        expect(await save(null)).toEqual([null]);
+        expect(await save('0000')).toEqual([null, '0000', 'Failed to save scene: the current passcode is wrong']);
+        await expect(page.locator('#scene-editor-modal')).toHaveClass(/open/);
+        await expect(page.locator('#scene-passcode')).toHaveValue('1357');
+        expect(await save('2468')).toEqual([null, '2468', 'Scene updated']);
+        await expect(page.locator('#scene-editor-modal')).not.toHaveClass(/open/);
+    """)
+
+
 def test_standalone_macro_editor_validation_picker_create_update_and_delete() -> None:
     browser_check("""
         await page.evaluate(() => {

@@ -200,6 +200,7 @@ class Scene:
 
     :param id: Stable identifier
     :param name: Display name
+    :param description: Free text shown in the editor
     :param icon: Emoji icon
     :param steps: Ordered list of SceneSteps to execute
     :param overrides: Per-profile output setting overrides for this scene
@@ -224,6 +225,7 @@ class Scene:
     passcode_hash: str = ""
     last_executed: str | None = None
     execution_history: list[ExecutionHistoryEntry] = field(default_factory=list)
+    description: str = ""
     # R2 contract §4: unknown record-level scalar metadata passes through
     # load/edit/save on disk; public serializers exclude these private fields.
     _unknown_fields: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
@@ -245,6 +247,7 @@ class Scene:
         result: dict[str, Any] = {
             "id": self.id,
             "name": self.name,
+            "description": self.description,
             "icon": self.icon,
             "steps": [s.to_dict() for s in self.steps],
             "overrides": {
@@ -284,6 +287,7 @@ class Scene:
         declared_keys = {
             "id",
             "name",
+            "description",
             "icon",
             "steps",
             "overrides",
@@ -311,6 +315,7 @@ class Scene:
             passcode_hash=ensure_hashed_passcode(data.get("passcode_hash")) or "",
             last_executed=data.get("last_executed"),
             execution_history=history,
+            description=data["description"] if isinstance(data.get("description"), str) else "",
             _unknown_fields=unknown,
         )
 
@@ -728,6 +733,7 @@ class SceneManager:
         passcode_hash: str | None = None,
         profiles_map: dict[str, Any] | None = None,
         overrides: dict[str, dict[int, dict[str, bool]]] | None = None,
+        description: str = "",
     ) -> tuple[Scene | None, str | None]:
         """
         Create a new scene.
@@ -769,6 +775,7 @@ class SceneManager:
         scene = Scene(
             id=scene_id,
             name=name,
+            description=description,
             icon=icon,
             steps=step_list,
             overrides=copy.deepcopy(overrides or {}),
@@ -801,6 +808,7 @@ class SceneManager:
         passcode: str | None = None,
         passcode_hash: str | None = None,
         profiles_map: dict[str, Any] | None = None,
+        description: str | None = None,
     ) -> tuple[Scene | None, str | None]:
         """
         Update an existing scene.
@@ -828,6 +836,8 @@ class SceneManager:
         candidate = copy.deepcopy(scene)
         if name is not None:
             candidate.name = name
+        if description is not None:
+            candidate.description = description
         if icon is not None:
             candidate.icon = icon
         if steps is not None:

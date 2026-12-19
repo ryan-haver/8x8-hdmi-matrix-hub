@@ -266,6 +266,32 @@ async function runProfileOrScene(kind, id, { name, successMessage } = {}) {
     return { status: 'partial', result };
 }
 
+/**
+ * Save a profile or scene. Changing or removing its passcode needs the current
+ * one, so when the hub asks for it, prompt and send the same save again.
+ * @param {string} label - name shown in the prompt
+ * @param {(current?: {current_passcode: string}) => Promise<*>} send - sends the save with these extra fields
+ * @returns {Promise<*|null>} the answer, or null when the prompt was cancelled
+ */
+async function saveWithCurrentPasscode(label, send) {
+    try {
+        return await send();
+    } catch (err) {
+        if (err?.status !== 403 || err?.code !== 'passcode_required') throw err;
+    }
+    const passcode = await promptPasscode({
+        title: 'Current Passcode Required',
+        message: `Enter the current passcode of "${label}" to change its protection:`,
+    });
+    if (!passcode) return null;
+    try {
+        return await send({ current_passcode: passcode });
+    } catch (err) {
+        if (err?.code === 'invalid_passcode') err.message = 'the current passcode is wrong';
+        throw err;
+    }
+}
+
 if (typeof window !== 'undefined') {
     ensureConfirmDialogPromptPasscode();
     if (typeof document !== 'undefined') {
@@ -277,5 +303,6 @@ if (typeof window !== 'undefined') {
         promptPasscode,
         promptAndUnlock,
         runWithAuth,
+        saveWithCurrentPasscode,
     };
 }

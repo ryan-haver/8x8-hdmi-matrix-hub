@@ -325,7 +325,7 @@ _PROFILE_FIELDS = set(
     "id name icon outputs cec_config macros power_on_macro power_off_macro pinned pin_order favorite dashboard_visible dashboard_order password_protected passcode_hash execution_log".split()
 )
 _SCENE_FIELDS = set(
-    "id name icon steps overrides favorite dashboard_visible dashboard_order password_protected passcode_hash last_executed execution_history".split()
+    "id name description icon steps overrides favorite dashboard_visible dashboard_order password_protected passcode_hash last_executed execution_history".split()
 )
 _MACRO_FIELDS = set(
     "id name icon description steps continue_on_error favorite dashboard_visible dashboard_order created_at updated_at".split()

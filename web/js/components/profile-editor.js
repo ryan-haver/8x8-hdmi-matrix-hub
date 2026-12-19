@@ -322,6 +322,8 @@ class ProfileEditor {
     async openNew() {
         this.isEditing = false;
         this.currentProfile = null;
+        this.modal.querySelector('#profile-password-protected').checked = false;
+        this.modal.querySelector('#profile-password-fields').style.display = 'none';
         
         // Reset form
         this.modal.querySelector('#profile-editor-title').textContent = 'New Profile';
@@ -407,6 +409,8 @@ class ProfileEditor {
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
         this.currentProfile = null;
+        // A typed passcode must not stay in the page, or reach the next profile.
+        this.modal.querySelectorAll('#profile-passcode, #profile-passcode-confirm').forEach(input => { input.value = ''; });
     }
 
     /**
@@ -635,8 +639,10 @@ class ProfileEditor {
                     power_off_macro: powerOffMacro,
                     password_protected: passwordProtected
                 };
-                if (passcode) updateData.passcode = passcode;
-                const result = await api.updateProfile(this.currentProfile.id, updateData);
+                if (passwordProtected && passcode) updateData.passcode = passcode;
+                const id = this.currentProfile.id;
+                const result = await RunAction.saveWithCurrentPasscode(name, current => api.updateProfile(id, { ...updateData, ...current }));
+                if (!result) return;  // the passcode prompt was cancelled; keep the editor open
 
                 if (result?.success) {
                     toast.success(`Profile "${name}" updated`);
@@ -657,7 +663,7 @@ class ProfileEditor {
                     power_off_macro: powerOffMacro,
                     password_protected: passwordProtected
                 };
-                if (passcode) createData.passcode = passcode;
+                if (passwordProtected && passcode) createData.passcode = passcode;
                 const result = await api.createProfile(createData);
                 
                 if (result?.success) {

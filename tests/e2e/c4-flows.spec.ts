@@ -164,3 +164,75 @@ test('scene editor: a new scene offers exclusions, keeps typed fields and is cre
     await hub.dispose();
   }
 });
+
+/** Answer the next passcode prompt; resolves with its text. */
+const answerPrompt = (page: Page, value: string) => new Promise<string>((resolve) => {
+  page.once('dialog', async (dialog) => {
+    const message = dialog.message();
+    await dialog.accept(value);
+    resolve(message);
+  });
+});
+
+test('scene editor: saves the description and changes a passcode with the current one', async ({ page }) => {
+  const hub = await hubApi('10.250.0.45');
+  const created = await hub.post('/api/v2/scenes', {
+    data: { name: 'Locked scene', description: 'First', password_protected: true, passcode: '2468' },
+  });
+  const { id } = (await created.json()).data.scene;
+  const url = `/api/v2/scenes/${id}`;
+  let pin = '2468';
+  try {
+    await preparePage(page);
+    await openUi(page);
+    await settingsScenes(page);
+    await page.locator(`#settings-drawer .edit-scene-btn[data-id="${id}"]`).click();
+    await page.locator('#scene-editor-modal.open').waitFor();
+    await expect(page.locator('#scene-desc')).toHaveValue('First');
+    await page.locator('#scene-desc').fill('Second');
+    await page.locator('#scene-passcode').fill('1357');
+    const prompt = answerPrompt(page, '2468');
+    await page.locator('#scene-editor-save').click();
+    expect(await prompt).toContain('current passcode of "Locked scene"');
+    await expect(page.locator('#scene-editor-modal')).not.toHaveClass(/open/);
+    pin = '1357';
+    expect((await (await hub.get(url)).json()).data.scene.description).toBe('Second');
+    expect((await hub.post(`${url}/execute`, { data: { passcode: '2468' } })).status()).toBe(403);
+  } finally {
+    expect((await hub.delete(url, { headers: { 'X-Passcode': pin } })).status()).toBe(200);
+    await hub.dispose();
+  }
+});
+
+test('profile editor: removes a passcode with the current one and forgets a typed one', async ({ page }) => {
+  const hub = await hubApi('10.250.0.46');
+  const id = 'e2e_locked_profile';
+  const created = await hub.post('/api/profile', {
+    data: { id, name: 'Locked profile', outputs: { 1: { input: 1 } }, password_protected: true, passcode: '2468' },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  try {
+    await preparePage(page);
+    await openUi(page);
+    await page.locator('.tab-btn[data-tab="profiles"]:visible').first().click();
+    const edit = page.locator(`#scenes-list .edit-scene-btn[data-scene-id="${id}"]`);
+    await edit.click();
+    await page.locator('#profile-editor-modal.visible').waitFor();
+    await page.locator('#profile-passcode').fill('9753');
+    await page.locator('#cancel-profile-btn').click();
+    await expect(page.locator('#profile-passcode')).toHaveValue('');
+
+    await edit.click();
+    await page.locator('#profile-editor-modal.visible').waitFor();
+    await page.locator('label:has(#profile-password-protected)').click();
+    const prompt = answerPrompt(page, '2468');
+    await page.locator('#save-profile-btn').click();
+    expect(await prompt).toContain('current passcode of "Locked profile"');
+    await expect(page.locator('#profile-editor-modal')).not.toHaveClass(/visible/);
+    const profiles = (await (await hub.get('/api/profiles')).json()).data.profiles as { id: string; password_protected: boolean }[];
+    expect(profiles.find((p) => p.id === id)?.password_protected).toBe(false);
+  } finally {
+    await hub.delete(`/api/profile/${id}`, { headers: { 'X-Passcode': '2468' } });
+    await hub.dispose();
+  }
+});

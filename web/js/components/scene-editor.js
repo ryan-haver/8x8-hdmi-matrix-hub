@@ -462,7 +462,9 @@ class SceneEditor {
         this.savingDraft = draft;
         try {
             if (this.sceneId) {
-                await api.updateScene(this.sceneId, data);
+                const id = this.sceneId;
+                const saved = await RunAction.saveWithCurrentPasscode(name, current => api.updateScene(id, { ...data, ...current }));
+                if (!saved) return;  // the passcode prompt was cancelled; keep the draft open
                 toast.success('Scene updated');
             } else {
                 await api.createScene(data);
@@ -471,7 +473,7 @@ class SceneEditor {
             state.loadPhase8Scenes();
             if (this.sceneData === draft) this.close();
         } catch (err) {
-            toast.error('Failed to save scene');
+            toast.error(`Failed to save scene: ${err.message}`);
         } finally {
             if (this.savingDraft === draft) this.savingDraft = null;
         }

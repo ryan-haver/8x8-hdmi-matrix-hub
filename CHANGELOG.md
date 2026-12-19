@@ -41,6 +41,14 @@ sees what was proved, not only what was merged.
 - Refuse a scene step whose `type` or `id` is not text, or whose `params` is
   not an object, with `400`. The public validate routes no longer return the
   text of internal errors.
+- Save the description of a scene. The editor offered the field, but the hub
+  dropped what was typed. `POST` and `PUT /api/v2/scenes` now keep
+  `description`, and scenes report it.
+- The scene and profile editors ask for the current passcode when a change
+  needs it. Changing or removing a passcode there always failed before. A
+  failed scene save now says why.
+- A passcode typed in the profile editor is cleared when the editor closes. It
+  used to carry over to the next profile opened.
 - The scene editor clears a typed passcode when it closes or protection is
   switched off, and keeps the cursor in place while it checks for conflicts.
 - Run Remote 3 setup/reconfiguration through the shared runtime. Flic and

@@ -56,6 +56,19 @@ async def test_get_one_scene_and_404(data_hub):
     assert (await data_hub.get("/api/v2/scenes/nope")).status == 404
 
 
+async def test_description_is_saved_and_kept_by_other_updates(data_hub):
+    scene = await create(data_hub, name="Game", description="Sunday match")
+    assert scene["description"] == "Sunday match"
+    url = f"/api/v2/scenes/{scene['id']}"
+    assert (await data_hub.put(url, json={"name": "Games"})).status == 200
+    saved = json.loads((data_hub.data_dir / "scenes_v2.json").read_text(encoding="utf-8"))
+    assert [s["description"] for s in saved["scenes"] if s["id"] == scene["id"]] == ["Sunday match"]
+    resp = await data_hub.put(url, json={"description": ""})
+    assert (await body(resp))["data"]["scene"]["description"] == ""
+    assert (await data_hub.put(url, json={"description": 5})).status == 400
+    assert (await data_hub.post("/api/v2/scenes", json={"name": "Bad", "description": []})).status == 400
+
+
 async def test_create_with_a_profile_step_while_profiles_exist(data_hub):
     """API-05: the protected-profile check used ``p.id`` on the dicts ``list_profiles()`` returns -> 500."""
     scene = await create(data_hub, name="Game", steps=[{"type": "profile", "id": "game_day"}])
