@@ -161,6 +161,7 @@ from .scenes_v2 import (
     handle_set_override,
     handle_update_scene,
     handle_validate_scene,
+    handle_validate_scene_draft,
 )
 from .scenes_v2 import (
     handle_create_scene as handle_create_scene_v2,
@@ -515,6 +516,7 @@ def create_rest_app(data_dir: Path | None = None, *, runtime=None, integration_r
     app.router.add_post("/api/v2/scenes/{scene_id}/execute", handle_execute_scene)
     app.router.add_get("/api/v2/scenes/{scene_id}/history", handle_scene_history)
     app.router.add_post("/api/v2/scenes/{scene_id}/validate", handle_validate_scene)
+    app.router.add_post("/api/v2/scenes/validate", handle_validate_scene_draft)
     app.router.add_put("/api/v2/scenes/{scene_id}/override", handle_set_override)
     app.router.add_delete("/api/v2/scenes/{scene_id}/override", handle_clear_override)
     app.router.add_post("/api/v2/scenes/{scene_id}/steps", handle_add_step)

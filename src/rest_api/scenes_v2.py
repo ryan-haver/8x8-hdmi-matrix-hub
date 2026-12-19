@@ -12,6 +12,7 @@ Scenes:
   POST   /api/v2/scenes/{scene_id}/execute — execute scene (optional passcode in body)
   GET    /api/v2/scenes/{scene_id}/history  — execution history
   POST   /api/v2/scenes/{scene_id}/validate — detect conflicts
+  POST   /api/v2/scenes/validate            — detect conflicts in an unsaved draft
   PUT    /api/v2/scenes/{scene_id}/override — set/clear override
   POST   /api/v2/scenes/{scene_id}/steps   — add step
   DELETE /api/v2/scenes/{scene_id}/steps/{index} — remove step
@@ -497,6 +498,35 @@ async def handle_validate_scene(request: web.Request) -> web.Response:
         )
     except Exception as e:
         _LOG.error("Error validating scene %s: %s", scene_id, e)
+        return await _json_response(False, error=str(e), status=500)
+
+
+async def handle_validate_scene_draft(request: web.Request) -> web.Response:
+    """POST /api/v2/scenes/validate — detect conflicts in unsaved scene steps; nothing is stored."""
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            return await _json_response(False, error="Body must be a JSON object", status=400)
+        try:
+            steps = _parse_steps(data.get("steps", []))
+            overrides = _parse_overrides(data.get("overrides", {}))
+        except (TypeError, ValueError) as exc:
+            return await _json_response(False, error=str(exc), status=400)
+        for i, step in enumerate(steps):
+            err = step.validate()
+            if err:
+                return await _json_response(False, error=f"Step {i}: {err}", status=400)
+
+        draft = Scene(id="", name="", steps=steps, overrides=overrides)
+        conflicts = detect_conflicts(draft, _profile_map(steps))
+        return await _json_response(
+            True,
+            {"conflicts": [c.to_dict() for c in conflicts], "has_conflicts": len(conflicts) > 0},
+        )
+    except json.JSONDecodeError:
+        return await _json_response(False, error="Invalid JSON body", status=400)
+    except Exception as e:
+        _LOG.error("Error validating a scene draft: %s", e)
         return await _json_response(False, error=str(e), status=500)
 
 

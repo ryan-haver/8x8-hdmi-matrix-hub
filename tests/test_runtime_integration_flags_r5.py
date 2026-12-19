@@ -127,7 +127,7 @@ def test_routes_absence_when_flic_disabled():
 
 
 def test_rest_app_route_inventory_with_flic_flag(tmp_path: Path):
-    """create_rest_app route count reflects Flic flag (177 with Flic, 175 without)."""
+    """create_rest_app route count reflects Flic flag (178 with Flic, 176 without)."""
     # 1. Enabled via environment (default)
     app_enabled = create_rest_app(data_dir=tmp_path, integration_routes=[
         ("POST", "/api/integrations/flic/register", MagicMock()),

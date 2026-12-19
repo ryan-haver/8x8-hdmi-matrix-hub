@@ -4381,7 +4381,7 @@ features:
   claim: docs/API_REFERENCE.md; src/rest_api/app.py route table
   interfaces:
     rest: [GET /api/v2/scenes, POST /api/v2/scenes, 'GET /api/v2/scenes/{scene_id}', 'PUT /api/v2/scenes/{scene_id}', 'DELETE
-        /api/v2/scenes/{scene_id}', 'POST /api/v2/scenes/{scene_id}/execute', 'POST /api/v2/scenes/{scene_id}/validate', 'POST
+        /api/v2/scenes/{scene_id}', 'POST /api/v2/scenes/{scene_id}/execute', 'POST /api/v2/scenes/{scene_id}/validate', POST /api/v2/scenes/validate, 'POST
         /api/v2/scenes/{scene_id}/steps', 'DELETE /api/v2/scenes/{scene_id}/steps/{index}', 'PUT|DELETE /api/v2/scenes/{scene_id}/override',
       'GET /api/v2/scenes/{scene_id}/history']
   target: V2
@@ -5661,7 +5661,7 @@ features:
   title: Validate a scene and detect conflicting steps
   claim: POST /api/v2/scenes/{id}/validate
   interfaces:
-    rest: ['POST /api/v2/scenes/{scene_id}/validate']
+    rest: ['POST /api/v2/scenes/{scene_id}/validate', POST /api/v2/scenes/validate]
     ui: [editor/scene/conflicts, editor/scene/validation-error]
   target: V3
   current: V3

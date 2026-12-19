@@ -28,6 +28,10 @@ sees what was proved, not only what was merged.
 - Undo a scene deletion or exclusion change that could not be saved. It stayed
   in memory, so a later save could make it permanent. `DELETE` now reports the
   failed save instead of `404`.
+- The scene editor keeps exclusion changes in the open draft until **Save**;
+  **Cancel** discards them. Before, ticking one changed the hub at once. A new
+  scene now offers exclusions before its first save, through the read-only
+  `POST /api/v2/scenes/validate`.
 - Run Remote 3 setup/reconfiguration through the shared runtime. Flic and
   Home Assistant discovery follow their startup flags and share the same hub
   client.

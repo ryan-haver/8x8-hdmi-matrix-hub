@@ -805,6 +805,11 @@ class MatrixAPI {
         return this.post(`/api/v2/scenes/${id}/validate`);
     }
 
+    /** Conflicts of an unsaved scene; the hub stores nothing. */
+    async validateSceneDraft({ steps, overrides }) {
+        return this.post('/api/v2/scenes/validate', { steps, overrides });
+    }
+
     async setOverride(sceneId, { profile_id, output_num, setting_key, disabled = true }) {
         return this.put(`/api/v2/scenes/${sceneId}/override`, { profile_id, output_num, setting_key, disabled });
     }

@@ -231,6 +231,53 @@ async def test_validate_reports_conflicts(data_hub):
     assert (await data_hub.post("/api/v2/scenes/nope/validate")).status == 404
 
 
+_DRAFT_STEPS = [{"type": "profile", "id": "movie_night"}, {"type": "profile", "id": "game_day"}]
+
+
+async def test_validate_draft_reports_conflicts_and_stores_nothing(data_hub, simulator):
+    before = (await body(await data_hub.get("/api/v2/scenes")))["data"]
+    resp = await data_hub.post("/api/v2/scenes/validate", json={"steps": _DRAFT_STEPS})
+    assert resp.status == 200, await resp.text()
+    data = (await body(resp))["data"]
+    assert data["has_conflicts"] is True and data["conflicts"]
+
+    # Skipping one side of a conflict settles it, as it does for a saved scene.
+    first = data["conflicts"][0]
+    overrides = {first["profiles"][0]["id"]: {str(first["output"]): {first["setting"]: True}}}
+    resp = await data_hub.post("/api/v2/scenes/validate", json={"steps": _DRAFT_STEPS, "overrides": overrides})
+    assert (await body(resp))["data"]["conflicts"] == data["conflicts"][1:]
+
+    assert (await body(await data_hub.get("/api/v2/scenes")))["data"] == before
+    assert sim_writes(simulator) == []
+
+
+async def test_validate_draft_agrees_with_the_saved_scene(data_hub):
+    created = await body(await data_hub.post("/api/v2/scenes", json={"name": "Saved", "steps": _DRAFT_STEPS}))
+    scene_id = created["data"]["scene"]["id"]
+    saved = (await body(await data_hub.post(f"/api/v2/scenes/{scene_id}/validate")))["data"]
+    draft = (await body(await data_hub.post("/api/v2/scenes/validate", json={"steps": _DRAFT_STEPS})))["data"]
+    assert draft["conflicts"] == saved["conflicts"] != []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {"steps": "movie_night"},
+        {"steps": [{"type": "nope", "id": "x"}]},
+        {"steps": [{"type": "profile", "id": ""}]},
+        {"steps": [{"type": "profile", "id": "movie_night", "params": 5}]},
+        {"steps": [], "overrides": None},
+        {"steps": [], "overrides": {"movie_night": {"9": {"input": True}}}},
+        {"steps": [], "overrides": {"movie_night": {"1": {"nope": True}}}},
+    ],
+)
+async def test_validate_draft_refuses_a_bad_body(data_hub, payload):
+    resp = await data_hub.post("/api/v2/scenes/validate", json=payload)
+    assert resp.status == 400, await resp.text()
+    assert (await body(resp))["success"] is False
+
+
 async def test_history_404(data_hub):
     assert (await data_hub.get("/api/v2/scenes/nope/history")).status == 404
 

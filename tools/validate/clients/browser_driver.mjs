@@ -292,7 +292,7 @@ Object.assign(FLOWS, {
     await openUi(page, steps);
     await page.evaluate(() => { window.location.hash = '#settings/scenes'; });
     await page.locator('#settings-drawer.open').waitFor();
-    const call = waitForCall(page, 'POST', `/api/v2/scenes/${p.scene_id}/validate`);
+    const call = waitForCall(page, 'POST', '/api/v2/scenes/validate');
     await page.locator(`#settings-drawer .edit-scene-btn[data-id="${p.scene_id}"]`).click();
     await page.locator('#scene-editor-modal.open .conflict-warnings').waitFor();
     steps.push('open the saved scene through Settings; read its actual profile conflicts');

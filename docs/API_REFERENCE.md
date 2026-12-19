@@ -1702,6 +1702,7 @@ Every route registered by `src/rest_api/app.py::create_rest_app()` and emitted b
 | `POST /api/v2/scenes` | `v2` | `admin` | `post_api_v2_scenes` | POST /api/v2/scenes — create a new scene. |
 | `POST /api/v2/scenes/{scene_id}/execute` | `v2` | `control` | `post_api_v2_scenes_scene_id_execute` | POST /api/v2/scenes/{scene_id}/execute — execute a scene. |
 | `POST /api/v2/scenes/{scene_id}/steps` | `v2` | `admin` | `post_api_v2_scenes_scene_id_steps` | POST /api/v2/scenes/{scene_id}/steps — add a step to a scene. |
+| `POST /api/v2/scenes/validate` | `v2` | `public` | `post_api_v2_scenes_validate` | POST /api/v2/scenes/validate — detect conflicts in unsaved scene steps; nothing is stored. |
 | `POST /api/v2/scenes/{scene_id}/validate` | `v2` | `public` | `post_api_v2_scenes_scene_id_validate` | POST /api/v2/scenes/{scene_id}/validate — detect conflicts in scene steps. |
 | `PUT /api/cec/macro/{macro_id}` | `cec` | `admin` | `put_api_cec_macro_macro_id` | Update an existing CEC macro. |
 | `PUT /api/dashboard/layout` | `dashboard` | `admin` | `put_api_dashboard_layout` | PUT /api/dashboard/layout — replace the full layout atomically. |
