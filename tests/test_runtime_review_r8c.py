@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import aiohttp
 import pytest
@@ -61,7 +62,8 @@ async def test_candidate_close_interruption_restores_original(runtime_sim, monke
             async with asyncio.timeout(7):
                 while not setup.cancelling():
                     await asyncio.sleep(0.01)
-            assert asyncio.get_running_loop().time() - started >= 5
+            # The loop may fire a timer one clock step early (15.6 ms on Windows).
+            assert asyncio.get_running_loop().time() - started >= 5 - time.get_clock_info("monotonic").resolution
         release.set()
         if interruption in {"cancel", "cancel_at_close"}:
             with pytest.raises(asyncio.CancelledError):
