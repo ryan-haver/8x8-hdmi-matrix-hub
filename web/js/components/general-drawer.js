@@ -696,9 +696,14 @@ class GeneralDrawer {
         try {
             const run = window.RunAction?.runWithAuth || ((fn) => fn());
             const created = await run(() => window.api.createApiKey({ name }));
-            this.lastCreatedApiKey = created;
             if (nameInput) nameInput.value = "";
-            if (typeof toast !== "undefined") toast.success("API key created");
+            if (this.isOpen) {
+                this.lastCreatedApiKey = created;
+                if (typeof toast !== "undefined") toast.success("API key created");
+            } else if (typeof toast !== "undefined") {
+                // Closed meanwhile: the key must not appear in the closed drawer.
+                toast.error("API key created, but the settings were closed before it was shown. Revoke it and create a new one.");
+            }
             await this.loadAuthStatus();
         } catch (err) {
             if (typeof toast !== "undefined") toast.error(`Failed to create API key: ${err.message}`);

@@ -165,6 +165,7 @@ SHORTCUTS = """
             activeElement: null,
             addEventListener(type, fn) { if (type === 'keydown') keydown = fn; },
             querySelector(selector) {
+                if (!selector.includes('data-tab')) return null;  // no editor is open
                 const tab = /^\\[data-tab="([^"]+)"\\]$/.exec(selector);
                 if (!tab || !tabs.includes(tab[1])) { done.missing.push(selector); return null; }
                 return { click() { done.clicks.push(tab[1]); } };

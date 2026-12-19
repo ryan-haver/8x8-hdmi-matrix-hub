@@ -460,6 +460,54 @@ def test_the_general_drawer_forgets_typed_pins_and_a_new_key_when_it_closes() ->
             return [pins.map(input => input.value).join(), banner.innerHTML, drawer.lastCreatedApiKey];
         });
         expect(left).toEqual([',,', '', null]);
+
+        // A key that arrives after closing is not kept; one that arrives while open is.
+        expect(await page.evaluate(async () => {
+            const drawer = window.generalDrawer, results = [];
+            window.toast = { success: message => results.push(message), error: message => results.push(message) };
+            drawer.loadAuthStatus = async () => {};
+            for (const stillOpen of [false, true]) {
+                let answer;
+                api.createApiKey = () => new Promise(resolve => { answer = resolve; });
+                drawer.isOpen = true;
+                const creating = drawer.handleCreateApiKey();
+                if (!stillOpen) drawer.close();
+                answer({ id: '2', key: 'late' });
+                await creating;
+                results.push(drawer.lastCreatedApiKey);
+            }
+            return results;
+        })).toEqual([expect.stringContaining('Revoke it'), null, 'API key created', { id: '2', key: 'late' }]);
+    """, scripts=())
+
+
+def test_page_shortcuts_wait_while_an_editor_is_open() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.ContextMenu = { closeAll: () => {} };
+            window.profileEditor = { openNew: () => calls.push('new profile') };
+            document.body.insertAdjacentHTML('beforeend', '<div id="scene-editor-modal"></div><div id="profile-editor-modal"></div>');
+        });
+        await page.addScriptTag({ path: 'web/js/components/keyboard-shortcuts.js' });
+        await page.evaluate(() => {
+            KeyboardShortcuts.init();
+            KeyboardShortcuts.register('Escape', 'Close', () => calls.push('escape'));
+        });
+        const press = () => page.evaluate(() => {
+            calls.length = 0;
+            for (const key of ['n', '?', 'Escape']) document.dispatchEvent(new KeyboardEvent('keydown', { key }));
+            const help = KeyboardShortcuts.helpVisible;
+            KeyboardShortcuts.hideHelp();
+            return [...calls, help];
+        });
+        const show = (id, name, on) => page.evaluate(([i, n, o]) => document.getElementById(i).classList.toggle(n, o), [id, name, on]);
+        expect(await press()).toEqual(['new profile', 'escape', true]);
+        for (const [id, name] of [['scene-editor-modal', 'open'], ['profile-editor-modal', 'visible']]) {
+            await show(id, name, true);
+            expect(await press()).toEqual(['escape', false]);
+            await show(id, name, false);
+        }
+        expect(await press()).toEqual(['new profile', 'escape', true]);
     """, scripts=())
 
 

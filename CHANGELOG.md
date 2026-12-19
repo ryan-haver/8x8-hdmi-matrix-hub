@@ -57,6 +57,8 @@ sees what was proved, not only what was merged.
   always failed before, without a message for a scene.
 - A deletion refused by the hub shows the hub's reason instead of an HTTP code.
 - Escape closes the scene editor, and a scene that cannot be loaded says why.
+- Page shortcuts such as `n` and `?` do nothing while a scene or profile editor
+  is open. `n` used to replace an unsaved profile with an empty one.
 - Closing the General settings clears typed PINs and the new API key shown there.
   Copy a new key before closing; it cannot be shown again.
 - A scene name over 200 or description over 2000 characters, or a name that is

@@ -154,6 +154,9 @@ class KeyboardShortcuts {
             if (typeof target.blur === 'function') target.blur();
         }
 
+        // An open editor holds an unsaved draft: no other dialog may open over it or replace it.
+        if (e.key !== 'Escape' && document.querySelector('#scene-editor-modal.open, #profile-editor-modal.visible')) return;
+
         const parsed = {
             ctrl: e.ctrlKey,
             shift: e.shiftKey,
