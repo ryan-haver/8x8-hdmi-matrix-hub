@@ -52,6 +52,7 @@ class SceneEditor {
         });
 
         document.body.appendChild(this.modal);
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
     }
 
     async open(sceneId) {
@@ -88,6 +89,7 @@ class SceneEditor {
         window.settingsDrawer?.close();
         this.modal.classList.add('open');
         this.modal.setAttribute('aria-hidden', 'false');
+        this.focus?.enter();
         if (sceneId) await this.validateScene();
     }
 
@@ -99,6 +101,7 @@ class SceneEditor {
         if (passcode) passcode.value = '';  // never leave a typed passcode in the closed form
         this.modal.classList.remove('open');
         this.modal.setAttribute('aria-hidden', 'true');
+        this.focus?.leave();
         this.sceneId = null;
         this.sceneData = null;
         this.conflicts = [];

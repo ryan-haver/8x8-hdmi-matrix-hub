@@ -461,23 +461,26 @@ def test_the_general_drawer_forgets_typed_pins_and_a_new_key_when_it_closes() ->
         });
         expect(left).toEqual([',,', '', null]);
 
-        // A key that arrives after closing is not kept; one that arrives while open is.
+        // A key that arrives after closing is not kept, even if the drawer is open again.
         expect(await page.evaluate(async () => {
             const drawer = window.generalDrawer, results = [];
             window.toast = { success: message => results.push(message), error: message => results.push(message) };
             drawer.loadAuthStatus = async () => {};
-            for (const stillOpen of [false, true]) {
+            drawer.refreshContent = () => {};
+            for (const then of ['stay', 'close', 'reopen']) {
                 let answer;
                 api.createApiKey = () => new Promise(resolve => { answer = resolve; });
-                drawer.isOpen = true;
+                drawer.open();
                 const creating = drawer.handleCreateApiKey();
-                if (!stillOpen) drawer.close();
+                if (then !== 'stay') drawer.close();
+                if (then === 'reopen') drawer.open();
                 answer({ id: '2', key: 'late' });
                 await creating;
                 results.push(drawer.lastCreatedApiKey);
+                drawer.close();
             }
             return results;
-        })).toEqual([expect.stringContaining('Revoke it'), null, 'API key created', { id: '2', key: 'late' }]);
+        })).toEqual(['API key created', { id: '2', key: 'late' }, expect.stringContaining('Revoke it'), null, expect.stringContaining('Revoke it'), null]);
     """, scripts=())
 
 
@@ -486,7 +489,7 @@ def test_page_shortcuts_wait_while_an_editor_is_open() -> None:
         await page.evaluate(() => {
             window.ContextMenu = { closeAll: () => {} };
             window.profileEditor = { openNew: () => calls.push('new profile') };
-            document.body.insertAdjacentHTML('beforeend', '<div id="scene-editor-modal"></div><div id="profile-editor-modal"></div>');
+            document.body.insertAdjacentHTML('beforeend', '<div id="scene-editor-modal"></div><div id="macros" class="settings-modal-overlay"></div>');
         });
         await page.addScriptTag({ path: 'web/js/components/keyboard-shortcuts.js' });
         await page.evaluate(() => {
@@ -502,13 +505,52 @@ def test_page_shortcuts_wait_while_an_editor_is_open() -> None:
         });
         const show = (id, name, on) => page.evaluate(([i, n, o]) => document.getElementById(i).classList.toggle(n, o), [id, name, on]);
         expect(await press()).toEqual(['new profile', 'escape', true]);
-        for (const [id, name] of [['scene-editor-modal', 'open'], ['profile-editor-modal', 'visible']]) {
+        for (const [id, name] of [['scene-editor-modal', 'open'], ['macros', 'visible']]) {
             await show(id, name, true);
             expect(await press()).toEqual(['escape', false]);
             await show(id, name, false);
         }
         expect(await press()).toEqual(['new profile', 'escape', true]);
     """, scripts=())
+
+
+def test_tab_stays_in_an_open_editor_but_not_below_another_dialog() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.Helpers = { escapeHtml: value => value };
+            document.body.insertAdjacentHTML('beforeend', '<button id="behind">Behind</button>');
+        });
+        await page.addStyleTag({ content: '.modal { visibility: hidden; transition: visibility .2s; } .modal.open { visibility: visible; }' });
+        for (const path of ['utils/focus-trap.js', 'components/scene-editor.js']) await page.addScriptTag({ path: `web/js/${path}` });
+        const focused = () => page.evaluate(() => document.activeElement.id || document.activeElement.className);
+        await page.locator('#launcher').focus();
+        await page.evaluate(() => window.sceneEditor.open());
+        await expect.poll(focused).toBe('scene-editor-modal');
+        await page.keyboard.press('Shift+Tab');
+        expect(await focused()).toBe('scene-editor-save');
+        await page.keyboard.press('Tab');
+        expect(await focused()).toBe('btn-icon modal-close');
+        await page.keyboard.press('Tab');
+        expect(await focused()).toBe('scene-editor-name');
+
+        // A dialog above the editor keeps the focus, whether or not it handles Tab itself.
+        await page.evaluate(() => { window.shell = new EditorShell({ title: 'Wait' }).open(); });
+        for (let i = 0; i < 6; i++) {
+            await page.keyboard.press('Tab');
+            expect(await page.evaluate(() => shell.dialog.contains(document.activeElement))).toBe(true);
+        }
+        await page.evaluate(() => {
+            shell.close();
+            document.body.insertAdjacentHTML('beforeend', '<div id="confirm"><button id="no">No</button><button id="yes">Yes</button></div>');
+            document.getElementById('no').focus();
+        });
+        await page.keyboard.press('Tab');
+        expect(await focused()).toBe('yes');
+
+        await page.locator('#scene-editor-name').focus();
+        await page.keyboard.press('Escape');
+        expect(await focused()).toBe('launcher');
+    """, scripts=("editor-shell.js",))
 
 
 def test_a_refused_deletion_shows_the_reason_of_the_hub() -> None:

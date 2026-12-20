@@ -288,6 +288,8 @@ class ProfileEditor {
         const cecBtn = this.modal.querySelector('#open-cec-config-btn');
         if (cecBtn) cecBtn.addEventListener('click', () => this.openCecConfig());
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.modal.getAttribute('aria-hidden') === 'false') {
@@ -353,6 +355,7 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
         
         // Focus name input
         setTimeout(() => this.modal.querySelector('#profile-name').focus(), 100);
@@ -409,6 +412,7 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
     }
 
     /**
@@ -418,6 +422,7 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'true');
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
+        this.focus?.leave();
         this.currentProfile = null;
         this.session = null;
         this.clearPasscodes();

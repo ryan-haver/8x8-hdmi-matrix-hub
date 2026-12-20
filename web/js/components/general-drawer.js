@@ -9,6 +9,7 @@
 class GeneralDrawer {
     constructor() {
         this.isOpen = false;
+        this.session = null;
         this.container = null;
         this.backdrop = null;
         this.authStatus = null;
@@ -691,17 +692,18 @@ class GeneralDrawer {
      * Create a new API key
      */
     async handleCreateApiKey() {
+        const session = this.session;
         const nameInput = this.container.querySelector("#general-api-key-name-input");
         const name = (nameInput?.value || "").trim();
         try {
             const run = window.RunAction?.runWithAuth || ((fn) => fn());
             const created = await run(() => window.api.createApiKey({ name }));
-            if (nameInput) nameInput.value = "";
-            if (this.isOpen) {
+            if (this.session === session) {
+                if (nameInput) nameInput.value = "";
                 this.lastCreatedApiKey = created;
                 if (typeof toast !== "undefined") toast.success("API key created");
             } else if (typeof toast !== "undefined") {
-                // Closed meanwhile: the key must not appear in the closed drawer.
+                // Closed meanwhile: the key must not appear in the closed or reopened drawer.
                 toast.error("API key created, but the settings were closed before it was shown. Revoke it and create a new one.");
             }
             await this.loadAuthStatus();
@@ -748,6 +750,7 @@ class GeneralDrawer {
             window.overlayManager.onOpen("general-drawer");
         }
         this.isOpen = true;
+        this.session = {};  // an answer asked for before this opening is not shown in it
         this.container.classList.add("open");
         this.container.setAttribute("aria-hidden", "false");
         this.backdrop.classList.add("open");
@@ -785,6 +788,7 @@ class GeneralDrawer {
             window.overlayManager.onClose("general-drawer");
         }
         this.isOpen = false;
+        this.session = null;
         this.container.classList.remove("open");
         this.container.setAttribute("aria-hidden", "true");
         this.backdrop.classList.remove("open");
