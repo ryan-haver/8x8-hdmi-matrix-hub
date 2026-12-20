@@ -114,6 +114,7 @@ class ImagePullError(Exception):
 
 
 #: One try; three of them and the waits stay well inside the CI job's 25 minutes.
+#: On a slow connection, ``docker pull`` the image first: one that is there is not downloaded.
 PULL_TIMEOUT = 300
 
 
@@ -132,9 +133,9 @@ def _pull(image: str, delays: tuple[float, ...] = (10, 30)) -> None:
         if delay is not None:
             time.sleep(delay)
     # Docker's message can hold a proxy login or a signed download address.
-    reason = re.sub(r"//[^/\s@]+@", "//***@", reason)
-    reason = re.sub(r"(https?://[^\s?\"']+)\?[^\s\"']+", r"\1?***", reason)
-    raise ImagePullError(f"docker pull {image} failed {len(delays) + 1} times: {reason}")
+    message = f"docker pull {image} failed {len(delays) + 1} times: {reason}"
+    message = re.sub(r"(https?://[^\s?\"']+)\?[^\s\"']+", r"\1?***", message)
+    raise ImagePullError(re.sub(r"//[^/\s?#\"']+@", "//***@", message))
 
 
 class HomeAssistantClient(Client):

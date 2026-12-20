@@ -68,6 +68,8 @@ def test_pull_that_works_is_not_repeated(docker: FakeDocker):
     ((-9, "", ""), "exit status -9"),
     (None, "no result after 300 seconds"),
     ((1, "", 'Get "https://cdn.example/blob?sig=abc&se=1": EOF'), 'Get "https://cdn.example/blob?***": EOF'),
+    ((1, "", 'Get "https://cdn.example?account=a@b.example&token=abc": EOF'), 'Get "https://cdn.example?***": EOF'),
+    ((1, "", "proxyconnect http://me@corp:pw@proxy.example:3128 refused"), "proxyconnect http://***@proxy.example:3128 refused"),
     ((1, "", "proxyconnect http://user:pw@proxy.example:3128 refused"), "proxyconnect http://***@proxy.example:3128 refused"),
 ])
 def test_pull_that_keeps_failing_gives_a_reason_without_secrets(docker: FakeDocker, last, reason: str):
@@ -94,7 +96,7 @@ def test_every_try_fits_into_the_ci_job(docker: FakeDocker):
     with pytest.raises(ha.ImagePullError):
         ha._pull(IMAGE)
     workflow = (ha.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = re.search(r"^  validation-ha:\n.*?timeout-minutes: (\d+)", workflow, re.DOTALL | re.MULTILINE)
+    job = re.search(r"^  validation-ha:\n(?:(?:    .*)?\n)*?    timeout-minutes: (\d+)", workflow, re.MULTILINE)
     assert job is not None
     # Home Assistant itself may take 5 minutes to start.
     assert sum(docker.timeouts) + sum(docker.waits) + 300 < int(job[1]) * 60
