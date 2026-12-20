@@ -234,7 +234,14 @@
                     return shell.open();
                 }
                 const sources = { profile: appState.profiles, system_action: appState.systemActions, macro: appState.cecMacros };
-                const items = (sources[type] || []).map(item => ({ ...item, id: item.id || item.key, label: item.name }));
+                // The hub refuses a scene that has a profile twice.
+                const used = new Set(type === 'profile' ? scene.steps.filter(step => step.type === type).map(step => step.id) : []);
+                const items = (sources[type] || []).map(item => ({ ...item, id: item.id || item.key, label: item.name }))
+                    .filter(item => !used.has(item.id));
+                if (used.size && !items.length) {
+                    window.toast?.info('Every profile is already in this scene');
+                    return undefined;
+                }
                 return EditorShell.openPicker({
                     title: `Add ${type.replace('_', ' ')}`, items,
                     onSelect: item => {

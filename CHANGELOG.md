@@ -57,6 +57,8 @@ sees what was proved, not only what was merged.
   always failed before, without a message for a scene.
 - A deletion refused by the hub shows the hub's reason instead of an HTTP code.
 - Escape closes the scene editor, and a scene that cannot be loaded says why.
+- The scene editor no longer offers a profile that is already in the scene. The
+  hub refuses a scene that has one twice, so saving failed.
 - Page shortcuts such as `n` and `?` do nothing while an editor is open. `n` used
   to replace an unsaved profile with an empty one.
 - Tab stays inside an open scene, profile, CEC macro or CEC settings editor, and

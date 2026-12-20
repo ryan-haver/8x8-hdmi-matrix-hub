@@ -169,8 +169,23 @@ def test_scene_step_bridge_replaces_all_prompt_paths_without_changing_markup() -
         await expect(page.locator('#scene-desc')).toHaveValue('Keep my description');
         expect(await page.evaluate(() => calls)).toEqual(['validate']);
         await page.evaluate(() => sceneEditor.addStep('macro'));
+        await expect(page.getByRole('option')).toHaveText(['TV On']);  // a macro may be used again
         await page.keyboard.press('Escape');
         expect(await page.evaluate(() => sceneEditor.sceneData.steps.length)).toBe(4);
+
+        // The hub refuses a profile that is in the scene twice, so it is not offered again.
+        await page.evaluate(() => {
+            window.toast = { info: message => calls.push(message) };
+            state.profiles.push({ id: 'music', name: 'Music' });
+            sceneEditor.addStep('profile');
+        });
+        await expect(page.getByRole('option')).toHaveText(['Music']);
+        await page.getByRole('combobox').press('Enter');
+        await page.evaluate(() => sceneEditor.addStep('profile'));
+        await expect(page.locator('.editor-shell')).toHaveCount(0);
+        expect(await page.evaluate(() => calls)).toEqual(['validate', 'validate', 'Every profile is already in this scene']);
+        await page.evaluate(() => { sceneEditor.sceneData.steps.shift(); sceneEditor.addStep('profile'); });
+        await expect(page.getByRole('option')).toHaveText(['Movie Night']);
     """)
 
 
