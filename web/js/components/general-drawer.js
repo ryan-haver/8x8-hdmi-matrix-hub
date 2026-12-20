@@ -698,7 +698,7 @@ class GeneralDrawer {
         try {
             const run = window.RunAction?.runWithAuth || ((fn) => fn());
             const created = await run(() => window.api.createApiKey({ name }));
-            if (this.session === session) {
+            if (session && this.session === session) {
                 if (nameInput) nameInput.value = "";
                 this.lastCreatedApiKey = created;
                 if (typeof toast !== "undefined") toast.success("API key created");

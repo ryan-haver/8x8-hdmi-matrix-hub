@@ -358,7 +358,8 @@ class ProfileEditor {
         this.focus?.enter();
         
         // Focus name input
-        setTimeout(() => this.modal.querySelector('#profile-name').focus(), 100);
+        const session = this.session;
+        setTimeout(() => { if (this.session === session) this.modal.querySelector('#profile-name').focus(); }, 100);
     }
 
     /**

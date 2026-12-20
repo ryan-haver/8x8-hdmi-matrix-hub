@@ -467,10 +467,11 @@ def test_the_general_drawer_forgets_typed_pins_and_a_new_key_when_it_closes() ->
             window.toast = { success: message => results.push(message), error: message => results.push(message) };
             drawer.loadAuthStatus = async () => {};
             drawer.refreshContent = () => {};
-            for (const then of ['stay', 'close', 'reopen']) {
+            for (const then of ['stay', 'close', 'reopen', 'closed before']) {
                 let answer;
                 api.createApiKey = () => new Promise(resolve => { answer = resolve; });
                 drawer.open();
+                if (then === 'closed before') drawer.close();
                 const creating = drawer.handleCreateApiKey();
                 if (then !== 'stay') drawer.close();
                 if (then === 'reopen') drawer.open();
@@ -480,7 +481,8 @@ def test_the_general_drawer_forgets_typed_pins_and_a_new_key_when_it_closes() ->
                 drawer.close();
             }
             return results;
-        })).toEqual(['API key created', { id: '2', key: 'late' }, expect.stringContaining('Revoke it'), null, expect.stringContaining('Revoke it'), null]);
+        })).toEqual(['API key created', { id: '2', key: 'late' }, expect.stringContaining('Revoke it'), null, expect.stringContaining('Revoke it'), null,
+            expect.stringContaining('Revoke it'), null]);
     """, scripts=())
 
 
@@ -551,6 +553,66 @@ def test_tab_stays_in_an_open_editor_but_not_below_another_dialog() -> None:
         await page.keyboard.press('Escape');
         expect(await focused()).toBe('launcher');
     """, scripts=("editor-shell.js",))
+
+
+def test_the_cec_windows_and_a_new_profile_handle_the_focus() -> None:
+    browser_check("""
+        await page.evaluate(() => {
+            window.Helpers = { escapeHtml: value => value };
+            window.state = { on: () => {}, inputs: {}, outputs: {}, info: {}, routing: {}, getInputName: () => '', getOutputName: () => '' };
+            window.toast = { error: () => {}, success: () => {} };
+            api.getMacros = async () => ({ success: true, data: { macros: [] } });
+            api.getProfileCecConfig = async () => ({ data: {} });
+        });
+        await page.addStyleTag({ content: `.settings-modal-overlay { visibility: hidden; transition: visibility .2s; }
+            .settings-modal-overlay.visible { visibility: visible; }` });
+        for (const path of ['utils/focus-trap.js', 'components/cec-macro-editor.js', 'components/scene-cec-modal.js', 'components/profile-editor.js']) {
+            await page.addScriptTag({ path: `web/js/${path}` });
+        }
+        const focused = () => page.evaluate(() => document.activeElement.id);
+        const inside = id => page.evaluate(i => document.getElementById(i).contains(document.activeElement), id);
+        await page.evaluate(() => { window.cecMacroEditor ??= new CecMacroEditor(); window.sceneCecModal ??= new SceneCecModal(); });
+        for (const [id, open] of [['cec-macro-modal', () => cecMacroEditor.open()], ['scene-cec-modal', () => sceneCecModal.open({ id: 'p', name: 'P' })]]) {
+            await page.locator('#launcher').focus();
+            await page.evaluate(open);
+            await expect.poll(focused).toBe(id);
+            await page.keyboard.press('Shift+Tab');
+            await page.keyboard.press('Tab');
+            expect(await inside(id)).toBe(true);
+            if (id === 'scene-cec-modal') {
+                await page.evaluate(() => sceneCecModal.showTargetPicker('volume', 'both', document.querySelector('#scene-cec-modal button')));
+                expect(await inside('target-picker')).toBe(true);
+                await page.evaluate(() => sceneCecModal.closeTargetPicker());
+            }
+            await page.keyboard.press('Escape');
+            expect(await focused()).toBe('launcher');
+        }
+
+        // Tab before the window has the focus must not move on in the page behind it.
+        expect(await page.evaluate(() => {
+            cecMacroEditor.open();
+            const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+            document.activeElement.dispatchEvent(tab);
+            return tab.defaultPrevented;
+        })).toBe(true);
+        await expect.poll(() => inside('cec-macro-modal')).toBe(true);
+        await page.evaluate(() => cecMacroEditor.close());
+
+        // A profile editor closed at once must not take the focus back later.
+        const kept = await page.evaluate(async () => {
+            const editor = window.profileEditor instanceof ProfileEditor ? window.profileEditor : new ProfileEditor();
+            const asked = [], name = editor.modal.querySelector('#profile-name');
+            name.focus = () => asked.push('name');
+            await editor.openNew();
+            editor.close();
+            await new Promise(resolve => setTimeout(resolve, 150));
+            const closed = asked.length;
+            await editor.openNew();
+            await new Promise(resolve => setTimeout(resolve, 150));
+            return [closed, asked.length];
+        });
+        expect(kept).toEqual([0, 1]);
+    """, scripts=())
 
 
 def test_a_refused_deletion_shows_the_reason_of_the_hub() -> None:

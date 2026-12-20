@@ -141,6 +141,7 @@ class ModalFocus {
     constructor(modal) {
         this.modal = modal;
         this.opener = null;
+        this.entering = null;  // what has the focus until the modal can take it
         modal.tabIndex = -1;
         modal.style.outline = 'none';
         document.addEventListener('keydown', (event) => this.handleTab(event));
@@ -150,9 +151,10 @@ class ModalFocus {
         return this.modal.getAttribute('aria-hidden') === 'false';
     }
 
-    /** Whether the focus is in the modal, or nowhere. */
+    /** Whether the focus is in the modal, on its way there, or nowhere. */
     hasFocus() {
-        return document.activeElement === document.body || this.modal.contains(document.activeElement);
+        const active = document.activeElement;
+        return active === document.body || active === this.entering || this.modal.contains(active);
     }
 
     handleTab(event) {
@@ -170,8 +172,10 @@ class ModalFocus {
     enter() {
         const before = document.activeElement;
         if (!this.modal.contains(before)) this.opener = before;
+        this.entering = before;
         // The modal cannot take the focus until its fade-in has started.
         setTimeout(() => {
+            this.entering = null;
             if (this.isOpen() && document.activeElement === before && !this.modal.contains(before)) this.modal.focus();
         }, 50);
     }
@@ -180,6 +184,7 @@ class ModalFocus {
     leave() {
         if (this.opener && this.hasFocus()) this.opener.focus();
         this.opener = null;
+        this.entering = null;
     }
 }
 

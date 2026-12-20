@@ -162,6 +162,8 @@ class SceneCecModal {
             }
         });
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape key to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isOpen()) {
@@ -204,6 +206,7 @@ class SceneCecModal {
         // Show modal (UI-30: the overlay is shown by .visible, not by aria-hidden)
         this.modal.classList.add('visible');
         this.modal.setAttribute('aria-hidden', 'false');
+        this.focus?.enter();
     }
 
     /**
@@ -212,6 +215,7 @@ class SceneCecModal {
     close() {
         this.modal.classList.remove('visible');
         this.modal.setAttribute('aria-hidden', 'true');
+        this.focus?.leave();
         this.currentScene = null;
         this.cecConfig = null;
     }
@@ -429,6 +433,8 @@ class SceneCecModal {
         picker.style.minWidth = `${rect.width}px`;
         
         document.body.appendChild(picker);
+        // The list is outside the window that keeps Tab inside.
+        picker.querySelector('.picker-option:not([disabled])')?.focus({ preventScroll: true });
         
         // Handle selection
         picker.querySelectorAll('.picker-option:not([disabled])').forEach(opt => {

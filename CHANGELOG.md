@@ -59,8 +59,8 @@ sees what was proved, not only what was merged.
 - Escape closes the scene editor, and a scene that cannot be loaded says why.
 - Page shortcuts such as `n` and `?` do nothing while an editor is open. `n` used
   to replace an unsaved profile with an empty one.
-- Tab stays inside an open scene or profile editor, and closing it returns the
-  focus to the button that opened it.
+- Tab stays inside an open scene, profile, CEC macro or CEC settings editor, and
+  closing it returns the focus to the button that opened it.
 - Closing the General settings clears typed PINs and the new API key shown there.
   Copy a new key before closing; it cannot be shown again.
 - A scene name over 200 or description over 2000 characters, or a name that is
