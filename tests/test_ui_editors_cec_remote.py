@@ -580,13 +580,53 @@ def test_the_cec_windows_and_a_new_profile_handle_the_focus() -> None:
             await page.keyboard.press('Tab');
             expect(await inside(id)).toBe(true);
             if (id === 'scene-cec-modal') {
-                await page.evaluate(() => sceneCecModal.showTargetPicker('volume', 'both', document.querySelector('#scene-cec-modal button')));
+                const add = page.locator('#scene-cec-modal .add-target-btn').first();
+                const listed = () => page.locator('#target-picker').count();
+                const onAdd = () => add.evaluate(button => button === document.activeElement);
+                await page.evaluate(() => { sceneCecModal.cecConfig.auto_resolved = false; sceneCecModal.updateCategoriesState(); });
+
+                // Escape closes only the list, and Tab from its ends stays in the window.
+                await add.press('Enter');
                 expect(await inside('target-picker')).toBe(true);
-                await page.evaluate(() => sceneCecModal.closeTargetPicker());
+                await page.keyboard.press('Shift+Tab');
+                expect(await inside(id)).toBe(true);
+                await page.locator('#target-picker .picker-option').last().focus();
+                await page.keyboard.press('Tab');
+                expect(await inside(id)).toBe(true);
+                await page.locator('#target-picker .picker-option').first().focus();
+                await page.keyboard.press('Escape');
+                expect([await listed(), await onAdd(), await page.evaluate(() => sceneCecModal.isOpen())]).toEqual([0, true, true]);
+
+                // Choosing returns to the button, and closing the window takes an open list with it.
+                await add.press('Enter');
+                await page.keyboard.press('Enter');
+                await expect(page.locator('#scene-cec-modal .target-chip')).toHaveCount(1);
+                expect([await listed(), await onAdd()]).toEqual([0, true]);
+                await add.press('Enter');
+                await page.evaluate(() => sceneCecModal.close());
+                expect([await listed(), await focused()]).toEqual([0, 'launcher']);
+                continue;
             }
             await page.keyboard.press('Escape');
             expect(await focused()).toBe('launcher');
         }
+
+        // An earlier opening must not end the wait of a later one.
+        expect(await page.evaluate(async () => {
+            const { focus } = cecMacroEditor;
+            cecMacroEditor.open();
+            cecMacroEditor.close();
+            await new Promise(resolve => setTimeout(resolve, 30));
+            cecMacroEditor.open();
+            const ended = [];
+            let entering = focus.entering;
+            Object.defineProperty(focus, 'entering', { configurable: true, get: () => entering, set: value => { entering = value; ended.push(performance.now() - start); } });
+            const start = performance.now();
+            await new Promise(resolve => setTimeout(resolve, 120));
+            Object.defineProperty(focus, 'entering', { value: entering, writable: true, configurable: true, enumerable: true });
+            cecMacroEditor.close();
+            return ended.length;
+        })).toBe(1);
 
         // Tab before the window has the focus must not move on in the page behind it.
         expect(await page.evaluate(() => {
@@ -612,6 +652,33 @@ def test_the_cec_windows_and_a_new_profile_handle_the_focus() -> None:
             return [closed, asked.length];
         });
         expect(kept).toEqual([0, 1]);
+    """, scripts=())
+
+
+def test_escape_closes_an_editor_before_the_cec_tray_below_it() -> None:
+    browser_check("""
+        // The tray imports a module, which needs a page with an address.
+        await page.route('**/*', route => route.fulfill(route.request().url().endsWith('.js')
+            ? { contentType: 'text/javascript', body: '' } : { contentType: 'text/html', body: '<body></body>' }));
+        await page.goto('http://hub.test/');
+        await page.evaluate(() => { window.calls = []; window.CecRemote = { attachEvents: () => {} }; });
+        await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="editor" class="settings-modal-overlay visible"></div>'));
+        await page.addScriptTag({ path: 'web/js/components/cec-tray.js' });
+        const collapsed = await page.evaluate(() => {
+            const node = () => document.createElement('div');
+            const tray = Object.assign(Object.create(CECTray.prototype), {
+                container: node(), panel: node(), fab: node(), isExpanded: true, collapse: () => calls.push('collapsed'),
+            });
+            // Only the document listeners count here: the rest of the tray is not built.
+            try { tray.attachEventListeners(); } catch (error) { calls.push(error.message); }
+            const press = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+            press();
+            const above = [...calls];
+            document.getElementById('editor').classList.remove('visible');
+            press();
+            return [above, calls];
+        });
+        expect(collapsed).toEqual([[], ['collapsed']]);
     """, scripts=())
 
 

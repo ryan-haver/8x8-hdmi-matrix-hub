@@ -174,7 +174,8 @@ class ModalFocus {
         if (!this.modal.contains(before)) this.opener = before;
         this.entering = before;
         // The modal cannot take the focus until its fade-in has started.
-        setTimeout(() => {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => {
             this.entering = null;
             if (this.isOpen() && document.activeElement === before && !this.modal.contains(before)) this.modal.focus();
         }, 50);
@@ -185,6 +186,7 @@ class ModalFocus {
         if (this.opener && this.hasFocus()) this.opener.focus();
         this.opener = null;
         this.entering = null;
+        clearTimeout(this.timer);
     }
 }
 

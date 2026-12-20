@@ -167,7 +167,8 @@ class SceneCecModal {
         // Escape key to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isOpen()) {
-                this.close();
+                if (document.getElementById('target-picker')) this.closeTargetPicker();
+                else this.close();
             }
         });
     }
@@ -213,6 +214,7 @@ class SceneCecModal {
      * Close the modal
      */
     close() {
+        this.closeTargetPicker();
         this.modal.classList.remove('visible');
         this.modal.setAttribute('aria-hidden', 'true');
         this.focus?.leave();
@@ -432,8 +434,9 @@ class SceneCecModal {
         picker.style.left = `${rect.left}px`;
         picker.style.minWidth = `${rect.width}px`;
         
-        document.body.appendChild(picker);
-        // The list is outside the window that keeps Tab inside.
+        // Inside the window, so that its Tab and Escape handling covers the list.
+        this.modal.appendChild(picker);
+        this.pickerCategory = category;
         picker.querySelector('.picker-option:not([disabled])')?.focus({ preventScroll: true });
         
         // Handle selection
@@ -460,7 +463,10 @@ class SceneCecModal {
     closeTargetPicker() {
         const picker = document.getElementById('target-picker');
         if (picker) {
+            const hadFocus = picker.contains(document.activeElement);
             picker.remove();
+            // Choosing a target renders the buttons again: look the button up.
+            if (hadFocus) (this.modal.querySelector(`.add-target-btn[data-category="${this.pickerCategory}"]`) || this.modal).focus();
         }
         if (this.handleOutsideClick) {
             document.removeEventListener('click', this.handleOutsideClick);
