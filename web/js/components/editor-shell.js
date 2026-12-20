@@ -236,9 +236,10 @@
                 const sources = { profile: appState.profiles, system_action: appState.systemActions, macro: appState.cecMacros };
                 // The hub refuses a scene that has a profile twice.
                 const used = new Set(type === 'profile' ? scene.steps.filter(step => step.type === type).map(step => step.id) : []);
-                const items = (sources[type] || []).map(item => ({ ...item, id: item.id || item.key, label: item.name }))
+                const known = sources[type] || [];
+                const items = known.map(item => ({ ...item, id: item.id || item.key, label: item.name }))
                     .filter(item => !used.has(item.id));
-                if (used.size && !items.length) {
+                if (known.length && !items.length) {
                     window.toast?.info('Every profile is already in this scene');
                     return undefined;
                 }

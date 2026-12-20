@@ -186,6 +186,12 @@ def test_scene_step_bridge_replaces_all_prompt_paths_without_changing_markup() -
         expect(await page.evaluate(() => calls)).toEqual(['validate', 'validate', 'Every profile is already in this scene']);
         await page.evaluate(() => { sceneEditor.sceneData.steps.shift(); sceneEditor.addStep('profile'); });
         await expect(page.getByRole('option')).toHaveText(['Movie Night']);
+
+        // Without any profile the list is empty, even if the scene still has a deleted one.
+        await page.keyboard.press('Escape');
+        await page.evaluate(() => { state.profiles = []; calls.length = 0; sceneEditor.addStep('profile'); });
+        await expect(page.locator('.editor-picker-list')).toHaveText('No matches');
+        expect(await page.evaluate(() => calls)).toEqual([]);
     """)
 
 
