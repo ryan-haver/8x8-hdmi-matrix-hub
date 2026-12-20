@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -105,15 +106,35 @@ def _docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.
     )
 
 
+class ImagePullError(Exception):
+    """The image could not be downloaded.
+
+    Not a RuntimeError: the runner takes that for "no Docker here" and skips the client's scenarios.
+    """
+
+
+#: One try; three of them and the waits stay well inside the CI job's 25 minutes.
+PULL_TIMEOUT = 300
+
+
 def _pull(image: str, delays: tuple[float, ...] = (10, 30)) -> None:
     """Download the image; a registry or network fault gets one more try after each delay."""
+    reason = ""
     for delay in (*delays, None):
-        result = _docker("pull", "-q", image, check=False, timeout=1200)
-        if result.returncode == 0:
-            return
+        try:
+            result = _docker("pull", "-q", image, check=False, timeout=PULL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            reason = f"no result after {PULL_TIMEOUT} seconds"
+        else:
+            if result.returncode == 0:
+                return
+            reason = (result.stderr or result.stdout or "").strip() or f"exit status {result.returncode}"
         if delay is not None:
             time.sleep(delay)
-    raise RuntimeError(f"docker pull {image} failed {len(delays) + 1} times: {result.stderr.strip()}")
+    # Docker's message can hold a proxy login or a signed download address.
+    reason = re.sub(r"//[^/\s@]+@", "//***@", reason)
+    reason = re.sub(r"(https?://[^\s?\"']+)\?[^\s\"']+", r"\1?***", reason)
+    raise ImagePullError(f"docker pull {image} failed {len(delays) + 1} times: {reason}")
 
 
 class HomeAssistantClient(Client):

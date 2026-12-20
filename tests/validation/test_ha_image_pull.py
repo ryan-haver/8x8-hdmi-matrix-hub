@@ -2,58 +2,99 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 import subprocess
+from pathlib import Path
 
 import pytest
 
 from tools.validate.clients import ha
+from tools.validate.clients.base import HubInfo
+from tools.validate.runner import Runner, RunOptions
+
+IMAGE = "example/image:1"
+
+
+class FakeDocker:
+    """The engine answers and the image is missing; each pull takes the next of ``pulls``."""
+
+    def __init__(self) -> None:
+        self.pulls: list[tuple[int, str, str] | None] = []  # (exit code, stdout, stderr); None: it hangs
+        self.calls: list[str] = []
+        self.timeouts: list[float] = []
+        self.waits: list[float] = []
+
+    def __call__(self, *args: str, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess[str]:
+        self.calls.append(args[0])
+        if args[0] != "pull":
+            code, out, err = (1 if args[0] == "image" else 0), "", ""
+        else:
+            self.timeouts.append(timeout)
+            answer = self.pulls.pop(0)
+            if answer is None:
+                raise subprocess.TimeoutExpired(args, timeout)
+            code, out, err = answer
+        if check and code:
+            raise subprocess.CalledProcessError(code, args)
+        return subprocess.CompletedProcess(args, code, out, err)
 
 
 @pytest.fixture
-def pulls(monkeypatch: pytest.MonkeyPatch):
-    """Answer docker calls from a list of exit codes; records the calls and the waits."""
-    calls: list[tuple[str, ...]] = []
-    waits: list[float] = []
-    codes: list[int] = []
-
-    def docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.CompletedProcess[str]:
-        calls.append(args)
-        code = codes.pop(0)
-        if check and code:
-            raise subprocess.CalledProcessError(code, args)
-        return subprocess.CompletedProcess(args, code, "", "registry unavailable\n" if code else "")
-
-    monkeypatch.setattr(ha, "_docker", docker)
-    monkeypatch.setattr(ha.time, "sleep", waits.append)
-    return codes, calls, waits
+def docker(monkeypatch: pytest.MonkeyPatch) -> FakeDocker:
+    fake = FakeDocker()
+    monkeypatch.setattr(ha, "_docker", fake)
+    monkeypatch.setattr(ha.time, "sleep", fake.waits.append)
+    monkeypatch.setattr(ha.shutil, "which", lambda name: name)
+    return fake
 
 
-def test_pull_tries_again_after_a_fault(pulls):
-    codes, calls, waits = pulls
-    codes[:] = [1, 1, 0]
-    ha._pull("example/image:1")
-    assert calls == [("pull", "-q", "example/image:1")] * 3
-    assert waits == [10, 30]
+def test_pull_tries_again_after_a_fault_and_after_a_stall(docker: FakeDocker):
+    docker.pulls = [(1, "", "registry unavailable"), None, (0, IMAGE, "")]
+    ha._pull(IMAGE)
+    assert docker.calls == ["pull"] * 3
+    assert docker.waits == [10, 30]
 
 
-def test_pull_that_works_is_not_repeated(pulls):
-    codes, calls, waits = pulls
-    codes[:] = [0]
-    ha._pull("example/image:1")
-    assert len(calls) == 1 and not waits
+def test_pull_that_works_is_not_repeated(docker: FakeDocker):
+    docker.pulls = [(0, IMAGE, "")]
+    ha._pull(IMAGE)
+    assert docker.calls == ["pull"] and not docker.waits
 
 
-def test_pull_that_keeps_failing_gives_dockers_reason(pulls):
-    codes, calls, waits = pulls
-    codes[:] = [1, 1, 1]
-    with pytest.raises(RuntimeError, match="failed 3 times: registry unavailable"):
-        ha._pull("example/image:1")
-    assert len(calls) == 3 and waits == [10, 30]
+@pytest.mark.parametrize(("last", "reason"), [
+    ((1, "", "registry unavailable\n"), "registry unavailable"),
+    ((1, "only on stdout\n", ""), "only on stdout"),
+    ((-9, "", ""), "exit status -9"),
+    (None, "no result after 300 seconds"),
+    ((1, "", 'Get "https://cdn.example/blob?sig=abc&se=1": EOF'), 'Get "https://cdn.example/blob?***": EOF'),
+    ((1, "", "proxyconnect http://user:pw@proxy.example:3128 refused"), "proxyconnect http://***@proxy.example:3128 refused"),
+])
+def test_pull_that_keeps_failing_gives_a_reason_without_secrets(docker: FakeDocker, last, reason: str):
+    docker.pulls = [last] * 3
+    with pytest.raises(ha.ImagePullError) as error:
+        ha._pull(IMAGE)
+    assert str(error.value) == f"docker pull {IMAGE} failed 3 times: {reason}"
 
 
-def test_container_start_uses_the_repeated_pull(pulls):
-    codes, calls, _ = pulls
-    codes[:] = [0, 1, 1, 1, 1]  # engine answers, image is missing, every pull fails
-    with pytest.raises(RuntimeError, match="registry unavailable"):
-        ha.HomeAssistantClient()._start_container()
-    assert [call[0] for call in calls] == ["version", "image", "pull", "pull", "pull"]
+def test_a_failed_download_fails_the_run_instead_of_skipping_it(
+    docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    docker.pulls = [(1, "", "registry unavailable")] * 3
+    runner = Runner(RunOptions(target="sim", clients=("ha",), out_dir=tmp_path))
+    monkeypatch.setattr(runner, "_client_hub_info", lambda: HubInfo("http://127.0.0.1:1"))
+    with pytest.raises(ha.ImagePullError, match="registry unavailable"):
+        asyncio.run(runner._run_client("ha", []))
+    assert docker.calls == ["version", "image", "pull", "pull", "pull"]
+    assert runner.outcomes == []
+
+
+def test_every_try_fits_into_the_ci_job(docker: FakeDocker):
+    docker.pulls = [None] * 3
+    with pytest.raises(ha.ImagePullError):
+        ha._pull(IMAGE)
+    workflow = (ha.ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    job = re.search(r"^  validation-ha:\n.*?timeout-minutes: (\d+)", workflow, re.DOTALL | re.MULTILINE)
+    assert job is not None
+    # Home Assistant itself may take 5 minutes to start.
+    assert sum(docker.timeouts) + sum(docker.waits) + 300 < int(job[1]) * 60
