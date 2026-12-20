@@ -105,6 +105,17 @@ def _docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.
     )
 
 
+def _pull(image: str, delays: tuple[float, ...] = (10, 30)) -> None:
+    """Download the image; a registry or network fault gets one more try after each delay."""
+    for delay in (*delays, None):
+        result = _docker("pull", "-q", image, check=False, timeout=1200)
+        if result.returncode == 0:
+            return
+        if delay is not None:
+            time.sleep(delay)
+    raise RuntimeError(f"docker pull {image} failed {len(delays) + 1} times: {result.stderr.strip()}")
+
+
 class HomeAssistantClient(Client):
     name = "ha"
     observes = True
@@ -164,7 +175,7 @@ class HomeAssistantClient(Client):
             raise RuntimeError(f"the 'ha' client needs a running Docker engine: {exc}") from exc
         if _docker("image", "inspect", self.image, check=False, timeout=60).returncode != 0:
             self.setup_steps.append(f"docker pull {self.image}")
-            _docker("pull", "-q", self.image, timeout=1200)
+            _pull(self.image)
         inspect = json.loads(_docker("image", "inspect", self.image, timeout=60).stdout)[0]
         self.image_digest = (inspect.get("RepoDigests") or [inspect.get("Id")])[0]
         self.port = free_port()
