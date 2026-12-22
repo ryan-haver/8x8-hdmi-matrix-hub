@@ -21,10 +21,10 @@ Any problem refuses the whole snapshot. Every problem is reported, by file and c
 | Code | Meaning |
 | --- | --- |
 | `unreadable` | The file cannot be read or is not a regular file. |
-| `invalid_json` | It is not UTF-8 JSON, repeats an object key, or holds a number JSON does not allow. |
+| `invalid_json` | It is not UTF-8 JSON, repeats an object key, holds a number JSON does not allow, or holds half of a surrogate pair. |
 | `unsupported_version` | Its `schema_version` is not a whole number from 0 to 2. |
 | `invalid_records` | The existing validation for that file refuses it. |
-| `changed_during_read` | It changed, appeared or vanished before the second read. |
+| `changed_during_read` | It changed, appeared or vanished before the second read, also because a directory became another one. |
 
 Every file is read, then every file is read again. The second read is compared only when the first found no problem.
 

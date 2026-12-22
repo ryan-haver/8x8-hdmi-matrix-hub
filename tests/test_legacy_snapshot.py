@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -128,3 +129,72 @@ def test_a_dangling_link_is_not_a_missing_file(tmp_path):
     with pytest.raises(SnapshotError) as refused:
         take_legacy_snapshot(installation.config, installation.data)
     assert str(refused.value) == "data/scenes_v2.json: unreadable"
+
+
+def link_directory(link: Path, target: Path) -> None:
+    """A directory link; on Windows a junction, which needs no special right."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("shared_first", [True, False])
+def test_a_directory_that_becomes_another_one_is_a_change(tmp_path, monkeypatch, shared_first):
+    scenes = '{"scenes": [{"id": "a", "outputs": {"1": {"input": 2}}}]}'
+    config, other, data = tmp_path / "config", tmp_path / "other", tmp_path / "data"
+    for directory in (config, other):
+        directory.mkdir()
+        (directory / "scenes.json").write_text(scenes, encoding="utf-8")
+    before, after = (config, other) if shared_first else (other, config)
+    link_directory(data, before)
+    real, calls = legacy_snapshot._slot_paths, []
+
+    def slot_paths(config_dir: Path, data_dir: Path) -> dict[str, Path]:
+        calls.append(1)
+        if len(calls) == 2:
+            os.rmdir(data) if os.name == "nt" else data.unlink()
+            link_directory(data, after)
+        return real(config_dir, data_dir)
+
+    monkeypatch.setattr(legacy_snapshot, "_slot_paths", slot_paths)
+    with pytest.raises(SnapshotError) as refused:
+        take_legacy_snapshot(config, data)
+    assert str(refused.value) == "data/scenes.json: changed_during_read"
+
+
+def test_the_opened_object_must_be_a_regular_file(tmp_path, monkeypatch):
+    installation = Installation(tmp_path)
+    installation.put("data/scenes_v2.json", '{"scenes": []}')
+    monkeypatch.setattr(legacy_snapshot.os, "fstat", lambda handle: os.stat(tmp_path))
+    with pytest.raises(SnapshotError) as refused:
+        take_legacy_snapshot(installation.config, installation.data)
+    assert str(refused.value) == "data/scenes_v2.json: unreadable"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+def test_a_pipe_that_replaces_a_file_does_not_block(tmp_path, monkeypatch):
+    installation = Installation(tmp_path)
+    regular = tmp_path / "regular"
+    regular.write_text("{}", encoding="utf-8")
+    pipe = installation.path("data/scenes_v2.json")
+    os.mkfifo(pipe)
+    real = Path.stat
+    monkeypatch.setattr(Path, "stat", lambda self, **options: real(regular if self == pipe else self, **options))
+    with pytest.raises(SnapshotError) as refused:
+        take_legacy_snapshot(installation.config, installation.data)
+    assert str(refused.value) == "data/scenes_v2.json: unreadable"
+
+
+@pytest.mark.parametrize("text", [
+    '{"_runtime_imports": {"a": "\\ud800"}, "profiles": []}',
+    '{"profiles": [{"id": "a", "name": "A", "passcode_hash": "\\ud800"}]}',
+])
+def test_half_a_surrogate_pair_is_refused_where_the_revision_leaves_it_out(tmp_path, text):
+    installation = Installation(tmp_path)
+    installation.put("config/profiles.json", text)
+    with pytest.raises(SnapshotError) as refused:
+        take_legacy_snapshot(installation.config, installation.data)
+    assert str(refused.value) == "config/profiles.json: invalid_json"

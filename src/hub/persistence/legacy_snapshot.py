@@ -47,6 +47,9 @@ SLOTS: tuple[str, ...] = (
     "data/shortcuts.json",
 )
 
+#: Without O_NONBLOCK, opening a pipe would wait for a writer. Windows has no such flag and no such file.
+_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+
 _PASSCODE_KEY = "passcode_hash"
 #: Import bookkeeping. It holds digests of whole files, passcodes included.
 _IMPORTS_KEY = "_runtime_imports"
@@ -88,7 +91,8 @@ class LegacySnapshot:
 
 def take_legacy_snapshot(config_dir: Path, data_dir: Path) -> LegacySnapshot:
     """Read every saved file, or raise :class:`SnapshotError` listing every problem."""
-    paths = _slot_paths(Path(config_dir), Path(data_dir))
+    config_dir, data_dir = Path(config_dir), Path(data_dir)
+    paths = _slot_paths(config_dir, data_dir)
     files: list[SnapshotFile] = []
     problems: list[SnapshotProblem] = []
     first: dict[str, bytes | None] = {}
@@ -106,8 +110,12 @@ def take_legacy_snapshot(config_dir: Path, data_dir: Path) -> LegacySnapshot:
         else:
             problems.append(SnapshotProblem(slot, parsed))
     if not problems:
+        # Whether both roles are one directory can change as well, so it is looked up again.
+        paths = _slot_paths(config_dir, data_dir)
         problems = [
-            SnapshotProblem(slot, "changed_during_read") for slot, path in paths.items() if _differs(path, first[slot])
+            SnapshotProblem(slot, "changed_during_read")
+            for slot in SLOTS
+            if (_differs(paths[slot], first.get(slot)) if slot in paths else first.get(slot) is not None)
         ]
     if problems:
         raise SnapshotError(tuple(problems))
@@ -129,13 +137,23 @@ def _slot_paths(config_dir: Path, data_dir: Path) -> dict[str, Path]:
 def _read(path: Path) -> bytes | None:
     """The file's bytes, or None when there is no such file."""
     try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            raise OSError("not a regular file")
-        return path.read_bytes()
+        _require_regular(path.stat())  # some other objects do something when they are opened
+        handle = os.open(path, _OPEN_FLAGS)
+        try:
+            _require_regular(os.fstat(handle))  # the name may stand for another object by now
+            with os.fdopen(handle, "rb", closefd=False) as file:
+                return file.read()
+        finally:
+            os.close(handle)
     except FileNotFoundError:
         if path.is_symlink():
             raise
         return None
+
+
+def _require_regular(status: os.stat_result) -> None:
+    if not stat.S_ISREG(status.st_mode):
+        raise OSError("not a regular file")
 
 
 def _differs(path: Path, before: bytes | None) -> bool:
@@ -149,6 +167,8 @@ def _parse(slot: str, data: bytes) -> SnapshotFile | ProblemCode:
     filename = slot.split("/")[1]
     try:
         content = json.loads(data.decode("utf-8"), object_pairs_hook=_unique_keys, parse_constant=_refuse_constant)
+        # Half a surrogate pair is refused everywhere, also where the revision leaves the text out.
+        json.dumps(content, ensure_ascii=False).encode("utf-8")
         revision = hashlib.sha256(canonical_content(content)).hexdigest()
     except (ValueError, RecursionError):
         return "invalid_json"
