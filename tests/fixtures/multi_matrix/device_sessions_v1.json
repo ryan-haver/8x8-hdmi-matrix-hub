@@ -1,0 +1,1680 @@
+{
+  "package": "sessions",
+  "cases": [
+    {
+      "id": "directory_unknown_device_returns_none_never_other_device",
+      "rule": "The device's session, or None. Never another device's.",
+      "given": {
+        "now": "2026-06-15T12:00:00Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T11:59:58Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "directory_session",
+          "device_id": "matrix-b"
+        }
+      ],
+      "expect": {
+        "outcome": "none",
+        "session": null,
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "independent_devices_offline_fault_on_one_keeps_peer_ready",
+      "rule": "Keeps one independent connection per device and reports its state and age",
+      "given": {
+        "now": "2026-06-15T12:00:10Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          },
+          {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-mb-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-06-15T12:00:05Z",
+              "routes": {
+                "matrix-b/out-1": "matrix-b/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_read": "disconnect_error"
+          },
+          "matrix-b": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "refresh",
+          "device_id": "matrix-a"
+        },
+        {
+          "action": "send",
+          "device_id": "matrix-b",
+          "binding_id": "bind-mb-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-b/in-1",
+            "destination": "matrix-b/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "statuses": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "offline",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            }
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-mb-1"
+          }
+        },
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "transport_id": "transport-mb-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-b/in-1",
+              "destination": "matrix-b/out-1"
+            }
+          }
+        ],
+        "refresh_raised": false
+      }
+    },
+    {
+      "id": "independent_devices_slow_connecting_peer_does_not_block_ready_device",
+      "rule": "Keep unrelated verified devices available when their resources do not depend on the affected state.",
+      "given": {
+        "now": "2026-06-15T12:00:10Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "connecting",
+            "binding_id": null,
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-06-15T12:00:08Z",
+              "routes": {},
+              "layouts": {
+                "mv-a/out-1": {
+                  "kind": "set_layout",
+                  "output": "mv-a/out-1",
+                  "mode": "single",
+                  "input": "mv-a/in-1"
+                }
+              }
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "mv-a": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "mv-a",
+          "binding_id": "bind-mv-1",
+          "command": {
+            "kind": "set_layout",
+            "output": "mv-a/out-1",
+            "mode": "quad",
+            "input": null
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "mv-a",
+            "transport_id": "transport-mv-1",
+            "command": {
+              "kind": "set_layout",
+              "output": "mv-a/out-1",
+              "mode": "quad",
+              "input": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ordered_sends_across_two_independent_ready_sessions",
+      "rule": "Keeps one independent connection per device and reports its state and age",
+      "given": {
+        "now": "2026-06-15T12:00:10Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:09Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          },
+          {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-06-15T12:00:09Z",
+              "routes": {},
+              "layouts": {
+                "mv-a/out-1": {
+                  "kind": "set_layout",
+                  "output": "mv-a/out-1",
+                  "mode": "quad",
+                  "input": null
+                }
+              }
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "acknowledged"
+          },
+          "mv-a": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        },
+        {
+          "action": "send",
+          "device_id": "mv-a",
+          "binding_id": "bind-mv-1",
+          "command": {
+            "kind": "set_layout",
+            "output": "mv-a/out-1",
+            "mode": "single",
+            "input": "mv-a/in-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "reports": [
+          "acknowledged",
+          "acknowledged"
+        ],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-1",
+              "destination": "matrix-a/out-1"
+            }
+          },
+          {
+            "device_id": "mv-a",
+            "transport_id": "transport-mv-1",
+            "command": {
+              "kind": "set_layout",
+              "output": "mv-a/out-1",
+              "mode": "single",
+              "input": "mv-a/in-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "send_while_connecting_returns_not_sent_zero_sends",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:00:00Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "connecting",
+            "binding_id": "bind-ma-1",
+            "observation": null,
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_while_offline_returns_not_sent_zero_sends",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:00:00Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "offline",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T11:55:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": "connection_closed"
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_while_retired_returns_not_sent_zero_sends",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:00:00Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "retired",
+            "binding_id": "bind-ma-1",
+            "observation": null,
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_while_binding_unverified_none_returns_not_sent_zero_sends",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:00:00Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": null,
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T11:59:59Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_with_stale_binding_id_returns_not_sent_zero_sends",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:00:00Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-2",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T11:59:59Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_ready_matching_binding_acknowledged_does_not_mutate_cached_observation",
+      "rule": "\"not_sent\" needs positive evidence. \"acknowledged\" is the device's own answer to this very command, matched to it",
+      "given": {
+        "now": "2026-06-15T12:00:05Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        },
+        {
+          "action": "status",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "status": {
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": "bind-ma-1",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:00:00Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-2"
+            },
+            "layouts": {}
+          },
+          "last_error": null
+        },
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-1",
+              "destination": "matrix-a/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "send_device_protocol_rejection_returns_refused_without_retry",
+      "rule": "Unknown is an answer. No part turns it into success, failure or another device.",
+      "given": {
+        "now": "2026-06-15T12:00:05Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "refused"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "refused",
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-1",
+              "destination": "matrix-a/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "send_transport_drop_after_write_returns_unknown_not_not_sent",
+      "rule": "A success of the transport alone, such as a closed write or an HTTP status, is \"unknown\".",
+      "given": {
+        "now": "2026-06-15T12:00:05Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "connection_lost_after_write"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "unknown",
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-1",
+              "destination": "matrix-a/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "send_transport_positive_prewrite_failure_returns_not_sent_zero_sends",
+      "rule": "\"not_sent\" needs positive evidence. \"acknowledged\" is the device's own answer to this very command, matched to it",
+      "given": {
+        "now": "2026-06-15T12:00:05Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "not_sent_socket_closed_before_write"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-1",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "session_never_decides_policy_permission_on_its_own",
+      "rule": "| Sessions | `hub/runtime/device_sessions.py` | Keeps one independent connection per device and reports its state and age | Decides whether a send is allowed |",
+      "given": {
+        "now": "2026-06-15T12:00:05Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-3",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-3",
+              "destination": "matrix-a/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "refresh_reads_device_and_reports_observation_age_from_caller_utc_clock",
+      "rule": "The time comes from a function the caller passes in. Times are timezone-aware UTC.",
+      "given": {
+        "now": "2026-06-15T12:00:30Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_read": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:30Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "refresh",
+          "device_id": "matrix-a"
+        },
+        {
+          "action": "advance_clock",
+          "now": "2026-06-15T12:00:42Z"
+        },
+        {
+          "action": "status",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "ready",
+        "observation_age_seconds": 12,
+        "status": {
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": "bind-ma-1",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:00:30Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-2"
+            },
+            "layouts": {}
+          },
+          "last_error": null
+        },
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "transport_error_redacts_address_login_and_password_from_last_error",
+      "rule": "An error names what was refused. It never contains an address, a login or a password.",
+      "given": {
+        "now": "2026-06-15T12:00:10Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "connecting",
+            "binding_id": null,
+            "observation": null,
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_connect_error": "auth failed at http://op_admin:Sup3rS3cret!@192.168.50.14:8080/api"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "connect_transport",
+          "device_id": "matrix-a"
+        },
+        {
+          "action": "status",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "offline",
+        "state": "offline",
+        "last_error_present": true,
+        "last_error_forbidden_substrings": [
+          "192.168.50.14",
+          "8080",
+          "op_admin",
+          "Sup3rS3cret!"
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "session_replacement_allocates_new_binding_id_and_closes_old_transport",
+      "rule": "Changes whenever the session is replaced or bound to another endpoint; None while unverified.",
+      "given": {
+        "now": "2026-06-15T12:01:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:50Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "replace_session",
+          "device_id": "matrix-a",
+          "new_session_handle": "sess-ma-2",
+          "new_transport_id": "transport-ma-2",
+          "verified_binding_id": "bind-ma-2"
+        }
+      ],
+      "expect": {
+        "outcome": "ready",
+        "closed_transports": [
+          "transport-ma-1"
+        ],
+        "old_session_state": "retired",
+        "active_status": {
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": "bind-ma-2"
+        },
+        "binding_changed": true,
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "endpoint_change_clears_binding_to_none_until_fresh_validation",
+      "rule": "An endpoint change always requires fresh binding validation before sending, even if the topology revision is unchanged.",
+      "given": {
+        "now": "2026-06-15T12:02:00Z",
+        "topology_revision_unchanged": true,
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:01:55Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "endpoint_changed_reconnect",
+          "device_id": "matrix-a",
+          "new_session_handle": "sess-ma-2",
+          "new_transport_id": "transport-ma-2",
+          "binding_verified": false
+        },
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-2",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "active_status": {
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": null
+        },
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_on_old_replaced_session_handle_returns_not_sent_zero_sends",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:03:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "retired",
+            "binding_id": "bind-ma-1",
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-ma-2",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-2",
+            "state": "ready",
+            "binding_id": "bind-ma-2",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:02:58Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "send_via_handle",
+          "session_handle": "sess-ma-1",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-2",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "replaced_session_rejects_old_binding_then_sends_once_with_new_binding",
+      "rule": "Changes whenever the session is replaced or bound to another endpoint; None while unverified.",
+      "given": {
+        "now": "2026-06-15T12:03:10Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-2",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-2",
+            "state": "ready",
+            "binding_id": "bind-ma-2",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:03:05Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-2",
+            "destination": "matrix-a/out-1"
+          }
+        },
+        {
+          "action": "send",
+          "device_id": "matrix-a",
+          "binding_id": "bind-ma-2",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-3",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "reports": [
+          "not_sent",
+          "acknowledged"
+        ],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-2",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-3",
+              "destination": "matrix-a/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "late_read_answer_from_old_connection_ignored_by_replacement_session",
+      "rule": "Changes whenever the session is replaced or bound to another endpoint; None while unverified.",
+      "given": {
+        "now": "2026-06-15T12:04:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "retired",
+            "binding_id": "bind-ma-1",
+            "inflight_read": true,
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-ma-2",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-2",
+            "state": "ready",
+            "binding_id": "bind-ma-2",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:03:59Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "deliver_late_read",
+          "transport_id": "transport-ma-1",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:03:40Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-1"
+            },
+            "layouts": {}
+          }
+        },
+        {
+          "action": "status",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "ready",
+        "status": {
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": "bind-ma-2",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:03:59Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-2"
+            },
+            "layouts": {}
+          },
+          "last_error": null
+        },
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "late_disconnect_error_from_old_connection_does_not_mark_new_session_offline",
+      "rule": "Changes whenever the session is replaced or bound to another endpoint; None while unverified.",
+      "given": {
+        "now": "2026-06-15T12:04:10Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "retired",
+            "binding_id": "bind-ma-1",
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-ma-2",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-2",
+            "state": "ready",
+            "binding_id": "bind-ma-2",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:04:08Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-2"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "deliver_late_error",
+          "transport_id": "transport-ma-1",
+          "error": "socket_reset"
+        },
+        {
+          "action": "status",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "ready",
+        "status": {
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": "bind-ma-2",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:04:08Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-2"
+            },
+            "layouts": {}
+          },
+          "last_error": null
+        },
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "late_connect_completion_of_old_connection_closed_and_ignored",
+      "rule": "Changes whenever the session is replaced or bound to another endpoint; None while unverified.",
+      "given": {
+        "now": "2026-06-15T12:04:20Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "retired",
+            "binding_id": null,
+            "inflight_connect": true,
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-ma-2",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-2",
+            "state": "ready",
+            "binding_id": "bind-ma-2",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:04:19Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "deliver_late_connect_ok",
+          "transport_id": "transport-ma-1"
+        },
+        {
+          "action": "status",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "ready",
+        "closed_transports": [
+          "transport-ma-1"
+        ],
+        "old_session_state": "retired",
+        "active_binding_id": "bind-ma-2",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "session_replaced_during_inflight_send_late_ack_does_not_resend_on_new_session",
+      "rule": "Changes whenever the session is replaced or bound to another endpoint; None while unverified.",
+      "given": {
+        "now": "2026-06-15T12:05:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:04:55Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_send": "deferred_ack"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "begin_send",
+          "session_handle": "sess-ma-1",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-2",
+            "destination": "matrix-a/out-1"
+          }
+        },
+        {
+          "action": "replace_session",
+          "device_id": "matrix-a",
+          "new_session_handle": "sess-ma-2",
+          "new_transport_id": "transport-ma-2",
+          "verified_binding_id": "bind-ma-2"
+        },
+        {
+          "action": "deliver_late_send_report",
+          "transport_id": "transport-ma-1",
+          "report": "acknowledged"
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "active_binding_id": "bind-ma-2",
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-a/in-2",
+              "destination": "matrix-a/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "late_read_answer_after_retirement_does_not_resurrect_retired_session",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:06:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "inflight_read": true,
+            "observation": null,
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "retire_device",
+          "device_id": "matrix-a"
+        },
+        {
+          "action": "deliver_late_read",
+          "transport_id": "transport-ma-1",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:06:01Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-1"
+            },
+            "layouts": {}
+          }
+        },
+        {
+          "action": "send_via_handle",
+          "session_handle": "sess-ma-1",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-2",
+            "destination": "matrix-a/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "old_session_state": "retired",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "retire_single_device_closes_transport_keeps_peer_ready_and_never_reconnects",
+      "rule": "Keep unrelated verified devices available when their resources do not depend on the affected state.",
+      "given": {
+        "now": "2026-06-15T12:07:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:06:55Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-mb-1",
+            "device_id": "matrix-b",
+            "transport_id": "transport-mb-1",
+            "state": "ready",
+            "binding_id": "bind-mb-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-06-15T12:06:55Z",
+              "routes": {
+                "matrix-b/out-1": "matrix-b/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-b": {
+            "on_send": "acknowledged"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "retire_device",
+          "device_id": "matrix-a"
+        },
+        {
+          "action": "refresh_via_handle",
+          "session_handle": "sess-ma-1"
+        },
+        {
+          "action": "send",
+          "device_id": "matrix-b",
+          "binding_id": "bind-mb-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-b/in-2",
+            "destination": "matrix-b/out-1"
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "acknowledged",
+        "closed_transports": [
+          "transport-ma-1"
+        ],
+        "retired_session_state": "retired",
+        "peer_session_state": "ready",
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "transport_id": "transport-mb-1",
+            "command": {
+              "kind": "route",
+              "source": "matrix-b/in-2",
+              "destination": "matrix-b/out-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "shutdown_retires_all_sessions_and_closes_all_transports_despite_one_close_error",
+      "rule": "Keeps one independent connection per device and reports its state and age",
+      "given": {
+        "now": "2026-06-15T12:08:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-mb-1",
+            "device_id": "matrix-b",
+            "transport_id": "transport-mb-1",
+            "state": "ready",
+            "binding_id": "bind-mb-1",
+            "observation": null,
+            "last_error": null
+          },
+          {
+            "session_handle": "sess-mv-1",
+            "device_id": "mv-a",
+            "transport_id": "transport-mv-1",
+            "state": "connecting",
+            "binding_id": null,
+            "observation": null,
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-b": {
+            "on_close": "io_error"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "shutdown_all"
+        }
+      ],
+      "expect": {
+        "outcome": "retired",
+        "close_attempted_transports": [
+          "transport-ma-1",
+          "transport-mb-1",
+          "transport-mv-1"
+        ],
+        "states": {
+          "matrix-a": "retired",
+          "matrix-b": "retired",
+          "mv-a": "retired"
+        },
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "send_after_shutdown_returns_not_sent_and_second_shutdown_is_idempotent",
+      "rule": "Only the command gate calls this. Another binding or a session that is not ready gives \"not_sent\".",
+      "given": {
+        "now": "2026-06-15T12:09:00Z",
+        "sessions": [
+          {
+            "session_handle": "sess-ma-1",
+            "device_id": "matrix-a",
+            "transport_id": "transport-ma-1",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:08:55Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ]
+      },
+      "do": [
+        {
+          "action": "shutdown_all"
+        },
+        {
+          "action": "send_via_handle",
+          "session_handle": "sess-ma-1",
+          "binding_id": "bind-ma-1",
+          "command": {
+            "kind": "route",
+            "source": "matrix-a/in-2",
+            "destination": "matrix-a/out-1"
+          }
+        },
+        {
+          "action": "shutdown_all"
+        }
+      ],
+      "expect": {
+        "outcome": "not_sent",
+        "state": "retired",
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "refresh_read_failure_does_not_raise_and_preserves_older_observation",
+      "rule": "`refresh` does not raise when the device cannot be read. It returns the status with the older observation, so the gate compares times: only an observation from after the send is a readback.",
+      "given": {
+        "now": "2026-06-15T12:00:25Z",
+        "sessions": [
+          {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-ma-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-06-15T12:00:00Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-1"
+              },
+              "layouts": {}
+            },
+            "last_error": null
+          }
+        ],
+        "transport_behavior": {
+          "matrix-a": {
+            "on_read": "read_timeout"
+          }
+        }
+      },
+      "do": [
+        {
+          "action": "refresh",
+          "device_id": "matrix-a"
+        }
+      ],
+      "expect": {
+        "outcome": "offline",
+        "raised": false,
+        "status": {
+          "device_id": "matrix-a",
+          "state": "offline",
+          "binding_id": "bind-ma-1",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-06-15T12:00:00Z",
+            "routes": {
+              "matrix-a/out-1": "matrix-a/in-1"
+            },
+            "layouts": {}
+          }
+        },
+        "last_error_present": true,
+        "send_count": 0,
+        "sends": []
+      }
+    }
+  ]
+}

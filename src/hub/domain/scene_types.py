@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
 
+from ..persistence.multi_matrix_registry import is_identifier
 from .scene_permissions import Authority, Effect, Principal
+
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 Direction = Literal["input", "output"]
 Scope = Literal["local", "global"]
@@ -110,12 +114,27 @@ def _require(valid: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _require_milliseconds(value: object) -> None:
+    _require(type(value) is int and 0 <= value < 2**53, "a wait is a whole number of milliseconds")
+
+
+def _require_id(*values: str) -> None:
+    _require(all(is_identifier(value) for value in values), "an ID is not a valid identifier")
+
+
+def _require_utc(moment: datetime) -> None:
+    _require(moment.utcoffset() == timedelta(0), "a time is timezone-aware UTC")
+
+
 @dataclass(frozen=True, order=True)
 class PortRef:
     """A port named by its device and stable ID. A port number alone never identifies one."""
 
     device_id: str
     port_id: str
+
+    def __post_init__(self) -> None:
+        _require_id(self.device_id, self.port_id)
 
     def projection(self) -> dict[str, str]:
         return {"device_id": self.device_id, "port_id": self.port_id}
@@ -128,6 +147,7 @@ class Port:
     number: int
 
     def __post_init__(self) -> None:
+        _require_id(self.port_id)
         _require(self.direction in ("input", "output"), "a port is an input or an output")
         _require(type(self.number) is int and self.number >= 1, "port numbers start at 1")
 
@@ -144,6 +164,7 @@ class TopologyDevice:
     absent_capabilities: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
+        _require_id(self.device_id)
         _require(not self.capabilities & self.absent_capabilities, "a capability is present or absent, not both")
         _require(_unique(port.port_id for port in self.ports), "a port ID occurs twice on one device")
         _require(_unique((port.direction, port.number) for port in self.ports), "one physical port has two IDs")
@@ -157,6 +178,9 @@ class Connection:
     source: PortRef
     destination: PortRef
 
+    def __post_init__(self) -> None:
+        _require_id(self.connection_id)
+
 
 @dataclass(frozen=True)
 class Topology:
@@ -166,6 +190,8 @@ class Topology:
     connections: tuple[Connection, ...]
 
     def __post_init__(self) -> None:
+        _require_id(self.installation_id)
+        _require(_DIGEST.fullmatch(self.policy_revision) is not None, "the policy revision is a SHA-256 digest")
         _require(_unique(device.device_id for device in self.devices), "a device ID occurs twice")
         _require(_unique(cable.connection_id for cable in self.connections), "a cable ID occurs twice")
         directions = {
@@ -326,7 +352,7 @@ class Wait:
     milliseconds: int
 
     def __post_init__(self) -> None:
-        _require(type(self.milliseconds) is int and self.milliseconds >= 0, "a wait is a whole number of milliseconds")
+        _require_milliseconds(self.milliseconds)
 
     def projection(self) -> dict[str, Any]:
         return {"kind": "wait", "milliseconds": self.milliseconds}
@@ -357,7 +383,11 @@ class Scene:
 
     @property
     def revision(self) -> str:
-        """Covers what the scene does. Its ID and name are not part of it."""
+        """Covers what the scene does. Its ID and name are not part of it. An invalid scene has none."""
+        _require_id(self.installation_id, *self.device_ids)
+        _require(self.scope in ("local", "global"), "a scene is local or global")
+        _require(len(self.device_ids) == 1 or self.scope == "global", "a local scene names one device")
+        _require(bool(self.device_ids), "a scene names its devices")
         return revision_of(
             {
                 "schema_version": 1,
@@ -382,6 +412,9 @@ class DeviceObservation:
     routes: Mapping[PortRef, PortRef | None] = field(default_factory=dict)
     layouts: Mapping[PortRef, SetLayout] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        _require_utc(self.observed_at)
+
 
 @dataclass(frozen=True)
 class PlannedStep:
@@ -394,6 +427,7 @@ class PlannedStep:
     after: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        _require_milliseconds(self.wait_ms)
         _require(self.command is None or self.wait_ms == 0, "a step is a command or a wait")
 
     def projection(self) -> dict[str, Any]:
@@ -423,6 +457,9 @@ class ScenePlan:
     exclusive: frozenset[PortRef]
     #: Other outputs the resulting pictures depend on: many readers, no writer.
     shared: frozenset[PortRef]
+
+    def __post_init__(self) -> None:
+        _require_utc(self.expires_at)
 
     @property
     def request_digest(self) -> str:
@@ -522,8 +559,9 @@ class SceneJournal(Protocol):
 # ------------------------------------------------------- sessions and sending
 
 SessionState = Literal["connecting", "ready", "offline", "retired"]
-#: "not_sent" needs positive evidence. "acknowledged" is the device's own answer to this very command, matched to it
-#: by the protocol. A success of the transport alone, such as a closed write or an HTTP status, is "unknown".
+#: "not_sent" needs positive evidence. "acknowledged" is the device's own answer that this very command was carried
+#: out, matched to it by the protocol. Everything less is "unknown": a success of the transport alone, such as a closed
+#: write or an HTTP status, and an answer that the command was only received or queued.
 SendReport = Literal["not_sent", "acknowledged", "refused", "unknown"]
 
 

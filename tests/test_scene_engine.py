@@ -1,0 +1,352 @@
+"""The scene engine's real parts together: runner, planner, journal, gate and executor.
+
+Only the devices are doubles. The bench has a console matrix that feeds a PC matrix,
+and the PC matrix feeds a capture input and a monitor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
+from typing import Literal
+
+import pytest
+
+from hub.domain.scene_permissions import Authority, Principal
+from hub.domain.scene_runner import Installation, Runner
+from hub.domain.scene_triggers import Once, Trigger, TriggerScheduler
+from hub.domain.scene_types import (
+    Command,
+    Connection,
+    DeviceObservation,
+    Policy,
+    Port,
+    PortRef,
+    Receipt,
+    ReceiptKey,
+    Route,
+    Scene,
+    SceneAction,
+    SceneRefusedError,
+    SendReport,
+    SessionStatus,
+    ShowSource,
+    Topology,
+    TopologyDevice,
+    Wait,
+)
+from hub.persistence.occurrences import OccurrenceStore
+from hub.persistence.scene_journal import FileSceneJournal
+
+pytestmark = pytest.mark.mock
+
+
+def port(name: str) -> PortRef:
+    return PortRef(*name.split("/"))
+
+
+def route(shown: str, output: str) -> Route:
+    return Route(port(shown), port(output))
+
+
+PRIVATE = Policy(private_sources=frozenset({port("console/out")}), capture_inputs=frozenset({port("capture/in")}))
+
+
+def topology(policy: Policy) -> Topology:
+    def device(name: str, inputs: int, outputs: int, *capabilities: str) -> TopologyDevice:
+        numbered = inputs + outputs > 1
+        return TopologyDevice(name, "model", frozenset(capabilities), (
+            *(Port(f"in{n}" if numbered else "in", "input", n) for n in range(1, inputs + 1)),
+            *(Port(f"out{n}" if numbered else "out", "output", n) for n in range(1, outputs + 1)),
+        ))
+
+    cables = (
+        ("console/out", "bk-console/in1"), ("arcade/out", "bk-console/in2"), ("pc/out", "bk-pc/in1"),
+        ("bk-console/out1", "bk-pc/in2"), ("bk-pc/out1", "capture/in"), ("bk-pc/out2", "monitor/in"),
+        ("bk-console/out2", "tv/in"),
+    )
+    return Topology("home", policy.revision, (
+        device("console", 0, 1), device("arcade", 0, 1), device("pc", 0, 1), device("capture", 1, 0),
+        device("monitor", 1, 0), device("tv", 1, 0), device("bk-console", 2, 2, "route"),
+        device("bk-pc", 2, 2, "route"),
+    ), tuple(Connection(f"cable-{n}", port(a), port(b)) for n, (a, b) in enumerate(cables)))
+
+
+class Matrix:
+    """One matrix and its session in one."""
+
+    def __init__(self, bench: Bench, device_id: str) -> None:
+        self.bench, self.device_id = bench, device_id
+        self.routes = {port(f"{device_id}/out{n}"): port(f"{device_id}/in2") for n in (1, 2)}
+        self.sent: list[Command] = []
+        self.state: Literal["ready", "offline"] = "ready"
+        self.answer: SendReport = "acknowledged"
+        #: False: the command is still on its way.
+        self.lands = True
+        #: What a read meets: an answer, no answer, or a connection that breaks.
+        self.reading: Literal["works", "fails", "breaks"] = "works"
+        self.reads = 0
+        #: Set to hold a send after it has reached the device.
+        self.hold: asyncio.Event | None = None
+        self.reached = asyncio.Event()
+        self.seen: DeviceObservation | None = None
+
+    def status(self) -> SessionStatus:
+        return SessionStatus(self.device_id, self.state, "binding", self.seen)
+
+    async def refresh(self) -> SessionStatus:
+        await asyncio.sleep(0)
+        self.reads += 1
+        if self.reading == "breaks":
+            self.state = "offline"
+        if self.state == "ready" and self.reading == "works":
+            self.seen = DeviceObservation(self.device_id, self.bench.now(), dict(self.routes))
+        return self.status()
+
+    async def send(self, command: Command, binding_id: str) -> SendReport:
+        assert isinstance(command, Route)
+        self.sent.append(command)
+        if self.lands:
+            self.routes[command.destination] = command.source
+        self.bench.look()
+        self.reached.set()
+        if self.hold:
+            await self.hold.wait()
+        return self.answer
+
+
+class Bench:
+    def __init__(self, path: Path, policy: Policy | None = None) -> None:
+        self.path, self.policy = path / "journal.db", policy or Policy()
+        self.time = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+        self.matrices = {name: Matrix(self, name) for name in ("bk-console", "bk-pc")}
+        self.scenes: dict[str, Scene] = {}
+        self.captured: list[str] = []
+
+    def now(self) -> datetime:
+        self.time += timedelta(milliseconds=1)
+        return self.time
+
+    def session(self, device_id: str) -> Matrix | None:
+        return self.matrices.get(device_id)
+
+    def look(self) -> None:
+        """Note which source the capture input shows."""
+        shown = self.matrices["bk-pc"].routes[port("bk-pc/out1")].port_id
+        if shown == "in2":
+            console = self.matrices["bk-console"].routes[port("bk-console/out1")].port_id
+            shown = {"in1": "console", "in2": "arcade"}[console]
+        self.captured.append(shown)
+
+    def save(self, name: str, *steps: SceneAction) -> None:
+        self.scenes[name] = Scene(name, "home", name, "global", frozenset(self.matrices), frozenset(), steps)
+
+    def installation(self) -> Installation:
+        me = Principal("home", "me", frozenset(self.matrices))
+        return Installation(
+            topology(self.policy), self.policy, Authority("standalone", 1), self.scenes, {"me": me}
+        )
+
+    async def start(self) -> Runner:
+        """The hub starts, also after a crash."""
+        self.journal = await FileSceneJournal.open(self.path, self.now)
+        self.recovered = await self.journal.recover()
+        return Runner(self.installation, self, self.journal, self.now)
+
+    @property
+    def sent(self) -> list[Command]:
+        return [command for matrix in self.matrices.values() for command in matrix.sent]
+
+
+def press(name: str) -> ReceiptKey:
+    return ReceiptKey("home", "me", name)
+
+
+def outcomes(receipt: Receipt) -> list[str | None]:
+    assert receipt.finished
+    return [step.outcome for step in receipt.steps]
+
+
+async def test_scenes_of_both_matrices_run_together_and_a_repeated_press_sends_nothing(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("pc", route("bk-pc/in1", "bk-pc/out2"))
+    bench.save("console", route("bk-console/in1", "bk-console/out2"))
+    hub = await bench.start()
+    first, second = await asyncio.gather(hub.run("pc", press("1")), hub.run("console", press("2")))
+    assert outcomes(first) == outcomes(second) == ["applied"]
+    assert await hub.run("pc", press("1")) == first
+    assert await (await bench.start()).run("pc", press("1")) == first
+    assert len(bench.sent) == 2
+
+
+async def test_a_picture_comes_through_both_matrices_in_one_scene(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("play", ShowSource(port("console/out"), port("monitor/in")), Wait(0))
+    receipt = await (await bench.start()).run("play", press("1"))
+    assert outcomes(receipt) == ["applied", "applied", None]
+    assert bench.sent == [route("bk-console/in1", "bk-console/out1"), route("bk-pc/in2", "bk-pc/out2")]
+
+
+@pytest.mark.parametrize("order", [("play", "stream"), ("stream", "play")])
+async def test_two_scenes_that_are_safe_alone_never_show_the_private_picture_together(tmp_path, order):
+    bench = Bench(tmp_path, PRIVATE)
+    bench.matrices["bk-pc"].routes[port("bk-pc/out1")] = port("bk-pc/in1")
+    bench.save("play", route("bk-console/in1", "bk-console/out1"))
+    bench.save("stream", route("bk-pc/in2", "bk-pc/out1"))
+    hub = await bench.start()
+    receipts = await asyncio.gather(*(hub.run(name, press(name)) for name in order), return_exceptions=True)
+    refused = [r for r in receipts if isinstance(r, SceneRefusedError) or outcomes(r) == ["policy_rejected"]]
+    assert len(refused) == 1
+    assert len(bench.sent) == 1
+    assert "console" not in bench.captured
+
+
+async def test_a_lost_answer_blocks_what_builds_on_it_until_someone_releases_it(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("play", route("bk-console/in1", "bk-console/out1"))
+    bench.save("watch", route("bk-pc/in2", "bk-pc/out2"))
+    bench.save("pc", route("bk-pc/in1", "bk-pc/out2"))
+    hub = await bench.start()
+    bench.matrices["bk-console"].answer = "unknown"
+    assert outcomes(await hub.run("play", press("1"))) == ["converged_unattributed"]
+    bench.matrices["bk-console"].answer = "acknowledged"
+    for attempt in ("before", "after a restart"):
+        assert outcomes(await hub.run("play", press(f"play {attempt}"))) == ["policy_rejected"]
+        assert outcomes(await hub.run("watch", press(f"watch {attempt}"))) == ["policy_rejected"]
+        assert outcomes(await hub.run("pc", press(f"pc {attempt}"))) == ["applied"]
+        hub = await bench.start()
+    (fence,) = await bench.journal.fences()
+    await bench.journal.release_fence(fence, "me", "looked at the screen")
+    assert outcomes(await hub.run("watch", press("released"))) == ["applied"]
+
+
+async def private_bench(path: Path) -> tuple[Bench, Runner]:
+    """The capture input shows the PC, and ``play`` brings the private console one step closer to it."""
+    bench = Bench(path, PRIVATE)
+    bench.matrices["bk-pc"].routes[port("bk-pc/out1")] = port("bk-pc/in1")
+    bench.save("play", route("bk-console/in1", "bk-console/out1"))
+    bench.save("stream", route("bk-pc/in2", "bk-pc/out1"))
+    return bench, await bench.start()
+
+
+async def test_a_late_command_could_still_turn_the_capture_input_so_the_private_picture_stays_away(tmp_path):
+    bench, hub = await private_bench(tmp_path)
+    pc = bench.matrices["bk-pc"]
+    pc.answer, pc.lands = "unknown", False
+    assert outcomes(await hub.run("stream", press("1"))) == ["delivery_unknown"]
+    with pytest.raises(SceneRefusedError):  # although the matrix still reports the PC on the capture input
+        await hub.run("play", press("2"))
+    assert bench.matrices["bk-console"].sent == []
+
+
+@pytest.mark.parametrize("trouble", ["offline", "breaks", "fails"])
+async def test_a_private_picture_stays_away_from_a_matrix_that_cannot_be_read_now(tmp_path, trouble):
+    bench, hub = await private_bench(tmp_path)
+    await hub.preview("play", "me")  # everything could be read a moment ago
+    pc = bench.matrices["bk-pc"]
+    if trouble == "offline":
+        pc.state = "offline"
+    else:
+        pc.reading = trouble
+    if trouble == "fails":
+        bench.time += timedelta(minutes=1)
+    reads = pc.reads
+    with pytest.raises(SceneRefusedError):
+        await hub.run("play", press("1"))
+    assert bench.sent == []
+    assert (pc.reads == reads) is (trouble == "offline"), "an offline matrix is not asked, which would take time"
+
+
+async def test_a_crash_during_a_send_repeats_nothing_and_claims_nothing(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("play", route("bk-console/in1", "bk-console/out1"), Wait(0), route("bk-pc/in2", "bk-pc/out2"))
+    console = bench.matrices["bk-console"]
+    console.hold = asyncio.Event()
+    begun = await (await bench.start()).start("play", press("1"))
+    await console.reached.wait()
+    hub = await bench.start()  # the old process never gets to write its result
+    (recovered,) = bench.recovered
+    assert recovered.run_id == begun.run_id
+    assert [step.state for step in recovered.steps] == ["unknown", "cancelled", "cancelled"]
+    assert (await hub.run("play", press("1"))).run_id == begun.run_id
+    assert bench.sent == [route("bk-console/in1", "bk-console/out1")]
+    console.hold.set()
+    await asyncio.sleep(0.2)
+    assert await bench.journal.receipt(begun.run_id) == recovered
+
+
+async def test_an_offline_matrix_stops_only_its_own_scenes(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("pc", route("bk-pc/in1", "bk-pc/out2"))
+    bench.save("console", route("bk-console/in1", "bk-console/out2"))
+    bench.matrices["bk-console"].state = "offline"
+    hub = await bench.start()
+    assert outcomes(await hub.run("pc", press("1"))) == ["applied"]
+    assert outcomes(await hub.run("console", press("2"))) == ["unreachable_before_send"]
+    assert bench.matrices["bk-console"].sent == []
+
+
+async def test_a_running_scene_can_be_cancelled_by_the_id_it_returned(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("slow", route("bk-pc/in1", "bk-pc/out2"), Wait(3_600_000), route("bk-pc/in2", "bk-pc/out2"))
+    bench.save("steps", route("bk-pc/in1", "bk-pc/out2"), Wait(3_600_000), route("bk-pc/in1", "bk-pc/out1"))
+    hub = await bench.start()
+    with pytest.raises(SceneRefusedError):  # one output cannot show two things in one scene
+        await hub.start("slow", press("0"))
+    begun = await hub.start("steps", press("1"))
+    await bench.matrices["bk-pc"].reached.wait()
+    await hub.cancel(begun.run_id)
+    ended = await hub.run("steps", press("1"))
+    assert [step.state for step in ended.steps] == ["confirmed", "cancelled", "cancelled"]
+
+
+async def test_a_change_saved_after_the_preview_or_an_unknown_caller_sends_nothing(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("pc", route("bk-pc/in1", "bk-pc/out2"))
+    hub = await bench.start()
+    before = await hub.preview("pc", "me")
+    bench.save("pc", route("bk-pc/in2", "bk-pc/out2"))
+    assert (await hub.preview("pc", "me")).request_digest != before.request_digest
+    with pytest.raises(SceneRefusedError):
+        await hub.run("pc", replace(press("1"), principal_id="stranger"))
+    with pytest.raises(SceneRefusedError):
+        await hub.preview("pc", "stranger")
+    assert bench.sent == []
+
+
+async def test_a_button_and_a_schedule_run_the_real_engine_once_each(tmp_path):
+    bench = Bench(tmp_path)
+    bench.save("pc", route("bk-pc/in1", "bk-pc/out2"))
+    bench.save("console", route("bk-console/in1", "bk-console/out2"))
+    saved_at = bench.now()
+    triggers = [
+        Trigger("desk-button", "pc", "me", "button", saved_at),
+        Trigger("evening", "console", "me", Once(date(2026, 12, 1), time(20, 0)), saved_at),
+        Trigger("foreign", "pc", "stranger", "button", saved_at),
+    ]
+
+    async def start() -> TriggerScheduler:
+        store = OccurrenceStore(tmp_path / "occurrences.db")
+        store.recover()
+        return TriggerScheduler("home", UTC, lambda: triggers, await bench.start(), store, bench.now, asyncio.sleep)
+
+    scheduler = await start()
+    pressed = await asyncio.gather(*(scheduler.deliver("desk-button", "press-1") for _ in range(3)))
+    assert [each.state for each in pressed] == ["finished"] * 3
+    assert pressed[0].receipt is not None
+    assert outcomes(pressed[0].receipt) == ["applied"]
+    assert (await scheduler.deliver("foreign", "press-1")).state == "refused"
+    assert await scheduler.tick() == ()
+    assert len(bench.sent) == 1
+
+    bench.time = datetime(2026, 12, 1, 20, 0, 1, tzinfo=UTC)
+    assert [each.trigger_id for each in await scheduler.tick()] == ["evening"]
+    await scheduler.wait_for_runs()
+    assert bench.matrices["bk-console"].sent == [route("bk-console/in1", "bk-console/out2")]
+
+    scheduler = await start()  # neither the press nor the evening comes again after a restart
+    assert (await scheduler.deliver("desk-button", "press-1")).receipt == pressed[0].receipt
+    assert await scheduler.tick() == ()
+    assert len(bench.sent) == 2

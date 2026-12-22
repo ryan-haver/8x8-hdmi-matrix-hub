@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, get_args
 
@@ -14,6 +14,7 @@ from hub.domain.scene_permissions import EFFECT_KINDS
 from hub.domain.scene_types import (
     STATE_OF_OUTCOME,
     Connection,
+    DeviceObservation,
     Outcome,
     PlannedStep,
     Policy,
@@ -185,8 +186,54 @@ def test_a_topology_with_double_ids_or_impossible_cables_is_refused():
         lambda: Wait(-1),
         lambda: Wait(0.5),
         lambda: PlannedStep("1", Route(IN, OUT), 5),
+        lambda: PlannedStep("1", None, -1),
+        lambda: PlannedStep("1", None, True),
+        lambda: Wait(2**53),
     ],
 )
 def test_a_command_that_would_lose_something_in_its_hash_is_refused(build: Any):
     with pytest.raises(ValueError):
         build()
+
+
+@pytest.mark.parametrize("wrong", ["", "Matrix-A", "matrix a", "http://admin:secret@matrix", "a" * 65])
+def test_a_text_that_is_no_id_never_gets_into_a_topology(wrong: str):
+    good = topology(REVISIONS["topology_baseline"]["projection"])
+    for build in (
+        lambda: PortRef(wrong, "in-1"),
+        lambda: PortRef("matrix-a", wrong),
+        lambda: Port(wrong, "input", 1),
+        lambda: replace(good.devices[0], device_id=wrong),
+        lambda: replace(good.connections[0], connection_id=wrong),
+        lambda: replace(good, installation_id=wrong),
+        lambda: replace(good, policy_revision=wrong),
+    ):
+        with pytest.raises(ValueError) as refused:
+            build()
+        assert "secret" not in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"device_ids": frozenset({"matrix-a", "matrix-b"})},
+        {"device_ids": frozenset()},
+        {"scope": "global", "device_ids": frozenset()},
+        {"scope": "everywhere"},
+        {"device_ids": frozenset({"Matrix A"})},
+        {"installation_id": ""},
+    ],
+)
+def test_an_invalid_scene_has_no_revision(changes: dict[str, Any]):
+    good = Scene("s", "install-a", "Movie", "local", frozenset({"matrix-a"}), frozenset(), (Route(IN, OUT),))
+    assert good.revision
+    with pytest.raises(ValueError):
+        _ = replace(good, **changes).revision
+
+
+def test_times_are_utc():
+    for wrong in (datetime(2026, 1, 1), datetime(2026, 1, 1, tzinfo=timezone(timedelta(hours=1)))):
+        with pytest.raises(ValueError):
+            DeviceObservation("matrix-a", wrong)
+        with pytest.raises(ValueError):
+            ScenePlan("install-a", "s", "r", (), "t", "p", 1, "me", wrong, (), frozenset(), frozenset())
