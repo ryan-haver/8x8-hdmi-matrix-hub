@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS forgotten (trigger_id TEXT PRIMARY KEY, through TEXT 
 CREATE TABLE IF NOT EXISTS forgotten_events (
     trigger_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY (trigger_id, event_id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS used_once (
+    trigger_id TEXT NOT NULL, local_time TEXT NOT NULL, due_at TEXT NOT NULL, PRIMARY KEY (trigger_id, local_time)
+) WITHOUT ROWID;
 """
 _COLUMNS = "trigger_id, scene_id, state, recorded_at, event_id, due_at, outcome, detail, receipt"
 
@@ -97,11 +100,14 @@ class OccurrenceStore:
             for statement in _SCHEMA.split(";"):
                 db.execute(statement)
 
-    def add(self, occurrence: Occurrence) -> tuple[Occurrence, bool]:
+    def add(self, occurrence: Occurrence, once: str | None = None) -> tuple[Occurrence, bool]:
         """Record a new occurrence and return it as stored, or the known one and False.
 
         A claim is stored as refused while another run of the same trigger is unfinished. False also comes back
         for a scheduled time so old that its record may have been dropped, and for a dropped event, as refused.
+
+        ``once`` is the local time of a schedule that runs only once. It is used up unless the run is refused,
+        also when another time zone gives it another ``due_at``, and without a time limit.
         """
         with self._transaction() as db:
             known = _find(db, occurrence.trigger_id, occurrence.source)
@@ -111,6 +117,8 @@ class OccurrenceStore:
                 mark = db.execute("SELECT through FROM forgotten WHERE trigger_id = ?", (occurrence.trigger_id,))
                 through = mark.fetchone()
                 if through and _text(occurrence.due_at) <= through[0]:
+                    return occurrence, False
+                if once and (occurrence.trigger_id, once) in _used_once(db):
                     return occurrence, False
             elif db.execute(
                 "SELECT 1 FROM forgotten_events WHERE trigger_id = ? AND event_id = ?",
@@ -144,6 +152,9 @@ class OccurrenceStore:
                     None,
                 ),
             )
+            if once and occurrence.due_at and occurrence.state != "refused":
+                db.execute("INSERT INTO used_once VALUES (?, ?, ?)",
+                           (occurrence.trigger_id, once, _text(occurrence.due_at)))
             self._drop_oldest(db, occurrence.trigger_id)
             return occurrence, True
 
@@ -162,6 +173,9 @@ class OccurrenceStore:
                     occurrence.source,
                 ),
             )
+            if occurrence.due_at and occurrence.state == "refused":
+                db.execute("DELETE FROM used_once WHERE trigger_id = ? AND due_at = ?",
+                           (occurrence.trigger_id, _text(occurrence.due_at)))
             self._drop_oldest(db, occurrence.trigger_id)
 
     def recover(self) -> None:
@@ -175,6 +189,11 @@ class OccurrenceStore:
     def event(self, trigger_id: str, event_id: str) -> Occurrence | None:
         with self._transaction() as db:
             return _find(db, trigger_id, f"event:{event_id}")
+
+    def used_once(self) -> frozenset[tuple[str, str]]:
+        """Trigger ID and local time of every schedule that ran its only time, or missed it."""
+        with self._transaction() as db:
+            return _used_once(db)
 
     def latest_due(self, trigger_id: str, now: datetime) -> datetime | None:
         """The last scheduled time up to now that is on record."""
@@ -231,6 +250,10 @@ class OccurrenceStore:
 def _text(moment: datetime) -> str:
     """UTC in one fixed form, so that the order of the texts is the order of the times."""
     return moment.astimezone(UTC).isoformat(timespec="seconds")
+
+
+def _used_once(db: sqlite3.Connection) -> frozenset[tuple[str, str]]:
+    return frozenset(db.execute("SELECT trigger_id, local_time FROM used_once"))
 
 
 def _is_running(db: sqlite3.Connection, trigger_id: str) -> bool:

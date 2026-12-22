@@ -30,6 +30,7 @@ from ..domain.scene_types import (
     PortRef,
     Receipt,
     ReceiptKey,
+    RequestBasis,
     SceneJournal,
     ScenePlan,
     SceneRefusedError,
@@ -56,6 +57,7 @@ _TABLES = (
         principal_id TEXT NOT NULL,
         idempotency_key TEXT NOT NULL,
         request_digest TEXT NOT NULL,
+        basis_digest TEXT NOT NULL,
         scene_id TEXT NOT NULL,
         cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK (cancel_requested IN (0, 1)),
         UNIQUE (installation_id, principal_id, idempotency_key)
@@ -150,8 +152,8 @@ class FileSceneJournal(SceneJournal):
     async def receipt(self, run_id: str) -> Receipt | None:
         return await self._change(lambda db: _load(db, run_id))
 
-    async def find(self, key: ReceiptKey) -> Receipt | None:
-        return await self._change(lambda db: _find(db, key))
+    async def find(self, key: ReceiptKey, basis: RequestBasis | None) -> Receipt | None:
+        return await self._change(lambda db: _find(db, key, basis))
 
     async def is_attempting(self, run_id: str, step_id: str) -> bool:
         query = "SELECT 1 FROM steps WHERE run_id = ? AND step_id = ? AND state = 'attempting'"
@@ -291,9 +293,10 @@ def _accept(db: sqlite3.Connection, key: ReceiptKey, plan: ScenePlan, now: int) 
 
     run_id = uuid4().hex
     db.execute(
-        "INSERT INTO runs (run_id, installation_id, principal_id, idempotency_key, request_digest, scene_id)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (run_id, *names, digest, plan.scene_id),
+        "INSERT INTO runs"
+        " (run_id, installation_id, principal_id, idempotency_key, request_digest, basis_digest, scene_id)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, *names, digest, plan.basis.digest, plan.scene_id),
     )
     for position, step in enumerate(plan.steps):
         output = step.command.output if step.command else None
@@ -446,12 +449,17 @@ def _load(db: sqlite3.Connection, run_id: str) -> Receipt | None:
     )
 
 
-def _find(db: sqlite3.Connection, key: ReceiptKey) -> Receipt | None:
+def _find(db: sqlite3.Connection, key: ReceiptKey, basis: RequestBasis | None) -> Receipt | None:
     run = db.execute(
-        "SELECT run_id FROM runs WHERE installation_id = ? AND principal_id = ? AND idempotency_key = ?",
+        "SELECT run_id, basis_digest FROM runs"
+        " WHERE installation_id = ? AND principal_id = ? AND idempotency_key = ?",
         (key.installation_id, key.principal_id, key.idempotency_key),
     ).fetchone()
-    return _load(db, run[0]) if run else None
+    if run is None:
+        return None
+    if basis is None or run[1] != basis.digest:
+        raise SceneRefusedError("idempotency_conflict", "this key was used for another request")
+    return _load(db, run[0])
 
 
 def _existing(db: sqlite3.Connection, run_id: str) -> Receipt:

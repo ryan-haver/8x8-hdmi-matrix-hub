@@ -10,7 +10,9 @@ MultiMatrix.section('devices', 'Matrices', async (view, page) => {
 
     async function release(device, fence) {
         const reason = window.prompt(
-            `Look at ${portName(device, fence.port_id)} on ${device.name} first. What does it show?`,
+            `The last command to ${portName(device, fence.port_id)} may still arrive and change the picture later. ` +
+                `Looking at the picture is not enough. Switch ${device.name} off and on, and wait until it is ` +
+                'connected again. Then write here what you did:',
         );
         if (!reason?.trim()) return;
         await multiMatrixApi.release(device.device_id, fence, reason.trim());

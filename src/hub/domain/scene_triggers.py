@@ -44,6 +44,11 @@ class Once:
     def __post_init__(self) -> None:
         _check_local_time(self.at)
 
+    @property
+    def local_time(self) -> str:
+        """What tells one single run from another. It stays the same in another time zone."""
+        return datetime.combine(self.day, self.at).isoformat(timespec="minutes")
+
 
 @dataclass(frozen=True)
 class Weekly:
@@ -190,7 +195,8 @@ class TriggerScheduler:
         return tuple(recorded)
 
     async def _claim(self, trigger: Trigger, occurrence: Occurrence) -> tuple[Occurrence, bool]:
-        occurrence, new = await asyncio.to_thread(self._store.add, occurrence)
+        once = trigger.when.local_time if isinstance(trigger.when, Once) else None
+        occurrence, new = await asyncio.to_thread(self._store.add, occurrence, once)
         if new and occurrence.state == "claimed":
             self._start(self._run(trigger, occurrence))
         return occurrence, new
@@ -265,6 +271,10 @@ class TriggerScheduler:
             # The claim took time: the trigger may have been edited since, or it may be too late by now.
             if trigger not in self._triggers():
                 raise SceneRefusedError("policy_rejected", "the trigger was changed or deleted", trigger.trigger_id)
+            if claimed.due_at and isinstance(trigger.when, Once | Weekly):
+                just_before = claimed.due_at - timedelta(seconds=1)
+                if next_occurrence(trigger.when, self._zone(), just_before) != claimed.due_at:
+                    raise SceneRefusedError("policy_rejected", "the time zone was changed", trigger.trigger_id)
             if claimed.due_at and self._now() - claimed.due_at > LATEST_START:
                 return replace(claimed, state="missed")
             key = ReceiptKey(self._installation_id, trigger.principal_id, claimed.idempotency_key)

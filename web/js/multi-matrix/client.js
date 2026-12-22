@@ -19,8 +19,9 @@ const multiMatrixApi = (() => {
         saveSetup: (revision, setup, logins = {}) => call('PUT', '/setup', { revision, setup, logins }),
         devices: () => call('GET', '/devices'),
         identify: (address) => call('POST', '/devices/identify', address),
+        /** Only after a person has made sure that the last command can no longer arrive. */
         release: (deviceId, fence, reason) =>
-            call('POST', `/devices/${id(deviceId)}/release`, { ...fence, reason }),
+            call('POST', `/devices/${id(deviceId)}/release`, { ...fence, reason, command_cannot_arrive: true }),
         scenes: () => call('GET', '/scenes'),
         saveScene: (revision, scene) => call('PUT', `/scenes/${id(scene.scene_id)}`, { revision, scene }),
         deleteScene: (sceneId, revision) => call('DELETE', `/scenes/${id(sceneId)}?revision=${id(revision)}`),

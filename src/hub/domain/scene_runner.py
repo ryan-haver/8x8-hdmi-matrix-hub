@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, replace
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..runtime.command_gate import Gate
 from .scene_executor import Executor
 from .scene_permissions import Authority, Principal
-from .scene_plan import plan_scene
+from .scene_plan import plan_scene, request_basis
 from .scene_types import (
     DeviceObservation,
     Policy,
     PortRef,
     Receipt,
     ReceiptKey,
+    RequestBasis,
     Scene,
     SceneJournal,
     ScenePlan,
@@ -124,10 +126,10 @@ class Runner:
             if expected_digest not in (None, plan.request_digest):
                 raise SceneRefusedError("policy_rejected", "the preview is out of date", scene_id)
         except SceneRefusedError:
-            known = await self._journal.find(key)
+            known = await self._journal.find(key, self._basis(scene_id, key.principal_id))
             if known is None:
                 raise
-            if known.scene_id != scene_id or expected_digest not in (None, known.request_digest):
+            if expected_digest not in (None, known.request_digest):
                 raise SceneRefusedError("idempotency_conflict", "the key belongs to another request") from None
             return known
         return plan
@@ -136,14 +138,37 @@ class Runner:
         """Cancel every run and return when they are over. A begun send still finishes."""
         await self._executor.stop()
 
+    def paused(self) -> AbstractAsyncContextManager[None]:
+        """Inside, no command is under way and none begins. For a change that every command has to respect."""
+        return self._executor.paused()
+
+    async def fenced_outputs(self) -> frozenset[PortRef]:
+        return await self._executor.fenced_outputs()
+
     async def cancel(self, run_id: str) -> Receipt:
         return await self._executor.cancel(run_id)
 
     async def _plan_again(self, plan: ScenePlan) -> ScenePlan:
         return await self._plan(plan.scene_id, plan.principal_id)
 
+    def _basis(self, scene_id: str, principal_id: str) -> RequestBasis | None:
+        """What a request for this scene is based on now, or None when the scene itself is not valid any more."""
+        saved = self._installation()
+        principal = saved.principals.get(principal_id)
+        if principal is None:
+            return None
+        try:
+            return request_basis(
+                scene_id, topology=saved.topology, policy=saved.policy, scenes=saved.scenes.values(),
+                authority=saved.authority, principal=principal,
+            )
+        except SceneRefusedError:
+            return None
+
     async def _plan(self, scene_id: str, principal_id: str, draft: Scene | None = None) -> ScenePlan:
-        observations = await self._observe()
+        with self._executor.commands_under_way() as under_way:
+            observations = await self._observe()
+            fenced = await self._executor.fenced_outputs()
         # Read after the devices, so that a change saved meanwhile is part of the plan.
         saved = self._installation()
         principal = saved.principals.get(principal_id)
@@ -159,14 +184,15 @@ class Runner:
             principal=principal,
             now=self._clock(),
             valid_for=self._plan_valid_for,
+            fenced=fenced,
+            under_way=under_way,
         )
 
     async def _observe(self) -> list[DeviceObservation]:
-        """What each device shows now. What cannot be read, is too old or may still change is left out, so it is unknown."""
+        """What each device shows now. What cannot be read or is too old is left out, so it is unknown."""
         devices = self._installation().topology.devices
         read = await asyncio.gather(*(self._read(device.device_id) for device in devices if device.capabilities))
-        uncertain = await self._executor.uncertain_outputs()
-        return [_without(observation, uncertain) for observation in read if observation is not None]
+        return [observation for observation in read if observation is not None]
 
     async def _read(self, device_id: str) -> DeviceObservation | None:
         session = self._sessions.session(device_id)
@@ -177,11 +203,3 @@ class Runner:
             return None
         age = self._clock() - status.observation.observed_at
         return status.observation if timedelta(0) <= age <= self._max_observation_age else None
-
-
-def _without(observation: DeviceObservation, uncertain: frozenset[PortRef]) -> DeviceObservation:
-    return replace(
-        observation,
-        routes={output: shown for output, shown in observation.routes.items() if output not in uncertain},
-        layouts={output: layout for output, layout in observation.layouts.items() if output not in uncertain},
-    )

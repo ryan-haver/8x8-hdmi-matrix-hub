@@ -42,7 +42,8 @@ These rules connect the packages of the scene engine. The types are in `src/hub/
 - An unknown current state is refused when a step sets an output on a cable path from a private source to a capture input and any output on that path is unknown. A scene that sets nothing on such a path is not refused for it, so one offline matrix does not stop unrelated scenes.
 - A device that has inputs and outputs but can neither route nor set a layout, such as a splitter, counts as showing any of its inputs on every output. No step can set it.
 - A PC with a capture card and its own video outputs is entered as two devices, the card and the PC. As one device it would count as passing the captured picture on.
-- An output with a fence counts as unknown, whatever was observed. The caller leaves it out of the observations it hands to the planner, and so it does with observations that are too old.
+- An output with a fence counts as unknown, whatever was observed. Only a private picture that was seen on a capture input through it still counts as exposed. The caller names the fenced outputs, and leaves out observations that are too old.
+- The caller also names the commands of other scenes that were under way at some time while the devices were read. Each may have arrived or not, and the plan must keep the rules about pictures either way. A scene that they cannot harm is not refused for them.
 - Where the scene's own order leaves two steps free but one order would break a rule about pictures, the planner adds the safe order to `after`. If no order is safe, it refuses.
 
 ## Sending
@@ -95,7 +96,7 @@ After the send:
 - A step that ends `unknown` puts a fence on its output, also with `converged_unattributed`: the late send could still land after a later change. If the end of a begun step cannot be recorded, there is no fence yet. The executor then treats the output as fenced until the restart, when `recover` adds the fence. The fence outlives restarts. Only `release_fence` removes it.
 - After a restart, `recover` marks begun steps `unknown` and the others `cancelled`. Nothing is sent again by itself. It is called once, before the first run, and never while a run is going.
 - The state of a finished step follows `STATE_OF_OUTCOME`. A step that ends without the gate or a refusal, such as a skipped or cancelled one, has no outcome. A step that sends must begin before it can be confirmed or unknown. A begun step cannot be cancelled.
-- A repeated key finds its run also when its scene cannot be planned now, for example because that run left a fence.
+- A repeated key finds its run also when its scene cannot be planned now, for example because that run left a fence. If the scene, one it runs, the topology, the policy or the authority changed since, the key belongs to another request: `idempotency_conflict`.
 - A receipt that was dropped for its age keeps its key refused for a documented time, with `idempotency_conflict`.
 - The journal records who releases a fence and why. The caller must check the permission.
 - A `Wait` does not go to the gate. It ends `confirmed` without an outcome. A cancel ends a running wait at once as `cancelled`.
@@ -103,7 +104,7 @@ After the send:
 ## Triggers
 
 - One press or one external event has one event ID. The same event ID again gives the same receipt and no new sends. Once that record is no longer kept, the same ID is refused; it never runs again. A new press has a new ID.
-- A schedule is once, or weekly on chosen days at a local time, in the hub's time zone.
+- A schedule is once, or weekly on chosen days at a local time, in the hub's time zone. A schedule that ran once, or missed its time, never runs for that local date and time again, also not after a change of the time zone.
 - A local time that the clock change skips runs at the first valid minute after it. A local time that occurs twice runs the first time only.
 - A run missed by more than 60 seconds, for example while the hub was off, is recorded as missed and does not run late.
 - If the previous run of the same trigger is not finished, the new one is refused and recorded.

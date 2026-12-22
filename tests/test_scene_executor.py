@@ -1129,6 +1129,7 @@ def test_the_executor_cannot_reach_a_session_or_a_clock():
     assert {node.module for node in imports} == {
         "__future__",
         "collections.abc",
+        "contextlib",
         "dataclasses",
         "graphlib",
         "typing",
@@ -1140,3 +1141,53 @@ def test_the_executor_cannot_reach_a_session_or_a_clock():
         "logging",
     ]
     assert "asyncio.sleep" not in ast.unparse(tree)
+
+
+# ------------------------------------------------------- a change of the rules
+
+
+async def test_a_pause_waits_for_commands_that_have_begun_and_lets_none_begin():
+    rig = Rig()
+    rig.gate.hold(out("a1"))
+    run = rig.start(plan_of(step("1", "a1"), step("2", "a2", after=["1"])))
+    await settle()
+    inside, leave = asyncio.Event(), asyncio.Event()
+
+    async def change() -> None:
+        async with rig.executor.paused():
+            inside.set()
+            await leave.wait()
+
+    pause = asyncio.create_task(change())
+    await settle()
+    assert rig.gate.sent == [out("a1")] and not inside.is_set()
+    rig.gate.held[out("a1")].set()
+    await settle()
+    assert inside.is_set() and rig.gate.sent == [out("a1")], "the next command waits for the change"
+    leave.set()
+    assert states(await ended(run)) == {"1": "confirmed", "2": "confirmed"}
+    await pause
+
+
+async def test_a_run_can_be_cancelled_while_a_change_holds_it():
+    rig = Rig()
+    async with rig.executor.paused():
+        run = rig.start(plan_of(step("1", "a1")))
+        await settle()
+        assert not run.done()
+        await rig.executor.cancel(next(iter(rig.journal.receipts)))
+        assert states(await ended(run)) == {"1": "cancelled"}
+    assert rig.gate.sent == []
+
+
+async def test_a_change_that_is_given_up_lets_the_runs_go_on():
+    rig = Rig()
+    rig.gate.hold(out("a1"))
+    run = rig.start(plan_of(step("1", "a1"), step("2", "a2", after=["1"])))
+    await settle()
+    pause = asyncio.create_task(rig.executor.paused().__aenter__())
+    await settle()
+    pause.cancel()
+    await settle()
+    rig.gate.held[out("a1")].set()
+    assert states(await ended(run)) == {"1": "confirmed", "2": "confirmed"}

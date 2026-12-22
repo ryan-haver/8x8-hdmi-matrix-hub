@@ -48,6 +48,10 @@ def _endpoint(handler: Handler, status: int = 200) -> Callable[[web.Request], Aw
         service = _service(request)
         if service is None or not service.running:
             return _failure(503, "not_available", "Multi-matrix control is off or did not start")
+        if (request.headers.get("X-API-Key") or request.query.get("key")) and not manager(request).api_key_valid(request):
+            return _failure(401, "unknown_key", "The hub does not know this API key")  # never the operator by mistake
+        if access_level(request.method, request.path) == "admin" and _caller(request, service) != "operator":
+            return _failure(403, "not_allowed", "An API key that is limited to some devices cannot change this")
         try:
             data = await handler(request, service)
         except _BadRequestError as error:
@@ -57,7 +61,7 @@ def _endpoint(handler: Handler, status: int = 200) -> Callable[[web.Request], Aw
         except NotFoundError as error:
             return _failure(404, "not_found", str(error))
         except ConflictError as error:
-            return _failure(409, "conflict", str(error))
+            return _failure(409, "conflict", str(error), **error.details)
         except SceneRefusedError as error:
             return _failure(409, error.outcome, error.detail, subject=error.subject)
         except (SceneJournalError, OccurrenceStoreError, OSError) as error:
@@ -146,7 +150,9 @@ async def identify_device(request: web.Request, service: MultiMatrix) -> Any:
 
 async def release_fence(request: web.Request, service: MultiMatrix) -> Any:
     """POST /api/multi-matrix/devices/{device_id}/release - Allow an output again after its result was unknown."""
-    body = await _body(request, {"port_id", "run_id", "step_id", "reason"})
+    body = await _body(request, {"port_id", "run_id", "step_id", "reason", "command_cannot_arrive"})
+    if body["command_cannot_arrive"] is not True:
+        raise _BadRequestError("command_cannot_arrive is true once the last command can no longer arrive")
     try:
         output = PortRef(request.match_info["device_id"], _text(body, "port_id"))
     except ValueError:
@@ -218,7 +224,7 @@ async def cancel_run(request: web.Request, service: MultiMatrix) -> Any:
 
 async def list_triggers(request: web.Request, service: MultiMatrix) -> Any:
     """GET /api/multi-matrix/triggers - Buttons, events and schedules, with the next run of each."""
-    return service.triggers()
+    return await service.triggers()
 
 
 async def put_trigger(request: web.Request, service: MultiMatrix) -> Any:
@@ -236,12 +242,12 @@ async def delete_trigger(request: web.Request, service: MultiMatrix) -> Any:
 async def press_trigger(request: web.Request, service: MultiMatrix) -> Any:
     """POST /api/multi-matrix/triggers/{trigger_id}/press - Deliver one button press or event and wait for its end."""
     body = await _body(request, {"event_id"})
-    return await service.press(request.match_info["trigger_id"], _text(body, "event_id"))
+    return await service.press(request.match_info["trigger_id"], _text(body, "event_id"), _caller(request, service))
 
 
 async def trigger_history(request: web.Request, service: MultiMatrix) -> Any:
     """GET /api/multi-matrix/triggers/{trigger_id}/history - What ran, was refused or was missed, newest first."""
-    return await service.history(request.match_info["trigger_id"])
+    return await service.history(request.match_info["trigger_id"], _caller(request, service))
 
 
 def access_level(method: str, path: str) -> str | None:

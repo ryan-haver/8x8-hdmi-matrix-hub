@@ -10,7 +10,7 @@ rules on protected and private pictures are checked for every set of finished st
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from graphlib import CycleError, TopologicalSorter
@@ -28,6 +28,7 @@ from .scene_types import (
     Policy,
     Port,
     PortRef,
+    RequestBasis,
     Route,
     Scene,
     SceneAction,
@@ -70,8 +71,14 @@ def plan_scene(
     principal: Principal,
     now: datetime,
     valid_for: timedelta,
+    fenced: Collection[PortRef] = (),
+    under_way: Iterable[Command] = (),
 ) -> ScenePlan:
-    """The plan of a saved scene, or ``SceneRefusedError``. Nothing is read or sent."""
+    """The plan of a saved scene, or ``SceneRefusedError``. Nothing is read or sent.
+
+    ``fenced`` outputs may change at any time, so they are unknown whatever was observed. ``under_way`` are the
+    commands of other scenes that may or may not have arrived: the plan must be safe either way.
+    """
     if now.tzinfo is None or valid_for <= timedelta(0):
         raise ValueError("a plan needs a timezone-aware time and a positive validity")
     wiring = _Wiring(topology)
@@ -85,11 +92,17 @@ def plan_scene(
     _check_permission(topology.installation_id, authority, principal, commands)
     actions = _without_repeats(actions)
 
-    before = _observed_state(wiring, observations)
+    observed = _observed_state(wiring, observations)
+    before = {output: view for output, view in observed.items() if output not in fenced}
+    pending = [
+        (command.output, view)
+        for command in under_way
+        if (view := _view_or_none(wiring, command)) and view != observed.get(command.output)
+    ]
     changes = {action.output: _view(wiring, action) for action in actions if not isinstance(action, Wait)}
     final = {**before, **changes}
     after = _scene_order(wiring, actions, before, final)
-    _add_safe_order(wiring, policy, actions, before, changes, after)
+    _add_safe_order(wiring, policy, actions, observed, before, pending, changes, after)
 
     names = [f"step-{number}" for number in range(1, len(actions) + 1)]
     steps = tuple(
@@ -117,6 +130,24 @@ def plan_scene(
         steps=steps,
         exclusive=frozenset(changes),
         shared=frozenset(used_outputs - changes.keys()),
+    )
+
+
+def request_basis(
+    scene_id: str, *, topology: Topology, policy: Policy, scenes: Iterable[Scene], authority: Authority,
+    principal: Principal,
+) -> RequestBasis:
+    """What a plan of this scene would be based on. It needs no device; refused if the scene is not a valid one."""
+    revisions = {name: _revision_of(scene) for name, scene in _resolve(scene_id, topology.installation_id, scenes).items()}
+    return RequestBasis(
+        installation_id=topology.installation_id,
+        scene_id=scene_id,
+        scene_revision=revisions.pop(scene_id),
+        dependency_revisions=tuple(sorted(revisions.items())),
+        topology_revision=topology.revision,
+        policy_revision=policy.revision,
+        authority_epoch=authority.epoch,
+        principal_id=principal.principal_id,
     )
 
 
@@ -485,17 +516,21 @@ def _add_safe_order(
     wiring: _Wiring,
     policy: Policy,
     actions: list[Command | Wait],
+    observed: State,
     before: State,
+    pending: list[tuple[PortRef, View]],
     changes: State,
     after: list[set[int]],
 ) -> None:
     """Add to ``after`` what the protected and private pictures need, or refuse."""
     _refuse_unknown_paths(wiring, policy, before, changes)
     # An unknown output that is left can only be on private paths that no step is on. The scene cannot
-    # expose a picture there, so for the capture inputs it counts as showing nothing.
+    # expose a picture there, so for the capture inputs it counts as showing nothing, or with a fence as what it
+    # was seen to show: a picture that is exposed now stays exposed.
     nothing: View = ("none", ())
-    settled = {**dict.fromkeys((output for output in wiring.ports if wiring.switches(output.device_id)), nothing), **before}
-    captures, protected, touched = _watched_sinks(wiring, policy, before, settled, changes)
+    settled = {**dict.fromkeys((output for output in wiring.ports if wiring.switches(output.device_id)), nothing), **observed}
+    arrived = [{**settled, output: view} for output, view in pending]
+    captures, protected, touched = _watched_sinks(wiring, policy, before, settled, pending, changes)
     if not captures and not protected:
         return
     steps = [i for i, action in enumerate(actions) if not isinstance(action, Wait) and action.output in touched]
@@ -509,7 +544,8 @@ def _add_safe_order(
         """What is wrong once exactly these steps are done, one bit for each step."""
         new = {output: changes[output] for bit, output in enumerate(outputs) if done >> bit & 1}
         for sink in captures:
-            if policy.private_sources & wiring.upstream([wiring.feed[sink]], {**settled, **new}):
+            states = ({**state, **new} for state in (settled, *arrived))
+            if policy.private_sources & wiring.upstream([wiring.feed[sink]], *states):
                 return "a private picture reaches a capture input", sink
         for sink in protected:
             if not wiring.same_picture(sink, before, {**before, **new}):
@@ -553,7 +589,12 @@ def _refuse_unknown_paths(wiring: _Wiring, policy: Policy, before: State, change
 
 
 def _watched_sinks(
-    wiring: _Wiring, policy: Policy, before: State, settled: State, changes: State
+    wiring: _Wiring,
+    policy: Policy,
+    before: State,
+    settled: State,
+    pending: list[tuple[PortRef, View]],
+    changes: State,
 ) -> tuple[list[PortRef], list[PortRef], set[PortRef]]:
     """The capture and the protected inputs that need a check, and the changed outputs that can reach them."""
     changed = {output for output, view in changes.items() if before.get(output) != view}
@@ -561,13 +602,17 @@ def _watched_sinks(
     protected: list[PortRef] = []
     touched: set[PortRef] = set()
     for sink in sorted(policy.capture_inputs & wiring.feed.keys()):
-        possible = wiring.upstream([wiring.feed[sink]], settled, {**settled, **changes})
+        arrived = [{**settled, output: view} for output, view in pending]
+        possible = wiring.upstream([wiring.feed[sink]], settled, {**settled, **changes}, *arrived)
         if policy.private_sources & possible:
             captures.append(sink)
             touched |= possible & changed
     for sink in sorted(policy.protected_inputs & wiring.feed.keys()):
-        possible = wiring.upstream([wiring.feed[sink]], before, {**before, **changes})
+        arrived = [{**before, output: view} for output, view in pending]
+        possible = wiring.upstream([wiring.feed[sink]], before, {**before, **changes}, *arrived)
         if possible & changed:
+            if possible & {output for output, _ in pending} - changes.keys():
+                _refuse("policy_rejected", "another scene is changing a switch on the way to this picture", sink)
             protected.append(sink)
             touched |= possible & changed
     return captures, protected, touched

@@ -27,7 +27,7 @@ The access guard answers 401, 403, 415, 421 and 429 as it does for every other r
 | --- | --- | --- |
 | 400 | `bad_request` | The body has a missing or unknown field |
 | 404 | `not_found` | No such scene, trigger, run or block |
-| 409 | `conflict` | Somebody changed it meanwhile, or something still uses it |
+| 409 | `conflict` | `details.reason` is `changed` (somebody changed it meanwhile), `in_use` (with the `scene_id` or `trigger_id` that uses it) or `blocked` (with the `device_id` and `port_id` of a blocked output) |
 | 409 | a scene outcome such as `policy_rejected` | The scene is refused and nothing was sent; `details.subject` names the port or device |
 | 422 | `invalid` | A mistake in a document; `details.path` names its place, such as `scene.steps[0].via` |
 | 503 | `not_available` | Multi-matrix control is off or did not start |
@@ -40,12 +40,16 @@ Everything else needs the admin level.
 
 A caller acts as the **operator**, who may use every matrix. An API key whose ID is listed
 in the setup's `clients` may use only the devices listed there, and sees only its own runs.
+It may press a trigger only if every device of its scene is listed there. What needs the
+admin level it cannot do at all, also when the hub has no admin PIN (403, `not_allowed`). A
+key that the hub does not know is refused (401, `unknown_key`), also without a control PIN.
 Without a control PIN the hub is open, so a client that leaves out its key is the operator.
 
 ## Revisions
 
 Setup, scenes and triggers come with a `revision`. Send it back with a change; send `null`
-to create something. Another revision answers `conflict`: load again and show both.
+to create something. Another revision answers `conflict`: load again and show both. A new
+password also changes the revision of the setup.
 
 ## Requests
 
@@ -58,7 +62,7 @@ All paths begin with `/api/multi-matrix`.
 | `PUT /setup` | `{revision, setup, logins?}` | the same; `logins` is `{device_id: {user, password}}` |
 | `GET /devices` | | see "Device state" |
 | `POST /devices/identify` | `{host, port, user?, password?}` | `{found: true, model_id, firmware, hardware_address}` or `{found: false, problem}` with `auth`, `timeout`, `not_found`, `refused` or `other`. Only reads; saves nothing |
-| `POST /devices/{device_id}/release` | `{port_id, run_id, step_id, reason}` | the device states |
+| `POST /devices/{device_id}/release` | `{port_id, run_id, step_id, reason, command_cannot_arrive: true}` | the device states |
 | `GET /scenes` | | `[{revision, scene}]` |
 | `GET /scenes/{scene_id}` | | `{revision, scene}` |
 | `PUT /scenes/{scene_id}` | `{revision, scene}` | `{revision, scene}` |
@@ -105,16 +109,21 @@ All paths begin with `/api/multi-matrix`.
   `protected_inputs`.
 - **A login** belongs to one address. When host or port changes, the saved login is
   dropped, so send it again. Without one the hub uses its `OREI_USER` and `OREI_PASSWORD`.
-- A saved setup counts at once. Only changed devices connect again. It is refused while a
-  scene names something it would remove.
+- A saved setup counts at once. Commands that have begun end first, so the answer can take
+  some seconds, and a running scene that no longer fits stops. Only changed devices connect
+  again. It is refused while a scene names something it would remove.
+- New devices, cables and rules are refused with `conflict` while an output is blocked: its
+  last command could still arrive and break a rule. Names, addresses and logins can change. A picture that breaks a new rule already stays until somebody
+  changes it; until then other scenes are refused.
 
 ### Device state
 
 `[{device_id, state, problem, observed_at, routes, fences}]` for every device that can be
 controlled. `state` is `not_connected`, `connecting`, `ready` or `offline`. `routes` maps an
 output to the input it shows, as last read. A `fence` `{port_id, run_id, step_id}` blocks an
-output whose last command may still take effect. It is released by a person who has looked
-at the picture, never automatically.
+output whose last command may still take effect. It is released by a person who has made
+sure that the command can no longer arrive, for example by switching the matrix off and on.
+What the output shows now is no proof. It is never released automatically.
 
 ### Scene
 
@@ -167,7 +176,8 @@ it runs.
 
 An occurrence is `{scene_id, state, recorded_at, event_id, due_at, outcome, detail, run}`;
 `state` is `claimed`, `finished`, `refused`, `missed` or `interrupted`. A time that passed while the
-hub was off is `missed` and never run late.
+hub was off is `missed` and never run late. In the history a client gets `run` only for its
+own runs, otherwise `null`.
 
 ## Files
 

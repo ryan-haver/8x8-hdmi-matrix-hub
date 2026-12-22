@@ -444,6 +444,37 @@ class PlannedStep:
 
 
 @dataclass(frozen=True)
+class RequestBasis:
+    """What was saved when a scene was asked for. It is known also when the devices allow no plan now."""
+
+    installation_id: str
+    scene_id: str
+    scene_revision: str
+    dependency_revisions: tuple[tuple[str, str], ...]
+    topology_revision: str
+    policy_revision: str
+    authority_epoch: int
+    principal_id: str
+
+    def projection(self) -> dict[str, Any]:
+        return {
+            "schema_version": 1,
+            "installation_id": self.installation_id,
+            "scene_id": self.scene_id,
+            "scene_revision": self.scene_revision,
+            "dependencies": [list(pair) for pair in sorted(self.dependency_revisions)],
+            "topology_revision": self.topology_revision,
+            "policy_revision": self.policy_revision,
+            "authority_epoch": self.authority_epoch,
+            "principal_id": self.principal_id,
+        }
+
+    @property
+    def digest(self) -> str:
+        return revision_of(self.projection())
+
+
+@dataclass(frozen=True)
 class ScenePlan:
     """An expanded preview with everything it depends on. It never sends by itself."""
 
@@ -466,22 +497,22 @@ class ScenePlan:
         _require_utc(self.expires_at)
 
     @property
+    def basis(self) -> RequestBasis:
+        return RequestBasis(
+            installation_id=self.installation_id,
+            scene_id=self.scene_id,
+            scene_revision=self.scene_revision,
+            dependency_revisions=self.dependency_revisions,
+            topology_revision=self.topology_revision,
+            policy_revision=self.policy_revision,
+            authority_epoch=self.authority_epoch,
+            principal_id=self.principal_id,
+        )
+
+    @property
     def request_digest(self) -> str:
         """What an idempotency key is bound to. A later preview of the same request has the same digest."""
-        return revision_of(
-            {
-                "schema_version": 1,
-                "installation_id": self.installation_id,
-                "scene_id": self.scene_id,
-                "scene_revision": self.scene_revision,
-                "dependencies": [list(pair) for pair in sorted(self.dependency_revisions)],
-                "topology_revision": self.topology_revision,
-                "policy_revision": self.policy_revision,
-                "authority_epoch": self.authority_epoch,
-                "principal_id": self.principal_id,
-                "steps": [step.projection() for step in self.steps],
-            }
-        )
+        return revision_of({**self.basis.projection(), "steps": [step.projection() for step in self.steps]})
 
 
 # -------------------------------------------------------- receipts and journal
@@ -543,8 +574,9 @@ class SceneJournal(Protocol):
 
     async def receipt(self, run_id: str) -> Receipt | None: ...
 
-    async def find(self, key: ReceiptKey) -> Receipt | None:
-        """The receipt that was accepted under this key."""
+    async def find(self, key: ReceiptKey, basis: RequestBasis | None) -> Receipt | None:
+        """The receipt that was accepted under this key. Refused with "idempotency_conflict" if its request had
+        another basis; None for the basis equals none."""
 
     async def is_attempting(self, run_id: str, step_id: str) -> bool:
         """Whether a durable intent exists for this step and it has not finished."""

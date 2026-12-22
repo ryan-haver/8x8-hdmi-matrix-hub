@@ -616,8 +616,8 @@ class SlowStore(OccurrenceStore):
 
     meanwhile: Callable[[], None] = staticmethod(lambda: None)
 
-    def add(self, occurrence: Occurrence) -> tuple[Occurrence, bool]:
-        stored = super().add(occurrence)
+    def add(self, occurrence: Occurrence, once: str | None = None) -> tuple[Occurrence, bool]:
+        stored = super().add(occurrence, once)
         self.meanwhile()
         return stored
 
@@ -799,6 +799,34 @@ async def test_a_new_time_zone_counts_at_once(tmp_path):
     await hub.tick("2026-05-04T06:00Z")  # 08:00 in Berlin
     assert hub.runner.sends == []
     await hub.tick("2026-05-04T14:00Z")  # 08:00 in Denver
+    assert hub.runner.sends == ["scene-a"]
+
+
+@pytest.mark.parametrize("missed", [False, True])
+async def test_a_single_time_never_comes_again_in_another_time_zone(tmp_path, missed):
+    single = trigger(Once(date(2026, 5, 4), time(8)), saved="2026-05-04T00:00Z")
+    daily = trigger(Weekly(DAILY, time(8)), trigger_id="trig-b", scene_id="scene-b", saved="2026-05-04T00:00Z")
+    hub = Hub(tmp_path, "2026-05-04T06:10Z" if missed else "2026-05-04T06:00Z", single, keep=1)
+    await hub.tick()
+    hub.triggers.append(daily)
+    hub.zone = DENVER
+    hub.scheduler = hub.another_scheduler(store=OccurrenceStore(hub.path))
+    await hub.tick("2026-05-04T14:00Z")
+    assert hub.runner.sends == ([] if missed else ["scene-a"]) + ["scene-b"]
+    hub.triggers = [trigger(Once(date(2026, 5, 5), time(8)), saved="2026-05-04T15:00Z")]
+    await hub.tick("2026-05-05T14:00Z")
+    assert hub.runner.sends[-1] == "scene-a"
+
+
+@pytest.mark.parametrize("when", [Once(date(2026, 5, 4), time(8)), Weekly(DAILY, time(8))])
+async def test_a_new_time_zone_during_the_claim_stops_the_run_but_not_the_right_time(tmp_path, when):
+    hub = Hub(tmp_path, "2026-05-04T06:00Z", trigger(when, saved="2026-05-04T00:00Z"))
+    hub.store = SlowStore(hub.path)
+    hub.store.meanwhile = lambda: setattr(hub, "zone", DENVER)
+    hub.scheduler = hub.another_scheduler()
+    await hub.tick()
+    assert (hub.runner.keys, hub.states()) == ([], [("2026-05-04 06:00", "refused")])
+    await hub.tick("2026-05-04T14:00Z")
     assert hub.runner.sends == ["scene-a"]
 
 

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
+import os
+import shutil
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,11 +17,12 @@ from typing import Any
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from hub.domain.installation_document import DocumentError, parse_scene, parse_setup, parse_trigger
+from hub.domain.installation_document import DocumentError, Link, parse_scene, parse_setup, parse_trigger
 from hub.runtime import multi_matrix
-from hub.runtime.multi_matrix import MultiMatrix
+from hub.runtime.multi_matrix import Login, MultiMatrix
 from rest_api.app import create_rest_app
 from rest_api.security import route_level
+from tools import multi_matrix_stack
 
 API = "/api/multi-matrix"
 NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)  # a Monday
@@ -183,7 +188,8 @@ async def hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
 async def test_a_change_needs_the_revision_it_is_based_on(hub: Hub):
     old = await hub("GET", "/setup")
     await hub.save_setup(changed(_setup(), "devices.1.name", "Big TV"))
-    assert (await hub("PUT", "/setup", {"revision": old["revision"], "setup": _setup()}, 409))["code"] == "conflict"
+    answer = await hub("PUT", "/setup", {"revision": old["revision"], "setup": _setup()}, 409)
+    assert (answer["code"], answer["details"]) == ("conflict", {"reason": "changed"})
     saved = await hub.save("scene", SCENE)
     await hub.save("scene", SCENE, None, 409)  # it is not new any more
     renamed = await hub.save("scene", {**SCENE, "name": "Film"}, saved["revision"])
@@ -198,7 +204,8 @@ async def test_nothing_can_be_removed_while_it_is_used(hub: Hub):
     outer = {**SCENE, "scene_id": "evening", "steps": [{"kind": "run_scene", "scene_id": "movie"}]}
     await hub.save("scene", outer)
     revision = (await hub("GET", "/scenes/movie"))["revision"]
-    assert "evening runs it" in (await hub("DELETE", f"/scenes/movie?revision={revision}", None, 409))["error"]
+    answer = await hub("DELETE", f"/scenes/movie?revision={revision}", None, 409)
+    assert "evening runs it" in answer["error"] and answer["details"] == {"reason": "in_use", "scene_id": "evening"}
     without_tv = {**_setup(), "devices": _setup()["devices"][::2], "connections": _setup()["connections"][:1]}
     assert "scene movie" in (await hub.save_setup(without_tv, 409))["error"]
     for name, missing in (("source", port("pc/out9")), ("destination", port("gone/in"))):
@@ -226,6 +233,112 @@ async def test_a_login_is_never_shown_and_never_moves_to_another_address(hub: Hu
     assert (await hub.save_setup(changed(connected, "devices.0.name", "PC")))["logins"] == ["bk"]
     moved = await hub.save_setup(changed(connected, "devices.2.connection.host", "192.168.9.10"))
     assert moved["logins"] == []
+
+
+async def test_a_single_time_that_is_over_shows_no_next_time_in_another_zone(hub: Hub):
+    await hub.save("scene", SCENE)
+    await hub.save("trigger", {**TRIGGER, "when": {"kind": "once", "date": "2026-06-15", "time": "12:30"}})
+    hub.now = NOW + timedelta(minutes=30)
+    await hub.service._scheduler.tick()
+    await hub.service._scheduler.wait_for_runs()
+    await hub.save_setup({**_setup(), "time_zone": "America/New_York"})
+    assert [item["next_run_at"] for item in await hub("GET", "/triggers")] == [None]
+
+
+async def test_a_login_does_not_come_back_with_its_old_address(hub: Hub):
+    connected = changed(_setup(), "devices.2.connection", LINK)
+    await hub.save_setup(connected, logins={"bk": {"user": "Admin", "password": "hunter2"}})
+    await hub.save_setup(changed(connected, "devices.2.connection.host", "192.168.9.10"))
+    assert (await hub.save_setup(connected))["logins"] == []
+    assert "hunter2" not in (hub.folder / "multi_matrix" / "logins.json").read_text(encoding="utf-8")
+
+
+async def test_a_new_password_needs_the_last_revision_too(hub: Hub):
+    connected = changed(_setup(), "devices.2.connection", LINK)
+    seen = (await hub.save_setup(connected))["revision"]
+    first = {"revision": seen, "setup": connected, "logins": {"bk": {"user": "Admin", "password": "first"}}}
+    await hub("PUT", "/setup", first)
+    second = {**first, "logins": {"bk": {"user": "Admin", "password": "second"}}}
+    assert (await hub("PUT", "/setup", second, 409))["code"] == "conflict"
+
+
+async def _logins_after_a_restart(hub: Hub, copy_to: Path) -> list[str | None]:
+    """What the drivers of a new hub get that starts from the files as they are now."""
+    copy_to.mkdir()
+    for name in ("installation.json", "logins.json"):
+        shutil.copy(hub.folder / "multi_matrix" / name, copy_to / name)
+    used: list[str | None] = []
+
+    def driver(link: Link, login: Login | None) -> Any:
+        used.append(login.password if login else None)
+        raise OSError("no matrix in this test")
+
+    service = MultiMatrix(copy_to, driver=driver)
+    await service.start()
+    async with asyncio.timeout(5):
+        while not used:
+            await asyncio.sleep(0.01)
+    await service.stop()
+    return used[:1]
+
+
+async def test_a_crash_between_the_two_files_mixes_no_login_with_another_setup(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+):
+    connected = changed(_setup(), "devices.2.connection", LINK)
+    await hub.save_setup(connected, logins={"bk": {"user": "Admin", "password": "old"}})
+    write = multi_matrix.atomic_write_json
+
+    def broken(path: Path, document: Any, **more: Any) -> Any:
+        if path.name == "installation.json":
+            raise OSError("the power went off")
+        return write(path, document, **more)
+
+    monkeypatch.setattr(multi_matrix, "atomic_write_json", broken)
+    await hub.save_setup(connected, 503, logins={"bk": {"user": "Admin", "password": "new"}})
+    assert await _logins_after_a_restart(hub, tmp_path / "crashed") == ["old"]
+
+
+async def test_a_login_of_a_failed_save_never_comes_into_use(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+):
+    connected = changed(_setup(), "devices.2.connection", LINK)
+    await hub.save_setup(connected)
+    write = multi_matrix.atomic_write_json
+
+    def broken(path: Path, document: Any, **more: Any) -> Any:
+        if path.name == "installation.json":
+            raise OSError("disk full")
+        return write(path, document, **more)
+
+    monkeypatch.setattr(multi_matrix, "atomic_write_json", broken)
+    await hub.save_setup(connected, 503, logins={"bk": {"user": "Admin", "password": "new"}})
+    monkeypatch.setattr(multi_matrix, "atomic_write_json", write)
+    await hub.save_setup(connected)  # gets the number that the failed one had
+    assert await _logins_after_a_restart(hub, tmp_path / "later") == [None]
+
+
+async def test_a_caller_that_goes_away_during_a_save_loses_no_change(hub: Hub, monkeypatch: pytest.MonkeyPatch):
+    write = multi_matrix.atomic_write_json
+    begun, go_on = threading.Event(), threading.Event()
+
+    def slow(*args: Any, **more: Any) -> Any:
+        begun.set()
+        assert go_on.wait(5)
+        return write(*args, **more)
+
+    monkeypatch.setattr(multi_matrix, "atomic_write_json", slow)
+    first = asyncio.create_task(hub.service.save_scene(SCENE, None))
+    assert await asyncio.to_thread(begun.wait, 5)
+    first.cancel()
+    await asyncio.wait({first})
+    second = asyncio.create_task(hub.service.save_scene({**SCENE, "scene_id": "second"}, None))
+    await asyncio.sleep(0.05)
+    go_on.set()
+    await second
+    assert [item["scene"]["scene_id"] for item in await hub("GET", "/scenes")] == ["movie", "second"]
+    saved = json.loads((hub.folder / "multi_matrix" / "installation.json").read_text(encoding="utf-8"))
+    assert sorted(saved["scenes"]) == ["movie", "second"]
 
 
 async def test_a_failed_write_changes_nothing(hub: Hub, monkeypatch: pytest.MonkeyPatch):
@@ -277,6 +390,61 @@ async def test_a_client_is_held_to_its_own_devices_and_runs(hub: Hub):
     assert (await hub("GET", f"/runs/{started['run_id']}"))["run_id"] == started["run_id"]
 
 
+async def test_a_client_presses_only_what_stays_on_its_devices_and_sees_only_its_runs(hub: Hub):
+    keys = [await (await hub.client.post("/api/auth/api-keys", json={"name": name})).json() for name in ("A", "B")]
+    none, matrix = ({"X-API-Key": key["key"]} for key in keys)
+    await hub.save("scene", SCENE)
+    await hub.save("trigger", TRIGGER)
+    await hub.save_setup({**_setup(), "clients": [
+        {"client_id": keys[0]["id"], "device_ids": []}, {"client_id": keys[1]["id"], "device_ids": ["bk"]},
+    ]})
+    refused = await hub("POST", "/triggers/t/press", {"event_id": "e"}, 409, headers=none)
+    assert refused["code"] == "policy_rejected" and await hub("GET", "/triggers/t/history") == []
+    assert (await hub("POST", "/triggers/t/press", {"event_id": "e"}, headers=matrix))["run"]
+    [full] = await hub("GET", "/triggers/t/history")
+    assert full["run"]
+    for headers in (none, matrix):  # the run belongs to the operator, who saved the trigger
+        assert await hub("GET", "/triggers/t/history", headers=headers) == [{**full, "detail": "", "run": None}]
+    own = {**TRIGGER, "trigger_id": "own"}
+    await hub.service.save_trigger(own, None, keys[1]["id"])
+    await hub("POST", "/triggers/own/press", {"event_id": "e"}, headers=matrix)
+    assert (await hub("GET", "/triggers/own/history", headers=matrix))[0]["run"]
+    assert (await hub("GET", "/triggers/own/history", headers=none))[0]["run"] is None
+
+
+async def test_an_unknown_key_is_nobody_and_a_limited_key_changes_nothing(hub: Hub):
+    key = await (await hub.client.post("/api/auth/api-keys", json={"name": "Tablet"})).json()
+    limited = {"X-API-Key": key["key"]}
+    scene = await hub.save("scene", SCENE)
+    new = {"revision": scene["revision"], "scene": {**SCENE, "name": "Film"}}
+    await hub.save_setup({**_setup(), "clients": [{"client_id": key["id"], "device_ids": ["bk"]}]})
+    assert (await hub("PUT", "/scenes/movie", new, 403, headers=limited))["code"] == "not_allowed"
+    await hub("DELETE", f"/scenes/movie?revision={scene['revision']}", None, 403, headers=limited)
+    await hub("PUT", "/triggers/t", {"revision": None, "trigger": TRIGGER}, 403, headers=limited)
+    await hub("POST", "/devices/identify", {"host": "192.168.9.9", "port": 443}, 403, headers=limited)
+    await hub("GET", "/scenes", headers=limited)
+    await hub("POST", "/scenes/movie/run", {"idempotency_key": "k"}, 202, headers=limited)
+    for wrong in ({"headers": {"X-API-Key": key["key"][:-1]}}, {"params": {"key": "x"}}):
+        for method, path, body in (("GET", "/scenes", None), ("PUT", "/scenes/movie", new),
+                                   ("POST", "/scenes/movie/run", {"idempotency_key": "k2"})):
+            assert (await hub(method, path, body, 401, **wrong))["code"] == "unknown_key"
+    await hub.save_setup(_setup())  # not limited any more
+    await hub("PUT", "/scenes/movie", new, headers=limited)
+
+
+@pytest.mark.parametrize("said", [None, False, "true", 1])
+async def test_a_block_goes_only_with_the_word_that_the_command_cannot_arrive(hub: Hub, said: Any):
+    body = {"port_id": "out1", "run_id": "r", "step_id": "1", "reason": "it shows the PC"}
+    await hub("POST", "/devices/bk/release", body if said is None else {**body, "command_cannot_arrive": said}, 400)
+
+
+def test_the_test_stack_forgets_the_login_of_a_real_matrix(monkeypatch: pytest.MonkeyPatch):
+    for name in ("OREI_USER", "OREI_PASSWORD", "MATRIX_HOST", "MATRIX_PASSWORD", "UC_CONFIG_HOME"):
+        monkeypatch.setenv(name, "real")
+    multi_matrix_stack.forget_real_matrix()
+    assert "real" not in os.environ.values()
+
+
 async def test_a_used_key_is_refused_for_another_scene(hub: Hub):
     await hub.save("scene", SCENE)
     await hub.save("scene", {**SCENE, "scene_id": "other"})
@@ -300,8 +468,10 @@ async def test_a_used_key_is_refused_for_another_scene(hub: Hub):
     ("POST", "/triggers/t/press", {"event_id": "e"}, 404),
     ("POST", "/devices/identify", {"host": "169.254.169.254", "port": 443}, 400),
     ("POST", "/devices/identify", {"host": 5, "port": 443}, 400),
-    ("POST", "/devices/bk/release", {"port_id": "out1", "run_id": "r", "step_id": "1", "reason": "checked"}, 404),
-    ("POST", "/devices/B K/release", {"port_id": "out1", "run_id": "r", "step_id": "1", "reason": "checked"}, 404),
+    ("POST", "/devices/bk/release", {"port_id": "out1", "run_id": "r", "step_id": "1", "reason": "checked",
+                                        "command_cannot_arrive": True}, 404),
+    ("POST", "/devices/B K/release", {"port_id": "out1", "run_id": "r", "step_id": "1", "reason": "checked",
+                                        "command_cannot_arrive": True}, 404),
 ])
 async def test_a_bad_request_gets_a_clear_answer(hub: Hub, method: str, path: str, body: Any, status: int):
     answer = await hub(method, path, body, status)

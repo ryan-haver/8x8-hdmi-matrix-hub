@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, TypeVar
@@ -126,9 +127,18 @@ class Executor:
         self._runs: dict[str, _Run] = {}
         self._accepting = asyncio.Lock()
         self._stopping = False
-        #: Outputs of begun steps whose end is not in the journal. They count as fenced until the restart,
+        #: Outputs of begun steps whose end could not be recorded. They count as fenced until the restart,
         #: when ``recover`` writes the fence.
         self._unrecorded: set[PortRef] = set()
+        #: The commands under way: begun, and their end not recorded yet.
+        self._sending: dict[PortRef, Command] = {}
+        self._watchers: list[set[Command]] = []
+        #: Clear while no command may begin.
+        self._may_begin = asyncio.Event()
+        self._may_begin.set()
+        self._begun = 0
+        self._none_begun = asyncio.Event()
+        self._none_begun.set()
         #: The event loop keeps only weak references to tasks.
         self._calls: set[asyncio.Task[tuple[Receipt, _Run | None]]] = set()
 
@@ -157,15 +167,33 @@ class Executor:
         receipt, _ = await self._accept(plan, key)
         return receipt
 
-    async def uncertain_outputs(self) -> frozenset[PortRef]:
-        """Outputs that an earlier or a running send may still change, whatever the device reports.
-
-        These are the fences and the begun steps without a recorded end. The latter are taken before and after
-        the journal answers, so that a step whose end is recorded meanwhile is in one of them.
-        """
-        before = frozenset(self._unrecorded)
+    async def fenced_outputs(self) -> frozenset[PortRef]:
+        """Outputs that an earlier send may still change at any time, also those whose fence could not be written."""
         fenced = frozenset(fence.output for fence in await self._journal.fences())
-        return before | fenced | self._unrecorded
+        return fenced | self._unrecorded
+
+    @contextmanager
+    def commands_under_way(self) -> Iterator[set[Command]]:
+        """A set of every command that is under way at some time inside this block. It grows meanwhile.
+
+        A device that is read during a command may answer with the state before or after it.
+        """
+        seen = set(self._sending.values())
+        self._watchers.append(seen)
+        try:
+            yield seen
+        finally:
+            self._watchers = [other for other in self._watchers if other is not seen]
+
+    @asynccontextmanager
+    async def paused(self) -> AsyncIterator[None]:
+        """Inside, no command is under way and none begins. Runs wait and then go on. One caller at a time."""
+        self._may_begin.clear()
+        try:
+            await self._none_begun.wait()
+            yield
+        finally:
+            self._may_begin.set()
 
     async def cancel(self, run_id: str) -> Receipt:
         """Stop before the next step. Returns the receipt as it is now; a begun send still finishes."""
@@ -239,7 +267,7 @@ class Executor:
     async def _check_again(self, plan: ScenePlan) -> None:
         """With the locks held: is this still the plan that was accepted, on outputs that nothing else can change?"""
         try:
-            if await self.uncertain_outputs() & (plan.exclusive | plan.shared):
+            if await self.fenced_outputs() & (plan.exclusive | plan.shared):
                 raise SceneRefusedError("policy_rejected", "an earlier send to an output of this scene may still land")
             fresh = await self._replan(plan)
             if (fresh.request_digest, fresh.exclusive, fresh.shared) != (
@@ -279,6 +307,18 @@ class Executor:
         return await self._send(run, step, step.command)
 
     async def _send(self, run: _Run, step: PlannedStep, command: Command) -> StepState | None:
+        while not self._may_begin.is_set():
+            await self._unless_cancelled(run, self._may_begin.wait())
+        self._begun += 1
+        self._none_begun.clear()
+        try:
+            return await self._begin_and_send(run, step, command)
+        finally:
+            self._begun -= 1
+            if not self._begun:
+                self._none_begun.set()
+
+    async def _begin_and_send(self, run: _Run, step: PlannedStep, command: Command) -> StepState | None:
         try:
             await self._journal.begin_attempt(run.run_id, step.step_id)
         except Exception:
@@ -286,17 +326,23 @@ class Executor:
                 raise _CancelRequestedError from None
             return await self._finish(run, step, "failed", "policy_rejected", "the intent could not be recorded")
         # Begun: from here the step runs to its end, whatever happens to the run.
-        self._unrecorded.add(command.output)
+        self._sending[command.output] = command
+        for seen in self._watchers:
+            seen.add(command)
+        recorded: StepState | None = None
         try:
-            result = await self._gate.send(SendRequest(run.run_id, step, run.plan))
-            state = STATE_OF_OUTCOME[result.outcome]
-        except (Exception, asyncio.CancelledError):  # a connection that closed, perhaps after the send
-            result = SendResult("delivery_unknown", "the gate did not say what happened")
-            state = "unknown"
-        recorded = await self._finish(run, step, state, result.outcome, result.detail)
-        if recorded is not None:
-            self._unrecorded.discard(command.output)
-        return recorded
+            try:
+                result = await self._gate.send(SendRequest(run.run_id, step, run.plan))
+                state = STATE_OF_OUTCOME[result.outcome]
+            except (Exception, asyncio.CancelledError):  # a connection that closed, perhaps after the send
+                result = SendResult("delivery_unknown", "the gate did not say what happened")
+                state = "unknown"
+            recorded = await self._finish(run, step, state, result.outcome, result.detail)
+            return recorded
+        finally:
+            if recorded is None:
+                self._unrecorded.add(command.output)
+            del self._sending[command.output]
 
     async def _finish(
         self, run: _Run, step: PlannedStep, state: StepState, outcome: Outcome | None = None, detail: str = ""

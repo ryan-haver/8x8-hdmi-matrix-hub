@@ -944,6 +944,60 @@ def test_a_picture_known_to_be_exposed_still_stops_an_unrelated_scene():
     )
 
 
+def test_an_exposed_picture_stays_exposed_behind_a_fence():
+    """A fence makes the output uncertain. That is no reason to forget what the capture input shows."""
+    home = Home(policy=PRIVATE).do(route("bk-b/in8", "bk-b/out4"))
+    unrelated = route("bk-a/in1", "bk-a/out1")
+    assert home.refusal(unrelated, fenced={port("bk-b/out4")}) == ("policy_rejected", "capture-a/in4")
+    home.do(route("bk-b/in1", "bk-b/out4"))
+    assert commands(home.plan(unrelated, fenced={port("bk-b/out4")})) == [unrelated]
+    assert home.refusal(route("bk-b/in2", "bk-b/out4"), fenced={port("bk-b/out4")}) == ("policy_rejected", "bk-b/out4")
+
+
+#: Everything on the way of console-1 to the capture input, and beside it.
+MOVES = [
+    route("retro-a/in1", "retro-a/out1"), route("retro-a/in3", "retro-a/out1"), route("retro-a/in1", "retro-a/out2"),
+    single("mv-a/in1", "mv-a/out2"), single("mv-a/in2", "mv-a/out2"), quad("mv-a/out2"), quad("mv-a/out1"),
+    route("bk-b/in1", "bk-b/out4"), route("bk-b/in8", "bk-b/out4"), route("bk-a/in1", "bk-a/out1"),
+]
+
+
+def test_a_command_of_another_scene_that_is_under_way_may_arrive_or_not():
+    """The plan is allowed exactly when the independent rig finds it safe both without and with that command."""
+    answers: set[tuple[bool, bool]] = set()
+    for hidden, coming in itertools.product((route("bk-b/in1", "bk-b/out4"), route("bk-b/in8", "bk-b/out4")), MOVES):
+        for step in MOVES:
+            if step.output == coming.output:
+                continue  # the lock on that output keeps them apart
+            home = Home(policy=PRIVATE).do(route("retro-a/in2", "retro-a/out1"), hidden)
+            start = home.start()
+            if home.exposed() or home.harmed_by([coming], start):
+                continue  # no plan allows such a command
+            safe = not home.harmed_by([step], start) and not home.harmed_by([coming, step], start)
+            home.do(*start)
+            try:
+                allowed = bool(home.plan(step, under_way=[coming]))
+            except SceneRefusedError:
+                allowed = False
+            assert allowed == safe, (hidden, coming, step)
+            try:
+                alone = bool(home.plan(step))
+            except SceneRefusedError:
+                alone = False
+            answers.add((alone, allowed))
+            assert allowed <= alone
+    assert answers == {(True, True), (True, False), (False, False)}
+
+
+def test_a_command_under_way_near_a_protected_picture():
+    home = Home(policy=Policy(protected_inputs=ports("capture-a/in4"))).do(route("bk-b/in8", "bk-b/out4"))
+    shown = single("mv-a/in1", "mv-a/out2")
+    home.do(shown)
+    beside, behind = route("retro-a/in3", "retro-a/out2"), single("mv-a/in2", "mv-a/out2")
+    assert commands(home.plan(beside)) == commands(home.plan(beside, under_way=[shown])) == [beside]
+    assert home.refusal(beside, under_way=[behind]) == ("policy_rejected", "capture-a/in4")
+
+
 def test_an_unknown_tile_that_no_step_is_near_does_not_count_as_exposed():
     """The capture input shows a quad. The scene hides console-1 on one tile, and another tile is unknown."""
     home = Home(policy=PRIVATE).do(

@@ -684,6 +684,23 @@ async def test_a_send_asks_for_its_permit_only_when_the_device_is_free(allowed):
 
 
 @virtual_time
+async def test_nothing_can_run_between_the_permit_and_the_send():
+    """What is already due at the next turn, for example a right that ends, comes after the send, not before it."""
+    rig = Rig()
+    session = await ready(rig)
+    binding = session.status().binding_id
+    sent_at_next_turn: list[int] = []
+
+    async def permit() -> str | None:
+        asyncio.get_running_loop().call_soon(lambda: sent_at_next_turn.append(len(rig.sent)))
+        return binding
+
+    assert await session.send(route(), permit) == "acknowledged"
+    assert sent_at_next_turn == [1]
+    await rig.sessions.close()
+
+
+@virtual_time
 async def test_a_session_retired_while_the_permit_is_given_sends_nothing():
     rig = Rig()
     session = await ready(rig)

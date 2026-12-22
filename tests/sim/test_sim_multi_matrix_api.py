@@ -204,6 +204,47 @@ async def test_a_changed_cable_makes_the_preview_invalid(matrices, tmp_path):
     assert routes(matrices["bk-pc"]) == [5, 5, 1, 5, 5, 5, 5, 5]
 
 
+async def protect_the_screens(api: Api, status: int = 200) -> Any:
+    saved = await api("GET", "/setup")
+    saved["setup"]["policy"]["protected_inputs"] = [port("monitor/in"), port("room-1/in")]
+    return await api("PUT", "/setup", {"revision": saved["revision"], "setup": saved["setup"]}, status)
+
+
+async def test_a_new_rule_counts_only_after_the_last_old_command_has_landed(matrices, tmp_path):
+    twice = scene("twice", ("pc/out", "monitor/in"))
+    twice["steps"] += [{"kind": "wait", "milliseconds": 300}, *scene("x", ("console-1/out", "room-1/in"))["steps"]]
+    twice["steps"][2]["via"] = [f"cable-{CABLES.index(('bk-console/out1', 'bk-rooms/in1'))}"]
+    async with hub(tmp_path) as api:
+        await set_up(api, matrices, twice)
+        matrices["bk-pc"].faults.update({"latency_ms": 300})
+        run = await api("POST", "/scenes/twice/run", {"idempotency_key": "k"}, 202)
+        async with asyncio.timeout(10):
+            while (await api("GET", f"/runs/{run['run_id']}"))["steps"][0]["state"] != "attempting":
+                await asyncio.sleep(0.01)
+        assert routes(matrices["bk-pc"])[0] == 5
+        await protect_the_screens(api)
+        assert (await api("GET", f"/runs/{run['run_id']}"))["steps"][0]["state"] == "confirmed"
+        assert routes(matrices["bk-pc"])[0] == 1
+        ended = await api.finished(run["run_id"])
+        assert "confirmed" not in [step["state"] for step in ended["steps"][2:]]
+    assert routes(matrices["bk-pc"])[0] == 1 and routes(matrices["bk-rooms"]) == [5] * 8
+
+
+async def test_no_new_rule_while_an_old_command_may_still_arrive(matrices, tmp_path):
+    async with hub(tmp_path) as api:
+        await set_up(api, matrices, scene("pc", ("pc/out", "monitor/in")))
+        matrices["bk-pc"].faults.update({"hang_http": True, "comheads": ["video switch"]})
+        assert await api.run("pc", "k") == ["delivery_unknown"]
+        matrices["bk-pc"].faults.update({"hang_http": False, "comheads": None})
+        assert (await protect_the_screens(api, 409))["details"] == {"reason": "blocked", **port("bk-pc/out1")}
+        renamed = await api("GET", "/setup")
+        renamed["setup"]["devices"][0]["name"] = "Office PC"
+        await api("PUT", "/setup", {"revision": renamed["revision"], "setup": renamed["setup"]})
+        [fence] = next(item for item in await api("GET", "/devices") if item["device_id"] == "bk-pc")["fences"]
+        await api("POST", "/devices/bk-pc/release", {**fence, "reason": "power cycled", "command_cannot_arrive": True})
+        await protect_the_screens(api)
+
+
 async def test_a_button_runs_a_scene_once_and_keeps_its_history(matrices, tmp_path):
     async with hub(tmp_path) as api:
         await set_up(api, matrices, scene("pc", ("pc/out", "monitor/in")))

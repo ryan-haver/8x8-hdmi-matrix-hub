@@ -85,6 +85,12 @@ def example_scenes() -> list[dict[str, Any]]:
     ]
 
 
+def forget_real_matrix() -> None:
+    """The driver reads a default login from the environment. A simulator must never get a real one."""
+    for key in [key for key in os.environ if key.startswith(("OREI_", "MATRIX_", "UC_"))]:
+        del os.environ[key]
+
+
 async def serve(port: int, empty: bool, folder: Path) -> None:
     simulators = []
     for index, (_, name) in enumerate(MATRICES):
@@ -95,8 +101,9 @@ async def serve(port: int, empty: bool, folder: Path) -> None:
     import run
     from hub.runtime.composition import build_runtime
 
+    forget_real_matrix()
     environ = {
-        **{key: value for key, value in os.environ.items() if not key.startswith(("OREI_", "MATRIX_", "UC_"))},
+        **os.environ,
         "API_PORT": str(port), "API_HOST": "127.0.0.1", "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
         "MATRIX_HOST": "127.0.0.1", "MATRIX_PORT": str(simulators[0].https_port),
         "OREI_TELNET_PORT": str(simulators[0].telnet_port), "MULTI_MATRIX_ENABLED": "true",

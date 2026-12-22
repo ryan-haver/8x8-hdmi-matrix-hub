@@ -263,7 +263,103 @@ async def test_the_same_holds_while_the_end_of_that_command_cannot_be_recorded(t
     assert bench.matrices["bk-console"].sent == []
 
 
-async def test_a_send_that_is_under_way_counts_as_uncertain_too(tmp_path):
+async def test_a_command_that_is_under_way_does_not_stop_a_scene_it_cannot_harm(tmp_path):
+    """Only the monitor is protected. The other matrix feeds an input that the monitor does not show."""
+    bench = Bench(tmp_path, Policy(protected_inputs=frozenset({port("monitor/in")})))
+    pc = bench.matrices["bk-pc"]
+    pc.routes[port("bk-pc/out2")] = port("bk-pc/in1")
+    bench.save("same", route("bk-pc/in1", "bk-pc/out2"))
+    bench.save("play", route("bk-console/in1", "bk-console/out1"))
+    hub = await bench.start()
+    pc.hold = asyncio.Event()
+    await hub.start("same", press("1"))
+    await pc.reached.wait()
+    assert outcomes(await hub.run("play", press("2"))) == ["applied"]
+    pc.hold.set()
+    assert outcomes(await hub.run("same", press("1"))) == ["applied"]
+
+
+async def test_a_picture_that_is_exposed_blocks_others_until_the_command_that_hides_it_has_arrived(tmp_path):
+    bench = Bench(tmp_path, PRIVATE)
+    bench.matrices["bk-console"].routes[port("bk-console/out1")] = port("bk-console/in1")
+    bench.save("hide", route("bk-pc/in1", "bk-pc/out1"))
+    bench.save("tv", route("bk-console/in2", "bk-console/out2"))
+    hub = await bench.start()
+    pc = bench.matrices["bk-pc"]
+    pc.lands, pc.hold = False, asyncio.Event()
+    await hub.start("hide", press("1"))
+    await pc.reached.wait()
+    with pytest.raises(SceneRefusedError):
+        await hub.run("tv", press("2"))
+    pc.routes[port("bk-pc/out1")] = port("bk-pc/in1")
+    pc.hold.set()
+    assert outcomes(await hub.run("hide", press("1"))) == ["applied"]
+    assert outcomes(await hub.run("tv", press("3"))) == ["applied"]
+
+
+async def test_a_command_that_ends_while_the_devices_are_read_is_not_missed(tmp_path, monkeypatch):
+    """The read shows the PC on the capture input, the command arrives after it, and then nothing is under way."""
+    bench, hub = await private_bench(tmp_path)
+    pc, console = bench.matrices["bk-pc"], bench.matrices["bk-console"]
+    read_once, pc.hold = pc.refresh, asyncio.Event()
+    pc.lands = False
+    begun = await hub.start("stream", press("1"))
+    await pc.reached.wait()
+    old = replace((await read_once()).observation)
+
+    async def late() -> SessionStatus:
+        if not pc.hold.is_set():
+            pc.routes[port("bk-pc/out1")] = port("bk-pc/in2")
+            pc.hold.set()
+            while not (await bench.journal.receipt(begun.run_id)).finished:
+                await asyncio.sleep(0)
+            return replace(pc.status(), observation=old)
+        return await read_once()
+
+    monkeypatch.setattr(pc, "refresh", late)
+    with pytest.raises(SceneRefusedError):
+        await hub.preview("play", "me")
+    assert console.sent == []
+
+
+async def test_a_command_that_begins_and_ends_while_the_devices_are_read_is_not_missed(tmp_path, monkeypatch):
+    bench, hub = await private_bench(tmp_path)
+    pc = bench.matrices["bk-pc"]
+    read_once, first = pc.refresh, True
+
+    async def late() -> SessionStatus:
+        nonlocal first
+        if not first:
+            return await read_once()
+        first = False
+        old = replace(await read_once())
+        assert outcomes(await hub.run("stream", press("1"))) == ["applied"]
+        return old
+
+    monkeypatch.setattr(pc, "refresh", late)
+    with pytest.raises(SceneRefusedError):
+        await hub.preview("play", "me")
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+async def test_a_used_key_never_answers_for_a_scene_that_is_another_one_now(tmp_path, change):
+    bench = Bench(tmp_path)
+    bench.save("pc", route("bk-pc/in1", "bk-pc/out2"))
+    hub = await bench.start()
+    assert outcomes(await hub.run("pc", press("1"))) == ["applied"]
+    if change == "edited":  # to something that cannot be planned
+        bench.save("pc", route("bk-pc/in1", "bk-pc/out2"), route("bk-pc/in2", "bk-pc/out2"))
+    else:
+        del bench.scenes["pc"]
+    for call in (hub.run, hub.start):
+        with pytest.raises(SceneRefusedError, match="idempotency_conflict"):
+            await call("pc", press("1"))
+        with pytest.raises(SceneRefusedError, match="policy_rejected"):
+            await call("pc", press("new"))
+    assert len(bench.sent) == 1
+
+
+async def test_a_send_that_is_under_way_counts_for_other_plans(tmp_path):
     bench, hub = await private_bench(tmp_path)
     pc = bench.matrices["bk-pc"]
     pc.lands, pc.hold = False, asyncio.Event()

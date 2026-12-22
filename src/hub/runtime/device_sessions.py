@@ -102,7 +102,7 @@ class _Session:
             if transport is None or binding_id is None or binding_id != self._binding_id:
                 return "not_sent"
             try:
-                return await self._use("send", transport.send(command), self._timing.send)
+                return await self._use("send", _begin(transport.send(command)), self._timing.send)
             except Exception:
                 return "unknown"
 
@@ -205,6 +205,11 @@ class _Session:
             if not task.done():
                 task.cancel()
                 await asyncio.wait({task}, timeout=self._timing.close)
+
+
+def _begin(call: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+    """Start the call now. A normal task starts at the next turn, after whatever else is due, like a withdrawal."""
+    return asyncio.Task(call, loop=asyncio.get_running_loop(), eager_start=True)
 
 
 def _discard_error(task: asyncio.Future[Any]) -> None:

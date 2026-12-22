@@ -10,11 +10,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
 from _file_io import atomic_write_json
@@ -41,6 +41,7 @@ from ..domain.scene_types import (
     ReceiptKey,
     Scene,
     ScenePlan,
+    SceneRefusedError,
     TopologyDevice,
 )
 from ..persistence.occurrences import Occurrence, OccurrenceStore
@@ -59,8 +60,15 @@ EMPTY_SETUP: dict[str, Any] = {
 }
 
 
+T = TypeVar("T")
+
+
 class ConflictError(Exception):
-    """The saved state does not allow this change: somebody else changed it, or something still uses it."""
+    """The saved state does not allow this change. ``reason`` and ``more`` say why in a form a program can use."""
+
+    def __init__(self, message: str, reason: Literal["changed", "in_use", "blocked"], **more: str) -> None:
+        super().__init__(message)
+        self.details = {"reason": reason, **more}
 
 
 class NotFoundError(LookupError):
@@ -124,6 +132,7 @@ class MultiMatrix:
         self._driver = driver
         self._timing = timing
         self._saving = asyncio.Lock()
+        self._changes: set[asyncio.Task[Any]] = set()
         self._targets: dict[str, tuple[str, _Target]] = {}
         self._by_endpoint: dict[str, _Target] = {}
         self._scheduler: TriggerScheduler
@@ -133,8 +142,8 @@ class MultiMatrix:
 
     async def start(self) -> None:
         """Load everything and connect. Raises when a file is damaged: then nothing is connected or overwritten."""
-        self._logins = await asyncio.to_thread(self._load_logins)
         self._saved = await asyncio.to_thread(self._load)
+        self._logins = await asyncio.to_thread(self._load_logins)
         self._journal = await FileSceneJournal.open(self._folder / "scene_journal.sqlite3", self._clock)
         for receipt in await self._journal.recover():
             _LOG.warning("Scene run %s was broken off by the last stop of the hub", receipt.run_id)
@@ -161,13 +170,15 @@ class MultiMatrix:
         await asyncio.wait({self._scheduler_task})
         await self._runner.stop()
         await self._scheduler.wait_for_runs()
+        while self._changes:
+            await asyncio.wait(set(self._changes))
         await self._sessions.close()
 
     def _load(self) -> _Saved:
         path = self._folder / "installation.json"
         if not path.exists():
-            document = {"schema_version": 1, "installation_id": f"hub-{uuid4().hex[:12]}", "setup": EMPTY_SETUP,
-                        "scenes": {}, "triggers": {}}
+            document = {"schema_version": 1, "installation_id": f"hub-{uuid4().hex[:12]}", "generation": 0,
+                        "setup": EMPTY_SETUP, "scenes": {}, "triggers": {}}
             self._folder.mkdir(parents=True, exist_ok=True)
             atomic_write_json(path, document)
         else:
@@ -177,10 +188,17 @@ class MultiMatrix:
         return _read(document)
 
     def _load_logins(self) -> dict[str, Login]:
+        """Those of the setup that is in effect. After a crash the file may hold those of another one as well."""
         path = self._folder / "logins.json"
         if not path.exists():
             return {}
-        return {device_id: Login(**login) for device_id, login in json.loads(path.read_text(encoding="utf-8")).items()}
+        saved = json.loads(path.read_text(encoding="utf-8")).get(str(self._saved.document["generation"]), {})
+        return {device_id: Login(**login) for device_id, login in saved.items()}
+
+    async def _write_logins(self, generations: Mapping[int, Mapping[str, Login]]) -> None:
+        document = {str(generation): {name: vars(login) for name, login in logins.items()}
+                    for generation, logins in generations.items()}
+        await asyncio.to_thread(atomic_write_json, self._folder / "logins.json", document)
 
     # --------------------------------------------------------- connections
 
@@ -208,7 +226,7 @@ class MultiMatrix:
 
     def _login_for(self, device_id: str, link: Link) -> Login | None:
         login = self._logins.get(device_id)
-        return login if login and (login.host, login.port) == (link.host, link.port) else None
+        return login if login and _is_for(login, link) else None
 
     def _open(self, device_id: str, endpoint: str) -> DeviceTransport:
         target = self._by_endpoint[endpoint]
@@ -278,39 +296,72 @@ class MultiMatrix:
         """As saved, with its revision. A login is never part of it, only whether there is one."""
         setup = self._saved.document["setup"]
         return {
-            "revision": digest(setup),
+            "revision": digest(self._setup_state()),
             "setup": setup,
             "logins": sorted(name for name, link in self._saved.setup.links.items() if self._login_for(name, link)),
         }
 
+    def _setup_state(self) -> dict[str, Any]:
+        """What the revision stands for. The generation makes a new password count as a change, too."""
+        return {"setup": self._saved.document["setup"], "generation": self._saved.document["generation"]}
+
     async def save_setup(self, setup: object, revision: object, logins: Mapping[str, tuple[str, str]]) -> dict[str, Any]:
-        """``logins`` has the new user and password of a device. Without one, the device keeps what it has."""
+        """``logins`` has the new user and password of a device. Without one, the device keeps what it has.
+
+        Commands that have begun end first, and none begins before the new setup counts.
+        """
+        return await self._whole(self._save_setup(setup, revision, logins))
+
+    async def _save_setup(self, setup: object, revision: object, logins: Mapping[str, tuple[str, str]]) -> dict[str, Any]:
         async with self._saving:
             old = self._saved
-            self._check_revision(revision, old.document["setup"])
+            self._check_revision(revision, self._setup_state())
             parsed = parse_setup(setup, self.installation_id)
             for scene in old.scenes.values():
                 if problem := unknown_reference(scene, parsed.topology, old.scenes.keys()):
-                    raise ConflictError(f"scene {scene.scene_id} still uses it: {problem}")
+                    raise ConflictError(f"scene {scene.scene_id} still uses it: {problem}", "in_use", scene_id=scene.scene_id)
             for trigger in old.document["triggers"].values():
                 if trigger["principal_id"] not in parsed.principals:
-                    raise ConflictError(f"trigger {trigger['trigger_id']} belongs to a client that would be removed")
+                    raise ConflictError(f"trigger {trigger['trigger_id']} belongs to a client that would be removed",
+                                        "in_use", trigger_id=trigger["trigger_id"])
             if unknown := sorted(logins.keys() - parsed.links.keys()):
                 raise DocumentError("logins", f"names {len(unknown)} devices without a connection")
-            document = {**old.document, "setup": setup}
+            generation = old.document["generation"] + 1
+            document = {**old.document, "setup": setup, "generation": generation}
             if parsed.zone.key != old.setup.zone.key:  # a schedule never runs for a time that was already over when it got its new meaning
                 now = self._clock().isoformat()
                 document["triggers"] = {key: {**item, "saved_at": now} for key, item in document["triggers"].items()}
-            new_logins = {name: login for name, login in self._logins.items() if name in parsed.links}
+            new_logins = {name: login for name, login in self._logins.items()
+                          if name in parsed.links and _is_for(login, parsed.links[name])}
             for name, (user, password) in logins.items():
                 new_logins[name] = Login(parsed.links[name].host, parsed.links[name].port, user, password)
-            if new_logins != self._logins:
-                await asyncio.to_thread(atomic_write_json, self._folder / "logins.json",
-                                        {name: vars(login) for name, login in new_logins.items()})
+            async with self._runner.paused():
+                rules = (parsed.topology, parsed.policy) != (old.setup.topology, old.setup.policy)
+                if rules and (blocked := sorted(await self._runner.fenced_outputs())):
+                    raise ConflictError(f"output {blocked[0].port_id} of {blocked[0].device_id} is blocked, because its "
+                                        "last command may still arrive. Allow it again before you change devices, "
+                                        "cables or rules", "blocked", **blocked[0].projection())
+                # Writing the setup decides. Before it, the logins of both are there, so a crash mixes nothing.
+                has_logins = bool(new_logins) or (self._folder / "logins.json").exists()
+                if has_logins:
+                    await self._write_logins({generation - 1: self._logins, generation: new_logins})
+                await self._put(document)
                 self._logins = new_logins
-            await self._put(document)
-            self._start_sessions()
-        return self.setup()
+                self._start_sessions()
+            if has_logins:
+                try:
+                    await self._write_logins({generation: new_logins})
+                except OSError as error:  # the next change of the setup does it
+                    _LOG.warning("Logins that are no longer used are still in the file: %s", type(error).__name__)
+            return self.setup()
+
+    async def _whole(self, change: Coroutine[Any, Any, T]) -> T:
+        """Finish a change that has begun, although its caller goes away: half of it must never count."""
+        task = asyncio.create_task(change)
+        self._changes.add(task)
+        task.add_done_callback(self._changes.discard)
+        task.add_done_callback(lambda done: done.cancelled() or done.exception())  # or asyncio logs its text
+        return await asyncio.shield(task)
 
     # -------------------------------------------------------------- scenes
 
@@ -322,6 +373,9 @@ class MultiMatrix:
 
     async def save_scene(self, document: object, revision: object) -> dict[str, Any]:
         """``revision`` is the one the change is based on, or None for a new scene."""
+        return await self._whole(self._save_scene(document, revision))
+
+    async def _save_scene(self, document: object, revision: object) -> dict[str, Any]:
         scene = parse_scene(document, self.installation_id)
         async with self._saving:
             self._check_revision(revision, self._saved.document["scenes"].get(scene.scene_id))
@@ -330,14 +384,18 @@ class MultiMatrix:
         return self.scene(scene.scene_id)
 
     async def delete_scene(self, scene_id: str, revision: object) -> None:
+        await self._whole(self._delete_scene(scene_id, revision))
+
+    async def _delete_scene(self, scene_id: str, revision: object) -> None:
         async with self._saving:
             self._check_revision(revision, self._item("scenes", scene_id)["scene"])
             for scene in self._saved.scenes.values():
                 if scene_id in scene.dependency_ids:
-                    raise ConflictError(f"scene {scene.scene_id} runs it")
+                    raise ConflictError(f"scene {scene.scene_id} runs it", "in_use", scene_id=scene.scene_id)
             for trigger in self._saved.document["triggers"].values():
                 if trigger["scene_id"] == scene_id:
-                    raise ConflictError(f"trigger {trigger['trigger_id']} starts it")
+                    raise ConflictError(f"trigger {trigger['trigger_id']} starts it", "in_use",
+                                        trigger_id=trigger["trigger_id"])
             await self._put_item("scenes", scene_id, None)
 
     async def preview(self, scene_id: str, principal_id: str) -> dict[str, Any]:
@@ -379,19 +437,24 @@ class MultiMatrix:
 
     # ------------------------------------------------------------ triggers
 
-    def triggers(self) -> list[dict[str, Any]]:
-        return [self.trigger(trigger_id) for trigger_id in sorted(self._saved.document["triggers"])]
+    async def triggers(self) -> list[dict[str, Any]]:
+        used = await asyncio.to_thread(self._occurrences.used_once)
+        return [self._trigger(trigger_id, used) for trigger_id in sorted(self._saved.document["triggers"])]
 
-    def trigger(self, trigger_id: str) -> dict[str, Any]:
+    def _trigger(self, trigger_id: str, used: frozenset[tuple[str, str]]) -> dict[str, Any]:
         item = self._item("triggers", trigger_id)
         trigger = next((one for one in self._saved.triggers if one.trigger_id == trigger_id), None)
         due = None
         if trigger and isinstance(trigger.when, Once | Weekly):
-            due = next_occurrence(trigger.when, self._saved.setup.zone, self._clock())
+            if not isinstance(trigger.when, Once) or (trigger_id, trigger.when.local_time) not in used:
+                due = next_occurrence(trigger.when, self._saved.setup.zone, self._clock())
         return {**item, "next_run_at": due.isoformat() if due else None}
 
     async def save_trigger(self, document: object, revision: object, principal_id: str) -> dict[str, Any]:
         """The trigger acts for the caller who saves it, with that caller's permissions when it runs."""
+        return await self._whole(self._save_trigger(document, revision, principal_id))
+
+    async def _save_trigger(self, document: object, revision: object, principal_id: str) -> dict[str, Any]:
         now = self._clock()
         parsed = parse_trigger({**document, "enabled": True} if isinstance(document, dict) and
                                type(document.get("enabled")) is bool else document, principal_id, now)
@@ -403,21 +466,36 @@ class MultiMatrix:
                 raise DocumentError("trigger.scene_id", "there is no such scene")
             await self._put_item("triggers", parsed.trigger_id,
                                  {**document, "principal_id": principal_id, "saved_at": now.isoformat()})
-        return self.trigger(parsed.trigger_id)
+        return self._trigger(parsed.trigger_id, await asyncio.to_thread(self._occurrences.used_once))
 
     async def delete_trigger(self, trigger_id: str, revision: object) -> None:
+        await self._whole(self._delete_trigger(trigger_id, revision))
+
+    async def _delete_trigger(self, trigger_id: str, revision: object) -> None:
         async with self._saving:
             self._check_revision(revision, self._item("triggers", trigger_id)["trigger"])
             await self._put_item("triggers", trigger_id, None)
 
-    async def press(self, trigger_id: str, event_id: str) -> dict[str, Any]:
-        """Run the scene of a button or an event and wait for the end. The same event ID never runs twice."""
-        self._item("triggers", trigger_id)
+    async def press(self, trigger_id: str, event_id: str, principal_id: str) -> dict[str, Any]:
+        """Run the scene of a button or an event and wait for the end. The same event ID never runs twice.
+
+        The scene acts for whoever saved the trigger. So a client may only press one whose scene stays on devices
+        that the client itself may use.
+        """
+        scene_id = self._item("triggers", trigger_id)["trigger"]["scene_id"]
+        if not self._saved.scenes[scene_id].device_ids <= self._saved.setup.principals[principal_id].device_ids:
+            raise SceneRefusedError("policy_rejected", "the caller may not run this scene")
         return _occurrence(await self._scheduler.deliver(trigger_id, event_id))
 
-    async def history(self, trigger_id: str) -> list[dict[str, Any]]:
+    async def history(self, trigger_id: str, principal_id: str) -> list[dict[str, Any]]:
+        """A client sees that a trigger ran, but the run itself only if it is its own."""
         self._item("triggers", trigger_id)
-        return [_occurrence(item) for item in await asyncio.to_thread(self._occurrences.history, trigger_id)]
+        found = await asyncio.to_thread(self._occurrences.history, trigger_id)
+        return [
+            _occurrence(item) if principal_id == "operator" or (item.receipt and item.receipt.key.principal_id == principal_id)
+            else {**_occurrence(item), "detail": "", "run": None}
+            for item in found
+        ]
 
     # -------------------------------------------------------------- saving
 
@@ -433,7 +511,7 @@ class MultiMatrix:
     @staticmethod
     def _check_revision(revision: object, current: object) -> None:
         if revision != (None if current is None else digest(current)):
-            raise ConflictError("it was changed meanwhile; load it again")
+            raise ConflictError("it was changed meanwhile; load it again", "changed")
 
     def _item(self, kind: str, item_id: str) -> dict[str, Any]:
         item = self._saved.document[kind].get(item_id)
@@ -455,7 +533,13 @@ class MultiMatrix:
         self._saved = saved
 
 
+def _is_for(login: Login, link: Link) -> bool:
+    return (login.host, login.port) == (link.host, link.port)
+
+
 def _read(document: dict[str, Any]) -> _Saved:
+    if type(document.get("generation")) is not int:
+        raise DocumentError("installation.generation", "is a number")
     installation_id = document["installation_id"]
     scenes = {key: parse_scene(item, installation_id) for key, item in document["scenes"].items()}
     triggers = [

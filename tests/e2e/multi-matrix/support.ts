@@ -26,6 +26,12 @@ export class Bench {
     expect((await this.http.post(`${this.control(name)}/faults`, { data: faults })).ok()).toBeTruthy();
   }
 
+  /** Switch an output at the matrix itself, as somebody at its front panel would. */
+  async show(name: MatrixName, output: number, input: number) {
+    const data = { outputs: { [output - 1]: { source: input } } };
+    expect((await this.http.patch(`${this.control(name)}/state`, { data })).ok()).toBeTruthy();
+  }
+
   /** The seed again: every matrix answers, output n shows input n, and only the given setup and scenes exist. */
   async reset(saved: Saved) {
     for (const name of MATRICES) {
@@ -41,8 +47,14 @@ export class Bench {
     // A scene can go only when no other one runs it.
     left.sort((a: any, b: any) => Number(runs(b.scene, a.scene.scene_id)) - Number(runs(a.scene, b.scene.scene_id)));
     for (const { revision, scene } of left) await this.api('delete', `/scenes/${scene.scene_id}?revision=${revision}`);
+    for (const { device_id, fences } of await this.api('get', '/devices')) {
+      for (const fence of fences) {
+        const said = { reason: 'test reset', command_cannot_arrive: true };
+        await this.api('post', `/devices/${device_id}/release`, { ...fence, ...said });
+      }
+    }
     const now = await this.api('get', '/setup');
-    if (now.revision !== saved.setup.revision) {
+    if (JSON.stringify(now.setup) !== JSON.stringify(saved.setup.setup)) {
       await this.api('put', '/setup', { revision: now.revision, setup: saved.setup.setup });
     }
     const scenes = await this.api('get', '/scenes');
@@ -84,6 +96,7 @@ export const test = base.extend<{ bench: Bench }>({
       seed ??= await bench.saved();
       await bench.reset(seed);
       await use(bench);
+      await bench.reset(seed); // a failed test starts a new worker, which takes what it finds as its seed
     },
     { auto: true },
   ],
