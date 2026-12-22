@@ -554,7 +554,7 @@ async def test_a_reconnect_verifies_again_and_keeps_the_binding_only_when_it_hol
     rig.device(A)["read"] = observation(A)
     await asyncio.sleep(1.5)
     assert (session.status().state, session.status().binding_id) == ("ready", "first")
-    assert len(rig.times("verify")) == 2
+    assert len(rig.times("verify")) == 4  # after each connect, and after the first reading of each connection
 
     rig.verified = False  # another unit took the address
     rig.device(A)["read"] = CONNECTION_ERROR
@@ -571,6 +571,34 @@ async def test_a_reconnect_verifies_again_and_keeps_the_binding_only_when_it_hol
     assert await session.send(route(), allow("first")) == "not_sent"
     assert rig.sent == []
     await rig.sessions.close()
+
+
+@pytest.mark.parametrize("answer", [False, CONNECTION_ERROR, "hang"])
+@virtual_time
+async def test_another_unit_at_the_address_gets_no_command_and_shows_nothing(answer):
+    """The connection still seems to be there: only its next request reaches the other unit."""
+    for call in ("send", "refresh"):
+        rig = Rig()
+        session = await ready(rig)
+        before = session.status()
+        rig.verified = never() if answer == "hang" else answer
+        rig.device(A)["read"] = observation(A, NOW + timedelta(seconds=1))
+        if call == "send":
+            asked: list[str] = []
+
+            async def permit() -> str | None:
+                asked.append("permit")
+                return before.binding_id
+
+            assert await session.send(route(), permit) == "not_sent"
+            assert asked == [], "the permit is the last word before a send, so the unit is checked first"
+        else:
+            await session.refresh()
+        status = session.status()
+        assert rig.sent == [] and status.state == "offline"
+        assert status.observation in (None, before.observation)
+        assert answer is not False or (status.binding_id, status.observation) == (None, None)
+        await rig.sessions.close()
 
 
 @virtual_time

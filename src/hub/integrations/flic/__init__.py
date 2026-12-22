@@ -27,6 +27,12 @@ _LOG = logging.getLogger("hub.integrations.flic")
 
 from hub.integrations.base import Integration
 
+_UNKNOWN_KEY = "The hub does not know this API key. Use a key from the hub's settings."
+_SHARED_SCENES = "/api/integrations/flic/shared-scenes"
+#: How long a press waits for the end of a shared scene, so that the button gets an answer while somebody
+#: still looks at it (seconds).
+SHARED_SCENE_LIMIT = 8.0
+
 
 @dataclass(frozen=True)
 class FlicIntegrationConfig:
@@ -257,9 +263,76 @@ class FlicIntegration(Integration):
                 False, error=safe_error_message(e, "retrieving Flic buttons"), status=500
             )
 
+    async def handle_list_shared_scenes(self, request: web.Request) -> web.Response:
+        """GET /api/integrations/flic/shared-scenes - The action for each shared scene, and the state of the matrices."""
+        if _unknown_key(request):
+            return _answer(401, None, _UNKNOWN_KEY, "unknown_key")
+        read = getattr(self.hub_client, "shared_scenes", None)
+        try:
+            shared = await read() if read else None
+        except Exception as error:
+            _LOG.warning("The shared scenes could not be read: %s", type(error).__name__)
+            return _answer(503, None, "The hub could not read its shared scenes. Look into the hub's log.", "storage")
+        scenes = [
+            {**scene, "method": "POST", "path": f"{_SHARED_SCENES}/{scene['id']}/run"}
+            for scene in (shared.scenes if shared else [])
+        ]
+        return _answer(200, {"scenes": scenes, "matrices": shared.matrices if shared else []})
+
+    async def handle_run_shared_scene(self, request: web.Request) -> web.Response:
+        """POST /api/integrations/flic/shared-scenes/{scene_id}/run - One press: run the scene and wait for its end.
+
+        The Flic app sends the same request for every press, so the hub makes the key of the run.
+        A script that repeats a request after a lost answer sends its own ``idempotency_key``.
+        """
+        from rest_api.security import manager
+        from rest_api.validation import BadRequestError, parse_json_object
+
+        access = manager(request)
+        if access.pin_set("control") and access.access_level(request) == "none":
+            raise web.HTTPUnauthorized(text="Control unlock or API key required")
+        if _unknown_key(request):
+            return _answer(401, None, _UNKNOWN_KEY, "unknown_key")
+        try:
+            body = await parse_json_object(request, allow_empty=True)
+        except BadRequestError as error:
+            return _answer(400, None, str(error), "bad_request")
+        key = body.get("idempotency_key")
+        if body.keys() - {"idempotency_key"} or not (
+            key is None or (isinstance(key, str) and 1 <= len(key) <= 200 and key.isprintable())
+        ):
+            return _answer(400, None, "The body is empty or has an idempotency_key of 1 to 200 characters", "bad_request")
+        run = getattr(self.hub_client, "run_shared_scene", None)
+        if run is None:
+            return _answer(503, None, "Multi-matrix control is off or did not start", "not_available")
+        ended = await run(
+            request.match_info["scene_id"], limit=SHARED_SCENE_LIMIT, key=key, client_id=access.api_key_id(request)
+        )
+        data = {"result": ended.result, "run_id": ended.run_id, "steps": ended.steps}
+        if ended.result == "confirmed":
+            return _answer(200, data)
+        refusals = {"not_found": 404, "not_available": 503, "storage": 503}
+        status = {"failed": 502, "unknown": 504}.get(ended.result) or refusals.get(ended.code, 409)
+        return _answer(status, data, ended.message, ended.code or ended.result)
+
     def routes(self) -> list[tuple[str, str, Callable]]:
         """Return integration routes."""
         return [
             ("POST", "/api/integrations/flic/register", self.handle_register),
             ("GET", "/api/integrations/flic/buttons", self.handle_get_buttons),
+            ("GET", _SHARED_SCENES, self.handle_list_shared_scenes),
+            ("POST", _SHARED_SCENES + "/{scene_id}/run", self.handle_run_shared_scene),
         ]
+
+
+def _unknown_key(request: web.Request) -> bool:
+    """A key that the hub does not know must not act as the operator, also when no PIN is set."""
+    from rest_api.security import manager
+
+    sent = request.headers.get("X-API-Key") or request.query.get("key")
+    return bool(sent) and not manager(request).api_key_valid(request)
+
+
+def _answer(status: int, data: Any, error: str | None = None, code: str | None = None) -> web.Response:
+    body = {"success": error is None, "data": data, "error": error}
+    return web.json_response(body if error is None else {**body, "code": code}, status=status)

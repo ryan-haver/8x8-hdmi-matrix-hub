@@ -27,6 +27,7 @@ Docker.
 - [Configuration Steps](#configuration-steps)
 - [Basic Examples](#example-configurations)
 - [Profiles Integration](#profiles-integration)
+- [Shared Scenes (Several Matrices)](#shared-scenes-several-matrices)
 - [CEC Macros Integration](#cec-macros-integration)
 - [Zone-Based Configurations](#zone-based-configurations)
 - [Flic Hub SDK Integration](#flic-hub-sdk-integration)
@@ -572,6 +573,43 @@ Flic URL: `http://192.168.1.145:8080/api/profile/gaming/recall`
 ```
 
 Flic URL: `http://192.168.1.145:8080/api/profile/work-mode/recall`
+
+---
+
+## Shared Scenes (Several Matrices)
+
+With multi-matrix control on (`MULTI_MATRIX_ENABLED=true`), a button can run a
+scene that spans several matrices. These scenes have their own addresses, so a
+shared scene may have the same ID as a profile or an old scene.
+
+To see the shared scenes with the address for each, and the connection of each
+matrix, open `http://192.168.1.145:8080/api/integrations/flic/shared-scenes`
+(Flic must be enabled). The list is empty while multi-matrix control is off.
+
+Then add an **Internet Request** to the button:
+
+- Method: `POST`
+- URL: `http://192.168.1.145:8080/api/integrations/flic/shared-scenes/work/run`
+  (`work` is the ID of the scene)
+- No body. With a control PIN set, add the API key as in
+  [Authentication](#authentication-keyless-vs-keyed-setup).
+
+The hub runs the scene once for each press and answers when it is over, after 8
+seconds at the latest:
+
+| Code | `code` in the answer | What happened | What to do |
+|------|------|---------|---------|
+| 200 | | Every step is confirmed | |
+| 401 | `unknown_key` when a key was sent | A control PIN is set and the request has no API key, or the hub does not know the key. Nothing was sent | Add an API key from the hub's settings |
+| 404 | `not_found` | The scene was deleted. Nothing was sent | Open the list again and change the URL |
+| 409 | the reason, for example `policy_rejected` | The hub refused the scene, or the API key may not use one of its matrices. Nothing was sent | Look at the scene on the hub's page for all matrices |
+| 502 | `failed` | Some steps were not done. What was done before stays | Correct the cause named in `error`, then press again |
+| 503 | `not_available`, `storage` | Multi-matrix control is off, or the hub cannot use its records. Nothing was sent | Turn it on, or look into the hub's log |
+| 504 | `unknown` | Nobody can tell whether the scene is done, or it is still running | Look at the hub's page for all matrices before you press again |
+
+A Flic Hub SDK module that repeats a request after a lost answer must send the
+same `{"idempotency_key": "..."}` both times, and a new one for the next press.
+The scene then runs only once.
 
 ---
 

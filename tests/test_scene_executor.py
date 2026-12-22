@@ -18,7 +18,7 @@ import logging
 import random
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -1131,6 +1131,7 @@ def test_the_executor_cannot_reach_a_session_or_a_clock():
         "collections.abc",
         "contextlib",
         "dataclasses",
+        "datetime",
         "graphlib",
         "typing",
         "scene_types",
@@ -1140,6 +1141,7 @@ def test_the_executor_cannot_reach_a_session_or_a_clock():
         "asyncio",
         "logging",
     ]
+    assert [name.name for node in imports if node.module == "datetime" for name in node.names] == ["timedelta"]
     assert "asyncio.sleep" not in ast.unparse(tree)
 
 
@@ -1191,3 +1193,20 @@ async def test_a_change_that_is_given_up_lets_the_runs_go_on():
     await settle()
     rig.gate.held[out("a1")].set()
     assert states(await ended(run)) == {"1": "confirmed", "2": "confirmed"}
+
+
+async def test_a_plan_lasts_for_the_waits_and_steps_of_its_run_from_its_turn_on():
+    seen: list[datetime] = []
+    later = datetime(2026, 12, 21, 13, 0, tzinfo=UTC)
+
+    async def planned_again(plan: ScenePlan) -> ScenePlan:
+        return replace(plan, expires_at=later)
+
+    rig = Rig(planned_again)
+    rig.gate.on_send = lambda request: seen.append(request.plan.expires_at)
+    long = plan_of(step("1", "a1"), wait("2", 3_600_000, ["1"]), step("3", "a2", ["2"]))
+    assert states(await rig.run(long)) == dict.fromkeys("123", "confirmed")
+    assert seen == [later + timedelta(hours=1, seconds=90)] * 2
+    seen.clear()
+    await rig.run(plan_of(step("1", "a1"), wait("2", 2**53 - 1, ["1"])), "key-2")
+    assert seen == [later + timedelta(days=7)]

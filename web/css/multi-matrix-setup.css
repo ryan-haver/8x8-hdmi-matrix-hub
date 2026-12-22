@@ -1,1 +1,82 @@
 /* The setup section of the "All matrices" page. */
+.mm-setup, .mm-setup-parts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+.mm-setup-parts[inert] { opacity: 0.6; }
+.mm-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.mm-setup h2 { font-size: 1.25rem; margin: 0; }
+.mm-setup h3 { font-size: 1rem; margin: 0; overflow-wrap: anywhere; }
+.mm-setup p, .mm-ask p { margin: 0; max-width: 70ch; }
+.mm-setup .mm-card, .mm-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; align-content: start; min-width: 0; }
+.mm-setup :is(h2, h3, legend):focus { outline: none; }
+
+/* The bar with Save covers the lower edge, so nothing that gets the focus may stop under it. */
+.mm-setup :is(input, select, button, summary, h2, h3, legend) { scroll-margin-block: 2rem 10rem; }
+.mm-page :is(input, select, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.mm-form { padding: 1rem; border: 1px dashed var(--border-strong); border-radius: 0.5rem; background: var(--bg-secondary); }
+.mm-finder { margin-top: 1rem; }
+.mm-part > .mm-finder { margin-top: 0; }
+.mm-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: 0.75rem 1rem; }
+.mm-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; align-content: start; }
+.mm-field label { font-size: 0.875rem; }
+.mm-part > .mm-field { max-width: 30rem; }
+.mm-field .select { text-overflow: ellipsis; }
+.mm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.mm-setup .btn, .mm-ask .btn { white-space: normal; }
+
+.mm-tick { display: flex; align-items: center; gap: 0.625rem; min-height: 2.25rem; }
+.mm-tick input { flex: none; width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.mm-tick span { min-width: 0; overflow-wrap: anywhere; }
+.mm-inner { padding-left: 1.875rem; }
+
+.mm-setup fieldset { margin: 0; }
+.mm-setup legend { float: left; width: 100%; padding: 0; font-weight: bold; }
+.mm-setup summary { padding: 0.375rem 0; cursor: pointer; }
+.mm-ports, .mm-list { display: grid; gap: 0.75rem; margin: 0.5rem 0; padding: 0; list-style: none; }
+.mm-ports li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; align-items: end; }
+.mm-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.25rem 1rem; margin: 0; }
+.mm-facts dt { color: var(--text-secondary); }
+.mm-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+.mm-back-of { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem 2rem; }
+.mm-back-of caption { padding-bottom: 0.25rem; font-weight: bold; text-align: left; }
+.mm-back-of table { align-self: start; }
+.mm-back-of tr > :first-child { width: 2.5rem; }
+.mm-back-of tr > :nth-child(2) { width: 35%; padding-right: 0.75rem; overflow-wrap: anywhere; }
+.mm-back-of tbody :is(th, td) { vertical-align: middle; }
+.mm-back-of tbody tr { border-top: 1px solid var(--border-color); }
+.mm-cable { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; overflow-wrap: anywhere; }
+.mm-cable .btn { flex: none; }
+
+@media (max-width: 30rem) {
+  .mm-back-of tr > :first-child { width: 2rem; }
+  .mm-back-of tr > :nth-child(2) { width: 30%; }
+  .mm-back-of .mm-cable { flex-direction: column; align-items: start; gap: 0.25rem; }
+}
+
+.mm-hint { padding-left: 0.75rem; border-left: 3px solid var(--color-warning); }
+.mm-refusal, .mm-field-error { padding-left: 0.75rem; border-left: 3px solid var(--status-error); }
+.mm-setup [aria-invalid="true"] { border-color: var(--status-error); }
+.mm-conflict { display: grid; gap: 1rem; padding: 1rem; border: 2px solid var(--color-warning); border-radius: 0.5rem; background: var(--bg-secondary); }
+.mm-conflict ul { margin: 0.5rem 0 0; padding-left: 1.25rem; }
+
+.mm-save {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: var(--bg-elevated);
+}
+
+.mm-save-text { flex: 1 1 16rem; min-width: 0; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; }
+.mm-pending { color: var(--text-secondary); font-size: 0.8125rem; }
+
+.mm-ask { margin: auto; max-width: min(28rem, calc(100vw - 2rem)); padding: 1.25rem; border: 1px solid var(--border-strong); border-radius: 0.5rem; background: var(--bg-elevated); color: var(--text-primary); }
+.mm-ask::backdrop { background: var(--bg-base); opacity: 0.7; }
+.mm-ask form { display: grid; gap: 1rem; }

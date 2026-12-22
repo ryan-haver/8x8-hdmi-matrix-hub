@@ -44,6 +44,7 @@ These rules connect the packages of the scene engine. The types are in `src/hub/
 - A PC with a capture card and its own video outputs is entered as two devices, the card and the PC. As one device it would count as passing the captured picture on.
 - An output with a fence counts as unknown, whatever was observed. Only a private picture that was seen on a capture input through it still counts as exposed. The caller names the fenced outputs, and leaves out observations that are too old.
 - The caller also names the commands of other scenes that were under way at some time while the devices were read. Each may have arrived or not, and the plan must keep the rules about pictures either way. A scene that they cannot harm is not refused for them.
+- The devices that the scene switches are read now. Another device that does not answer within 0.3 seconds counts with its last reading, if that is at most 10 seconds old; otherwise it is unknown. So a slow or busy device does not hold up scenes on the others. What the hub sent there meanwhile is not missed: every command is read back before it ends, and those under way are named.
 - Where the scene's own order leaves two steps free but one order would break a rule about pictures, the planner adds the safe order to `after`. If no order is safe, it refuses.
 
 ## Sending
@@ -64,6 +65,8 @@ The gate checks these in order. The first one that fails decides, and nothing is
 | The step belongs to the plan, and `claim_send` uses up its open intent. | `policy_rejected` |
 
 The checks run before the claim, after it, and once more inside the session when nothing else uses the device any more. A poll can take seconds, and a permission, a plan or the caller's wish may end during it. Nothing is awaited between that last yes and the send.
+
+The session asks the device which unit it is before every send, just before the last checks, and after every reading. Below a session each request may be a new connection, and another unit may have taken over the address. If it is another one, or it does not say, nothing is sent and the reading does not count.
 
 A session is ready only while its binding is verified. A lost login ends the connection, and only a new one with a new verification makes the session ready again, because another unit may answer at the address by then. Until then it is offline and its `last_error` says why, so the check of the binding is a second safeguard.
 
@@ -90,13 +93,15 @@ After the send:
 - It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.
 - With the locks held, it reads the fences. If one is on an output in `exclusive` or `shared`, nothing is sent and every step ends `failed` with `policy_rejected`. The late send could still change what this scene builds on.
 - Then, and before the first step begins, it has the scene planned again from a fresh read of the devices. If that is refused, or its `request_digest`, `exclusive` or `shared` differ from the accepted plan, nothing is sent: every step ends `failed` with the outcome of the refusal, or `policy_rejected` for a difference. Two scenes that are each safe alone could otherwise show a private picture together.
+- From then on the plan is valid for its waits and 30 seconds for each step, at most seven days, on top of the time of a new plan. A long scene or a long wait for the locks is no reason to stop halfway.
+- After the start of a run the devices are not looked at again for the rules about pictures. If somebody switches a private picture onto the way at a front panel during a pause of the scene, a later step can show it on a capture input.
 - `begin_attempt` returns before the gate is called. A step whose intent could not be recorded is `failed` and not sent.
 - A step runs only when every step in `after` is confirmed. Otherwise it is `skipped`. Independent branches go on. Steps that are ready together start in the order of the plan.
 - After a cancel, steps that have not begun are `cancelled`; the journal refuses to begin them, and that refusal is a cancel, not a failure. A cancel comes before `after`: a step that has not begun is then `cancelled`, not `skipped`. `request_cancel` only records the wish; the executor ends the steps. A begun send runs to its end.
 - A step that ends `unknown` puts a fence on its output, also with `converged_unattributed`: the late send could still land after a later change. If the end of a begun step cannot be recorded, there is no fence yet. The executor then treats the output as fenced until the restart, when `recover` adds the fence. The fence outlives restarts. Only `release_fence` removes it.
 - After a restart, `recover` marks begun steps `unknown` and the others `cancelled`. Nothing is sent again by itself. It is called once, before the first run, and never while a run is going.
 - The state of a finished step follows `STATE_OF_OUTCOME`. A step that ends without the gate or a refusal, such as a skipped or cancelled one, has no outcome. A step that sends must begin before it can be confirmed or unknown. A begun step cannot be cancelled.
-- A repeated key finds its run also when its scene cannot be planned now, for example because that run left a fence. If the scene, one it runs, the topology, the policy or the authority changed since, the key belongs to another request: `idempotency_conflict`.
+- A repeated key is looked up before anything is planned. It finds its run also when the scene needs other steps by now, or cannot be planned, for example because that run left a fence. If the scene, one it runs, the topology, the policy or the authority changed since, the key belongs to another request: `idempotency_conflict`.
 - A receipt that was dropped for its age keeps its key refused for a documented time, with `idempotency_conflict`.
 - The journal records who releases a fence and why. The caller must check the permission.
 - A `Wait` does not go to the gate. It ends `confirmed` without an outcome. A cancel ends a running wait at once as `cancelled`.
@@ -109,4 +114,4 @@ After the send:
 - A run missed by more than 60 seconds, for example while the hub was off, is recorded as missed and does not run late.
 - If the previous run of the same trigger is not finished, the new one is refused and recorded.
 - Each occurrence is claimed durably before it runs. Two schedulers never run the same occurrence. A claim whose run did not finish before a restart is not run again.
-- Permission is checked when the scene runs, not only when the trigger was saved.
+- Permission is checked when the scene runs, not only when the trigger was saved. The scene acts for the owner of the trigger. Whoever pressed a button must be allowed to use every device of the scene as it is planned then.

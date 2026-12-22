@@ -87,7 +87,8 @@ class _Session:
                     observation = await self._use("read", self._read(transport), self._timing.read)
                 except Exception:
                     return self.status()
-                if self._ready_transport() is transport:  # not retired meanwhile
+                # Asked after the reading: what another unit shows must never count as this one's.
+                if await self._is_bound_unit(transport) and self._ready_transport() is transport:
                     self._observation = observation
                     self._delay = self._timing.first_delay
             return self.status()
@@ -95,7 +96,8 @@ class _Session:
     async def send(self, command: Command, permit: SendPermit) -> SendReport:
         """Send once. After the transport was called, everything but its own report is "unknown"."""
         async with self._busy:  # waiting for it may have changed anything, so the permit is asked only now
-            if self._ready_transport() is None or command.device_id != self.device_id:
+            transport = self._ready_transport()
+            if transport is None or command.device_id != self.device_id or not await self._is_bound_unit(transport):
                 return "not_sent"
             binding_id = await permit()
             transport = self._ready_transport()
@@ -105,6 +107,24 @@ class _Session:
                 return await self._use("send", _begin(transport.send(command)), self._timing.send)
             except Exception:
                 return "unknown"
+
+    async def _is_bound_unit(self, transport: DeviceTransport) -> bool:
+        """Another unit can take over the address at any time: below a transport, each request may be a connection."""
+        check = self._verify(self.device_id, self._endpoint, transport)
+        try:
+            bound = await self._use("verify", check, self._timing.read)
+        except Exception:
+            return False
+        if not bound:
+            self._forget_unit()
+            self._lost.set()
+        return bound
+
+    def _forget_unit(self) -> None:
+        """What the old binding showed does not count any more either."""
+        if self._state != "retired":
+            self._state, self._last_error = "offline", "binding not verified"
+        self._binding_id = self._observation = None
 
     def retire(self) -> None:
         """Refuse every later send at once. The connection closes when a begun send has ended."""
@@ -151,9 +171,7 @@ class _Session:
         except Exception:
             verified = False
         if not verified:
-            # Perhaps another unit answers here now, so what the old binding showed no longer counts either.
-            self._binding_id = self._observation = None
-            self._state, self._last_error = "offline", "binding not verified"
+            self._forget_unit()
             return
         self._binding_id = self._binding_id or self._new_binding_id()
         self._transport = transport

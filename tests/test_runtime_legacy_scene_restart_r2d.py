@@ -101,7 +101,7 @@ def test_import_create_edit_and_repeated_fresh_preparation(tmp_path, separate_co
 
 
 @pytest.mark.parametrize("separate_config", [False, True])
-@pytest.mark.parametrize("damage", ["missing_provenance", "bad_provenance", "wrong_digest", "missing_profiles", "changed_source", "changed_config_copy", "corrupt_profiles", "future_profiles", "corrupt_v2", "future_v2", "mixed_source"])
+@pytest.mark.parametrize("damage", ["bad_provenance", "wrong_digest", "missing_profiles", "changed_source", "changed_config_copy", "corrupt_profiles", "future_profiles", "corrupt_v2", "future_v2", "mixed_source"])
 def test_restart_refuses_unproven_or_unsafe_coexistence(tmp_path, separate_config, damage):
     data = tmp_path / "data"
     config = tmp_path / "config" if separate_config else data
@@ -111,9 +111,7 @@ def test_restart_refuses_unproven_or_unsafe_coexistence(tmp_path, separate_confi
     assert error is None and scene is not None
     target = config / "profiles.json"
     payload = json.loads(target.read_text(encoding="utf-8"))
-    if damage == "missing_provenance":
-        payload.pop("_runtime_imports")
-    elif damage == "bad_provenance":
+    if damage == "bad_provenance":
         payload["_runtime_imports"] = ["scenes.json"]
     elif damage == "wrong_digest":
         payload["_runtime_imports"]["scenes.json"] = "0" * 64
@@ -140,6 +138,27 @@ def test_restart_refuses_unproven_or_unsafe_coexistence(tmp_path, separate_confi
     with pytest.raises(MigrationError):
         save_versioned_json(data / "scenes_v2.json", {"scenes": []})
     assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize("separate_config", [False, True])
+def test_profiles_saved_by_a_release_without_provenance_still_start(tmp_path, separate_config):
+    """The published version rewrites profiles.json and drops the note of the import."""
+    data = tmp_path / "data"
+    config = tmp_path / "config" if separate_config else data
+    source = seed_legacy(data)
+    original = source.read_bytes()
+    managers = create_managers(prepare_runtime_storage(config_dir=config, data_dir=data))
+    scene, _ = managers.scenes.create_scene("New scene", steps=[SceneStep("wait", "", {"seconds": 0.5})])
+    profiles = config / "profiles.json"
+    stored = json.loads(profiles.read_text(encoding="utf-8"))["profiles"]
+    stored[0]["name"] = "Renamed there"
+    profiles.write_text(json.dumps({"version": 2, "profiles": stored}), encoding="utf-8")
+    for _ in range(2):
+        reset_preparation()
+        managers = create_managers(prepare_runtime_storage(config_dir=config, data_dir=data))
+        assert managers.profiles.get_profile("legacy").name == "Renamed there"
+        assert [s.id for s in managers.scenes.list_scenes()] == [scene.id]
+    assert source.read_bytes() == original
 
 
 @pytest.mark.parametrize("separate_config", [False, True])

@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "profiles": [
+    {
+      "id": "p-evening",
+      "name": "P evening",
+      "icon": "📺",
+      "outputs": {
+        "1": {
+          "input": 3,
+          "enabled": true,
+          "audio_mute": false
+        }
+      },
+      "macros": [],
+      "pinned": true,
+      "pin_order": 0,
+      "favorite": false,
+      "dashboard_visible": false,
+      "dashboard_order": 0,
+      "password_protected": false,
+      "execution_log": [],
+      "passcode_hash": ""
+    }
+  ]
+}

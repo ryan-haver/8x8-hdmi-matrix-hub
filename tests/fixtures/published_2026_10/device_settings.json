@@ -1,0 +1,115 @@
+{
+  "version": 2,
+  "inputs": {
+    "1": {
+      "name": "In evening",
+      "icon": null,
+      "color": null
+    },
+    "2": {
+      "name": "Input 2",
+      "icon": null,
+      "color": null
+    },
+    "3": {
+      "name": "Input 3",
+      "icon": null,
+      "color": null
+    },
+    "4": {
+      "name": "Input 4",
+      "icon": null,
+      "color": null
+    },
+    "5": {
+      "name": "Input 5",
+      "icon": null,
+      "color": null
+    },
+    "6": {
+      "name": "Input 6",
+      "icon": null,
+      "color": null
+    },
+    "7": {
+      "name": "Input 7",
+      "icon": null,
+      "color": null
+    },
+    "8": {
+      "name": "Input 8",
+      "icon": null,
+      "color": null
+    }
+  },
+  "outputs": {
+    "1": {
+      "name": "Output 1",
+      "icon": null,
+      "color": null
+    },
+    "2": {
+      "name": "Output 2",
+      "icon": null,
+      "color": null
+    },
+    "3": {
+      "name": "Output 3",
+      "icon": null,
+      "color": null
+    },
+    "4": {
+      "name": "Output 4",
+      "icon": null,
+      "color": null
+    },
+    "5": {
+      "name": "Output 5",
+      "icon": null,
+      "color": null
+    },
+    "6": {
+      "name": "Output 6",
+      "icon": null,
+      "color": null
+    },
+    "7": {
+      "name": "Output 7",
+      "icon": null,
+      "color": null
+    },
+    "8": {
+      "name": "Output 8",
+      "icon": null,
+      "color": null
+    }
+  },
+  "favorite_presets": [],
+  "dashboard_presets": [],
+  "presets": {
+    "1": {
+      "name": "Preset 1"
+    },
+    "2": {
+      "name": "Preset 2"
+    },
+    "3": {
+      "name": "Preset 3"
+    },
+    "4": {
+      "name": "Preset 4"
+    },
+    "5": {
+      "name": "Preset 5"
+    },
+    "6": {
+      "name": "Preset 6"
+    },
+    "7": {
+      "name": "Preset 7"
+    },
+    "8": {
+      "name": "Preset 8"
+    }
+  }
+}

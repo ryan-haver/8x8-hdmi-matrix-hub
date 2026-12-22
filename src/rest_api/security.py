@@ -114,6 +114,8 @@ def route_level(method: str, path: str) -> str | None:
         return "admin"
     if section == "integrations" and path == "/api/integrations/flic/register":
         return "admin"
+    if section == "integrations" and path.startswith("/api/integrations/flic/shared-scenes/"):
+        return "control"
     if section == "system" and suffix in ("reboot", "panel_lock"):
         return "admin"
     if section == "input" and suffix in ("edid", "name"):

@@ -127,7 +127,8 @@ install or configure the HACS component.
   `remote.output_N_cec`, `switch.matrix_power`, and the input/output sensors.
   Profile, scene, shortcut and macro choices are commands/pages on
   `remote.orei_matrix`, not separate entity IDs. SDK 0.7 does not advertise
-  the optional select entities.
+  the optional select entities. With multi-matrix control on there are also
+  `button.shared_scene_<id>` and `sensor.shared_matrix_<id>`.
 * **State projector** (`state.py`) keeping every entity's state in
   step with the matrix.
 * **Handlers** (`handlers.py`) translating Remote commands
@@ -165,6 +166,10 @@ install or configure the HACS component.
   `src/rest_api/integrations.py`).
 * **`GET /api/integrations/flic/buttons`** — read the registered
   Flic buttons (`handle_get_flic_buttons`).
+* **`GET /api/integrations/flic/shared-scenes`** and
+  **`POST /api/integrations/flic/shared-scenes/{scene_id}/run`** — the
+  shared scenes for Flic buttons, see
+  [`docs/FLIC_SETUP.md`](FLIC_SETUP.md#shared-scenes-several-matrices).
 
 These are the only `/api/integrations/*` paths in the shipped app when Flic
 is enabled. There is no general `/api/integrations` route and no
@@ -203,7 +208,8 @@ the registry and its registration/list routes, not the core matrix actions.
   `switch.matrix_power`, `switch.output_N_stream`,
   `binary_sensor.output_N_connected`, `binary_sensor.input_N_signal`,
   per-output HDCP/HDR/scaler selects, and the `hdmi_matrix.*`
-  service bundle.
+  service bundle. With multi-matrix control on in the hub also a button for
+  each shared scene and a connection sensor for each matrix.
 * **Coordinator** (`coordinator.py`) for polling (5 s default
   interval).
 
@@ -260,6 +266,10 @@ integration does not need to know which one the loader gave it.
   `unsubscribe()` to detach.
 * **Run an action:** `result = await hub.run_action(...)`; the runtime
   action runner is also used by REST dispatch.
+* **Shared scenes:** `await hub.shared_scenes()` → the scenes and matrices, or
+  `None` when the hub has none; `await hub.run_shared_scene(id, limit=8)` runs
+  one and waits. Its `result` is `confirmed`, `refused`, `failed` or `unknown`,
+  and only `confirmed` is done. A client without these methods has no shared scenes.
 * **Route a single output / a cycle / a preset:**
   `await hub.switch(input, output)`,
   `await hub.cycle_input("next", output)`,

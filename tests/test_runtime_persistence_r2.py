@@ -504,7 +504,6 @@ def test_flic_format_roundtrip_preserves_metadata_without_inventing_buttons(tmp_
 @pytest.mark.parametrize(
     "source",
     [
-        {"scenes": [{"id": "other", "steps": []}]},
         {"scenes": [{"id": "same", "outputs": {}}]},
         {"scenes": [{"id": "disjoint", "outputs": {}}]},
         {"scenes": [{"id": "same", "steps": [], "outputs": {}}]},
@@ -523,22 +522,16 @@ def test_conflicting_or_ambiguous_scene_files_preserve_all_original_bytes(tmp_pa
     assert {p: p.read_bytes() for p in before} == before
 
 
-def test_backup_collision_never_claims_different_bytes_are_preserved(tmp_path):
-    from hub.persistence import load_versioned_json, save_versioned_json
-
+def test_backup_with_other_bytes_is_kept_and_the_new_one_gets_another_name(tmp_path):
     target = tmp_path / "profiles.json"
     original = b'{ "profiles": [{"id":"original", "outputs":{}}] }'
     target.write_bytes(original)
     backup = tmp_path / "profiles.json.v0.bak"
     backup.write_bytes(b"an older backup")
-    with pytest.raises(MigrationError):
-        prepare_runtime_storage(config_dir=tmp_path, data_dir=tmp_path)
-    with pytest.raises(MigrationError):
-        load_versioned_json(target)
-    with pytest.raises(MigrationError):
-        save_versioned_json(target, {"profiles": []})
-    assert target.read_bytes() == original
+    prepare_runtime_storage(config_dir=tmp_path, data_dir=tmp_path)
+    assert json.loads(target.read_text(encoding="utf-8"))["profiles"][0]["id"] == "original"
     assert backup.read_bytes() == b"an older backup"
+    assert (tmp_path / "profiles.json.v0.2.bak").read_bytes() == original
 
 
 @pytest.mark.parametrize("schema", [0, 1])

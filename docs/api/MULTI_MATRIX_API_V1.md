@@ -14,6 +14,8 @@ API does not change either way.
   input. Do not rely on the rules while something else controls the same matrix.
 - **A capture card in a PC is a separate device** from the PC's own outputs. Otherwise the
   hub reads the PC as a splitter that passes the captured picture on.
+- **Somebody at a front panel can get past the rules.** The hub reads the matrices before a
+  scene, not again during its pauses.
 - **No live updates yet.** A client reads the state again when it needs it: every second
   while a run goes on, every five seconds otherwise.
 
@@ -183,7 +185,7 @@ own runs, otherwise `null`.
 
 In `multi_matrix` in the data folder: `installation.json`, `logins.json` (passwords in clear
 text, like the single matrix's), `scene_journal.sqlite3` and `occurrences.sqlite3`. Back up all four together
-while the hub is stopped. If a file is damaged, multi-matrix control does not start, the
+while the hub is stopped, and put back all four together. If a file is damaged or does not fit the others, multi-matrix control does not start, the
 file is left as it is, and the rest of the hub works.
 
 ## Not there yet

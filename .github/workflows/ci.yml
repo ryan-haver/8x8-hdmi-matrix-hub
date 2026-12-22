@@ -526,6 +526,10 @@ jobs:
           echo "::error::UI smoke/visual tests failed. Review the ui-review and playwright-report artifacts; approve intended changes with npm run visual:update."
           exit 1
 
+      # A hub of its own with three simulated matrices (tools/multi_matrix_stack.py).
+      - name: Multi-matrix screens
+        run: npx playwright test -c tests/e2e/multi-matrix/playwright.config.ts
+
   # Separate job so only this small script gets a write token.
   ui-comment:
     name: UI review comment

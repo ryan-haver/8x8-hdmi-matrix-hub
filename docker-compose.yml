@@ -20,6 +20,7 @@
 #   MATRIX_DATA_DIR=./data        # host folder for persistent data (default ./data)
 #   HUB_PORT=8080                 # host port of the web UI / REST API
 #   LOG_LEVEL=INFO
+#   MULTI_MATRIX_ENABLED=true     # control several matrices (default false)
 #   HUB_HOST_IP=192.168.1.20      # only for the UC override files
 #
 # Persistent storage: everything the hub saves (settings, names, themes,
@@ -46,6 +47,7 @@ services:
       MATRIX_HOST: ${MATRIX_HOST:-}
       MATRIX_PORT: ${MATRIX_PORT:-443}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MULTI_MATRIX_ENABLED: ${MULTI_MATRIX_ENABLED:-false}
       UC_ENABLED: "false"
 
     stop_grace_period: 10s

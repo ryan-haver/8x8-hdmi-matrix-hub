@@ -288,7 +288,30 @@ non-WebSocket URL and the process exits with code 2.
 
 ---
 
-## 7. Troubleshooting
+## 7. Shared scenes (several matrices)
+
+With multi-matrix control on (`MULTI_MATRIX_ENABLED=true`) the Remote also offers:
+
+- a **button** for each shared scene, with the name of the scene
+  (`button.shared_scene_<id>`), next to the preset buttons;
+- a **sensor** for each matrix (`sensor.shared_matrix_<id>`): Connected, Connecting,
+  Offline, Not connected, or Unknown when the hub cannot tell.
+
+They work also while the hub's single matrix is away. New, renamed and deleted scenes
+arrive within about five seconds; add a new button on the Remote as any other entity. A
+button of a deleted scene becomes unavailable.
+
+A press waits up to 8 seconds for the end of the scene. The Remote gets only a status
+code, so each end has its own, and the hub's log has the reason:
+
+| Code | Meaning |
+| --- | --- |
+| 200 | Every step is confirmed |
+| 409, 404, 401, 503 | The hub did not start the scene: refused, deleted, no API key, or multi-matrix control is off |
+| 500 | Some steps were not done. What was done before stays |
+| 408 | Nobody can tell whether the scene is done, or it is still running. Look at the hub's page for all matrices before you press again |
+
+## 8. Troubleshooting
 
 ### The Remote 3 does not discover the integration
 
@@ -333,7 +356,7 @@ non-WebSocket URL and the process exits with code 2.
 
 ---
 
-## 8. References
+## 9. References
 
 The scripted Remote harness and SDK-stub tests are software evidence only.
 They do not prove a physical Remote's behavior. See the

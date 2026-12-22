@@ -268,7 +268,15 @@ def _create_store(path: Path) -> None:
         # A link never replaces a store that another process has just created. The first change
         # syncs the directory, so the name is durable before anything depends on it.
         with suppress(FileExistsError):
-            os.link(draft, path)
+            try:
+                os.link(draft, path)
+            except FileExistsError:
+                raise
+            except OSError as exc:
+                raise SceneJournalError(
+                    f"{path.name} cannot be created, because the disk of the data folder has no hard links "
+                    "(FAT, exFAT and some network folders). Use another disk for it"
+                ) from exc
     finally:
         with suppress(OSError):
             draft.unlink(missing_ok=True)
@@ -281,9 +289,9 @@ def _accept(db: sqlite3.Connection, key: ReceiptKey, plan: ScenePlan, now: int) 
     digest = plan.request_digest
     names = (key.installation_id, key.principal_id, key.idempotency_key)
     same_key = "WHERE installation_id = ? AND principal_id = ? AND idempotency_key = ?"
-    known = db.execute(f"SELECT run_id, request_digest FROM runs {same_key}", names).fetchone()
+    known = db.execute(f"SELECT run_id, basis_digest FROM runs {same_key}", names).fetchone()
     if known is not None:
-        if known[1] != digest:
+        if known[1] != plan.basis.digest:  # the same request may need other steps by now
             raise SceneRefusedError("idempotency_conflict", "this key was used for another request")
         return _existing(db, known[0]), False
 

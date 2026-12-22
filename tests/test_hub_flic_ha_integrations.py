@@ -242,13 +242,15 @@ def test_flic_integration_routes_declaration():
     """routes() returns register and buttons route specifications."""
     integration = FlicIntegration()
     routes = integration.routes()
-    assert len(routes) == 2
+    assert len(routes) == 4
     methods = [r[0] for r in routes]
     paths = [r[1] for r in routes]
     assert "POST" in methods
     assert "GET" in methods
     assert "/api/integrations/flic/register" in paths
     assert "/api/integrations/flic/buttons" in paths
+    assert "/api/integrations/flic/shared-scenes" in paths
+    assert "/api/integrations/flic/shared-scenes/{scene_id}/run" in paths
 
 
 # =============================================================================

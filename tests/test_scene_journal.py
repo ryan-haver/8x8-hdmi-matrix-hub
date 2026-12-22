@@ -1057,3 +1057,13 @@ async def test_a_failed_write_is_reported_and_changes_nothing(journal, monkeypat
             await journal.begin_attempt(run_id, "s1")
     assert not await journal.is_attempting(run_id, "s1")
     assert states(await journal.finish_step(run_id, "s1", "failed", None, "the intent was not recorded"))[0] == "failed"
+
+
+async def test_a_disk_without_hard_links_is_named_as_the_cause(tmp_path, monkeypatch):
+    def no_links(source: Path, target: Path) -> None:
+        raise OSError(1, "Operation not permitted")
+
+    monkeypatch.setattr(scene_journal.os, "link", no_links)
+    with pytest.raises(SceneJournalError, match="no hard links"):
+        await open_journal(tmp_path)
+    assert list(tmp_path.iterdir()) == []

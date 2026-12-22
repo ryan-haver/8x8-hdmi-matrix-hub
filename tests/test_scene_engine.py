@@ -87,7 +87,7 @@ class Matrix:
         #: False: the command is still on its way.
         self.lands = True
         #: What a read meets: an answer, no answer, or a connection that breaks.
-        self.reading: Literal["works", "fails", "breaks"] = "works"
+        self.reading: Literal["works", "fails", "breaks", "hangs"] = "works"
         self.reads = 0
         #: Set to hold a send after it has reached the device.
         self.hold: asyncio.Event | None = None
@@ -100,6 +100,8 @@ class Matrix:
     async def refresh(self) -> SessionStatus:
         await asyncio.sleep(0)
         self.reads += 1
+        if self.reading == "hangs":
+            await asyncio.Event().wait()
         if self.reading == "breaks":
             self.state = "offline"
         if self.state == "ready" and self.reading == "works":
@@ -182,6 +184,27 @@ async def test_scenes_of_both_matrices_run_together_and_a_repeated_press_sends_n
     assert await hub.run("pc", press("1")) == first
     assert await (await bench.start()).run("pc", press("1")) == first
     assert len(bench.sent) == 2
+
+
+@pytest.mark.parametrize(("age", "shown", "runs"), [(8, "in2", True), (8, "in1", False), (12, "in2", False)])
+async def test_a_busy_matrix_beside_the_scene_counts_with_its_last_reading_if_that_is_recent(tmp_path, age, shown, runs):
+    """The capture input gets its picture through the console matrix, where input 1 is private."""
+    bench = Bench(tmp_path, PRIVATE)
+    bench.save("stream", route("bk-pc/in2", "bk-pc/out1"))  # names both matrices and switches one
+    bench.matrices["bk-pc"].routes[port("bk-pc/out1")] = port("bk-pc/in1")
+    console = bench.matrices["bk-console"]
+    console.routes[port("bk-console/out1")] = port(f"bk-console/{shown}")
+    await console.refresh()
+    bench.time += timedelta(seconds=age)
+    console.reading = "hangs"
+    hub = await bench.start()
+    async with asyncio.timeout(5):
+        if runs:
+            assert outcomes(await hub.run("stream", press("1"))) == ["applied"]
+        else:
+            with pytest.raises(SceneRefusedError):
+                await hub.run("stream", press("1"))
+    assert len(bench.sent) == runs and console.reads == 2, "one waiting reading is enough for all scenes"
 
 
 async def test_a_picture_comes_through_both_matrices_in_one_scene(tmp_path):

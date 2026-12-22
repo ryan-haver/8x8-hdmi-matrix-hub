@@ -560,7 +560,7 @@ class SceneJournal(Protocol):
     """Durable receipts. A method returns only once its change would survive a power cut."""
 
     async def accept(self, key: ReceiptKey, plan: ScenePlan) -> tuple[Receipt, bool]:
-        """The receipt and whether it is new. Same key with another digest raises ``idempotency_conflict``."""
+        """The receipt and whether it is new. The same key with another basis raises ``idempotency_conflict``."""
 
     async def begin_attempt(self, run_id: str, step_id: str) -> None:
         """Record the intent to send, before the send. A step can begin once; a second time raises."""
@@ -698,4 +698,4 @@ class SceneExecutor(Protocol):
 class SceneRunner(Protocol):
     """What a button, schedule or client calls: plan a saved scene now and execute it."""
 
-    async def run(self, scene_id: str, key: ReceiptKey) -> Receipt: ...
+    async def run(self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None) -> Receipt: ...

@@ -70,6 +70,9 @@
       },
       "output_display": {
         "name": "Output {output} display"
+      },
+      "shared_matrix": {
+        "name": "{matrix} connection"
       }
     },
     "button": {
@@ -103,6 +106,15 @@
     },
     "hub_error": {
       "message": "The HDMI Matrix hub reported an error: {error}"
+    },
+    "shared_scene_refused": {
+      "message": "The hub did not start the scene: {reason}. Nothing was changed. Look at the scene on the hub's page for all matrices."
+    },
+    "shared_scene_failed": {
+      "message": "The scene was not done completely: {reason}. Correct the cause, then start the scene again."
+    },
+    "shared_scene_unknown": {
+      "message": "Nobody can tell whether the scene is done: {reason}. Look at the hub's page for all matrices before you start it again."
     },
     "unknown_source": {
       "message": "{source} is not one of the matrix inputs."

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo, format_mac
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .api import HubConnectionError, HubError, HubResponseError
+from .api import HubConnectionError, HubError, HubResponseError, SharedSceneError
 from .const import DEFAULT_MODEL, DEFAULT_NAME, DOMAIN, MANUFACTURER
 from .coordinator import HdmiMatrixConfigEntry, HdmiMatrixCoordinator
 
@@ -41,6 +43,16 @@ def port_label(number: int, name: str, default: str) -> str:
     return f"{number} ({name})" if name and name != default else str(number)
 
 
+@callback
+def remove_deleted(hass: HomeAssistant, entry: HdmiMatrixConfigEntry, prefix: str, kept: dict[str, str]) -> None:
+    """Forget the entities ``{prefix}{id}`` whose ID the hub no longer has."""
+    registry = er.async_get(hass)
+    start = f"{entry_key(entry)}_{prefix}"
+    for known in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if known.unique_id.startswith(start) and known.unique_id.removeprefix(start) not in kept:
+            registry.async_remove(known.entity_id)
+
+
 async def call_hub(coro: Any) -> None:
     """Run a hub write; turn its failure into an error Home Assistant shows the user."""
     try:
@@ -53,7 +65,13 @@ async def call_hub(coro: Any) -> None:
         raise HomeAssistantError(
             translation_domain=DOMAIN, translation_key="hub_error", translation_placeholders={"error": err.error}
         ) from err
-    except HubError as err:  # pragma: no cover - every HubError is one of the two above
+    except SharedSceneError as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key=f"shared_scene_{err.result}",
+            translation_placeholders={"reason": err.reason},
+        ) from err
+    except HubError as err:  # pragma: no cover - every HubError is one of those above
         raise HomeAssistantError(str(err)) from err
 
 

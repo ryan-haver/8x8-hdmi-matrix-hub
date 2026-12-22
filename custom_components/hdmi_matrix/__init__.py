@@ -46,11 +46,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: HdmiMatrixConfigEntry) -
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     # Entity names include the hub's input/output/preset names: reload when they change.
-    names = coordinator.data.names()
+    # The same when a shared scene or its matrix is new, renamed or deleted.
+    names = (coordinator.data.names(), coordinator.data.shared_names())
 
     @callback
     def _names_changed() -> None:
-        if coordinator.last_update_success and coordinator.data.names() != names:
+        if coordinator.last_update_success and (coordinator.data.names(), coordinator.data.shared_names()) != names:
             LOGGER.debug("Names changed on the hub; reloading %s", entry.title)
             hass.config_entries.async_schedule_reload(entry.entry_id)
 

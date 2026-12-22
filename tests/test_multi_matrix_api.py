@@ -6,6 +6,7 @@ import asyncio
 import copy
 import json
 import os
+import re
 import shutil
 import threading
 from collections.abc import AsyncIterator
@@ -430,6 +431,51 @@ async def test_an_unknown_key_is_nobody_and_a_limited_key_changes_nothing(hub: H
             assert (await hub(method, path, body, 401, **wrong))["code"] == "unknown_key"
     await hub.save_setup(_setup())  # not limited any more
     await hub("PUT", "/scenes/movie", new, headers=limited)
+
+
+async def test_a_scene_that_is_changed_after_the_press_is_checked_as_it_runs(hub: Hub, monkeypatch: pytest.MonkeyPatch):
+    key = await (await hub.client.post("/api/auth/api-keys", json={"name": "Tablet"})).json()
+    setup = _setup()
+    setup["devices"].append({**setup["devices"][2], "device_id": "bk2", "name": "Other"})
+    await hub.save_setup({**setup, "clients": [{"client_id": key["id"], "device_ids": ["bk"]}]})
+    scene = await hub.save("scene", SCENE)
+    await hub.save("trigger", TRIGGER)
+    observe = hub.service._runner._observe
+
+    async def meanwhile(own: frozenset[str]) -> Any:
+        await hub.service.save_scene({**SCENE, "scope": "global", "device_ids": ["bk", "bk2"]}, scene["revision"])
+        return await observe(own)
+
+    monkeypatch.setattr(hub.service._runner, "_observe", meanwhile)
+    ended = await hub("POST", "/triggers/t/press", {"event_id": "e"}, headers={"X-API-Key": key["key"]})
+    assert (ended["state"], ended["outcome"], ended["run"]) == ("refused", "policy_rejected", None)
+
+
+@pytest.mark.parametrize(("name", "content"), [
+    ("installation.json", '{"half'), ("logins.json", '{"half'), ("logins.json", "[]"), ("logins.json", "{}"),
+    ("logins.json", '{"0": {}, "bk": {"password": "hunter2"}}'),
+])
+async def test_a_file_that_is_damaged_or_does_not_fit_is_named_and_left_alone(
+    hub: Hub, tmp_path: Path, name: str, content: str,
+):
+    folder = tmp_path / "copy"
+    folder.mkdir()
+    shutil.copy(hub.folder / "multi_matrix" / "installation.json", folder)
+    (folder / name).write_text(content, encoding="utf-8")
+    with pytest.raises(DocumentError, match=re.escape(name)) as refused:
+        await MultiMatrix(folder).start()
+    assert "hunter2" not in str(refused.value) and "backup of the whole folder" in str(refused.value)
+    assert (folder / name).read_text(encoding="utf-8") == content
+
+
+async def test_a_lost_journal_is_mentioned_in_the_log(hub: Hub, tmp_path: Path, caplog: pytest.LogCaptureFixture):
+    folder = tmp_path / "copy"
+    folder.mkdir()
+    shutil.copy(hub.folder / "multi_matrix" / "installation.json", folder)
+    service = MultiMatrix(folder)
+    await service.start()
+    await service.stop()
+    assert "scene_journal.sqlite3 is missing" in caplog.text
 
 
 @pytest.mark.parametrize("said", [None, False, "true", 1])

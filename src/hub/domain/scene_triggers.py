@@ -155,16 +155,17 @@ class TriggerScheduler:
         self._unrecorded: dict[tuple[str, str], Occurrence] = {}
         self._deliveries: dict[tuple[str, str], asyncio.Task[Occurrence]] = {}
 
-    async def deliver(self, trigger_id: str, event_id: str) -> Occurrence:
+    async def deliver(self, trigger_id: str, event_id: str, pressed_by: str | None = None) -> Occurrence:
         """Run the scene of a button or event, and return how it ended.
 
         The same event ID again waits for that run, or returns its record. A caller that goes away does not stop
-        the run. ``OccurrenceStoreError`` means that nothing was claimed and nothing ran.
+        the run. The scene acts for the owner of the trigger, but not on devices that ``pressed_by`` may not use.
+        ``OccurrenceStoreError`` means that nothing was claimed and nothing ran.
         """
         delivery = (trigger_id, event_id)
         task = self._deliveries.get(delivery)
         if task is None:
-            task = self._start(self._deliver(trigger_id, event_id))
+            task = self._start(self._deliver(trigger_id, event_id, pressed_by))
             self._deliveries[delivery] = task
             task.add_done_callback(lambda _: self._deliveries.pop(delivery))
         return await asyncio.shield(task)
@@ -228,7 +229,7 @@ class TriggerScheduler:
         task.add_done_callback(self._tasks.discard)
         return task
 
-    async def _deliver(self, trigger_id: str, event_id: str) -> Occurrence:
+    async def _deliver(self, trigger_id: str, event_id: str, pressed_by: str | None) -> Occurrence:
         if not is_identifier(trigger_id) or not 1 <= len(event_id) <= 200 or not event_id.isprintable():
             raise SceneRefusedError("policy_rejected", "not a valid trigger ID and event ID")
         await self._record_ends()
@@ -248,11 +249,13 @@ class TriggerScheduler:
                 event_id=event_id,
             ),
         )
-        return await self._run(trigger, occurrence) if new and occurrence.state == "claimed" else occurrence
+        if new and occurrence.state == "claimed":
+            return await self._run(trigger, occurrence, pressed_by)
+        return occurrence
 
-    async def _run(self, trigger: Trigger, claimed: Occurrence) -> Occurrence:
+    async def _run(self, trigger: Trigger, claimed: Occurrence, pressed_by: str | None = None) -> Occurrence:
         """Run a claimed occurrence and record its end. If the hub stops meanwhile, the claim stays."""
-        ended = await self._outcome_of(trigger, claimed)
+        ended = await self._outcome_of(trigger, claimed, pressed_by)
         try:
             await asyncio.to_thread(self._store.finish, ended)
         except OccurrenceStoreError as error:  # the run is over all the same, so its caller gets the receipt
@@ -266,7 +269,7 @@ class TriggerScheduler:
             await asyncio.to_thread(self._store.finish, ended)
             self._unrecorded.pop(key, None)
 
-    async def _outcome_of(self, trigger: Trigger, claimed: Occurrence) -> Occurrence:
+    async def _outcome_of(self, trigger: Trigger, claimed: Occurrence, pressed_by: str | None) -> Occurrence:
         try:
             # The claim took time: the trigger may have been edited since, or it may be too late by now.
             if trigger not in self._triggers():
@@ -278,7 +281,7 @@ class TriggerScheduler:
             if claimed.due_at and self._now() - claimed.due_at > LATEST_START:
                 return replace(claimed, state="missed")
             key = ReceiptKey(self._installation_id, trigger.principal_id, claimed.idempotency_key)
-            receipt = await self._runner.run(trigger.scene_id, key)
+            receipt = await self._runner.run(trigger.scene_id, key, pressed_by=pressed_by)
         except SceneRefusedError as refusal:
             return replace(claimed, state="refused", outcome=refusal.outcome, detail=refusal.detail)
         except Exception as error:

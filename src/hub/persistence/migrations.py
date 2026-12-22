@@ -10,8 +10,9 @@ schema version an explicit, per-file contract:
 * every managed file carries a top-level ``schema_version`` integer,
 * a file below :data:`CURRENT_SCHEMA_VERSION` is migrated by an ordered chain of
   pure functions (one per version step),
-* the pre-migration bytes are copied to ``<name>.v<old>.bak`` **before** any
-  function runs, so a bad migration can always be undone by hand, and
+* the pre-migration bytes are copied to ``<name>.v<old>.bak`` (or
+  ``<name>.v<old>.2.bak`` and so on, when that one holds other bytes) **before**
+  any function runs, so a bad migration can always be undone by hand, and
 * the migrated payload is written through the project's atomic JSON writer
   (PER-01/PER-02), so a crash mid-migration leaves the backup and either the
   old or the new file — never a half-written one.
@@ -39,7 +40,9 @@ or destructively renamed.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
 import re
 import shutil
 import sys
@@ -55,7 +58,7 @@ _SRC_DIR = Path(__file__).resolve().parents[2]
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from _file_io import atomic_read_json, atomic_write_json  # noqa: E402
+from _file_io import _fsync_directory, atomic_read_json, atomic_write_json  # noqa: E402
 
 _LOG = logging.getLogger("hub.persistence")
 
@@ -89,11 +92,21 @@ MigrationFunction = Callable[[Any], Any]
 
 
 class MigrationError(ValueError):
-    """A payload has a shape no migration can turn into the current one."""
+    """Stored data cannot be used; the message names the file, ``advice`` says what to do."""
+
+    advice = "Put a good copy in its place (backups end in .bak) or move it out of the data folder, then start again."
 
 
 class SchemaVersionError(MigrationError):
     """A file was written by a newer release than this one understands."""
+
+    advice = "Start the newer version of the hub again, or go back to the copy of the data folder made before it."
+
+
+class StorageWriteError(MigrationError):
+    """The data is fine, but a backup or the new file could not be written."""
+
+    advice = "Make sure that the disk has free space and that the hub may read and write the data folder, then start again."
 
 
 def is_button_key(key: str) -> bool:
@@ -1005,30 +1018,47 @@ class MigrationResult:
 
 
 def backup_path_for(path: Path | str, from_version: int) -> Path:
-    """Where the pre-migration copy of ``path`` goes (``<name>.v<old>.bak``)."""
+    """Where the first pre-migration copy of ``path`` goes (``<name>.v<old>.bak``)."""
     path = Path(path)
     return path.with_name(f"{path.name}.v{from_version}.bak")
+
+
+def find_backup(path: Path, digest: str) -> Path | None:
+    """The backup of ``path`` whose content has this SHA-256, if there is one."""
+    for candidate in sorted(path.parent.glob(f"{path.name}.v*.bak")):
+        try:
+            if hashlib.sha256(candidate.read_bytes()).hexdigest() == digest:
+                return candidate
+        except OSError:
+            continue
+    return None
 
 
 def write_backup(path: Path, from_version: int) -> Path | None:
     """Copy ``path`` next to itself before it is rewritten.
 
-    An existing backup is never overwritten: the oldest one holds the bytes the
-    operator actually started from, which is the only copy worth keeping.
+    An existing backup is never overwritten: a file that changed since (an older
+    release ran in between) gets the next free name, ``<name>.v<old>.2.bak`` and
+    so on. Bytes that already have a backup need no second one.
 
     :returns: the backup path, or ``None`` when it could not be written.
     """
-    target = backup_path_for(path, from_version)
-    if target.exists():
-        try:
-            if target.read_bytes() == path.read_bytes():
-                return target
-        except OSError:
-            pass
-        _LOG.error("Backup %s already contains different bytes; refusing to overwrite it", target)
-        return None
     try:
-        shutil.copy2(path, target)
+        existing = find_backup(path, hashlib.sha256(path.read_bytes()).hexdigest())
+        if existing is not None:
+            return existing
+        first = target = backup_path_for(path, from_version)
+        number = 2
+        while target.exists():
+            target = first.with_suffix(f".{number}.bak")
+            number += 1
+        # Renamed when complete, so a crash never leaves half a backup under that name.
+        partial = first.with_name(f".{first.name}.tmp")
+        shutil.copy2(path, partial)
+        with open(partial, "r+b") as copy:
+            os.fsync(copy.fileno())
+        os.replace(partial, target)
+        _fsync_directory(target.parent)
     except OSError as exc:
         _LOG.warning("Could not back up %s before migrating it: %s", path, exc)
         return None
@@ -1089,13 +1119,13 @@ def migrate_data_file(
     backup_file = write_backup(path, version) if backup else None
     if backup and backup_file is None:
         block_path(path, "backup failed before migration")
-        raise MigrationError(f"{path}: backup failed before migration")
+        raise StorageWriteError(f"{path}: backup failed before migration")
     try:
         atomic_write_json(path, migrated)
     except (OSError, TimeoutError) as exc:
         block_path(path, "atomic migration replacement failed")
         _LOG.error("Could not write the migrated %s: %s (the backup is intact)", path.name, exc)
-        raise MigrationError(f"{path}: atomic migration replacement failed") from exc
+        raise StorageWriteError(f"{path}: atomic migration replacement failed") from exc
 
     _LOG.info(
         "Migrated %s from schema_version %d to %d%s",
@@ -1168,7 +1198,9 @@ def load_versioned_json(
         if path.name == "profiles.json":
             prepare_profile_file(path.parent)
         elif path.name == "scenes_v2.json":
-            prepare_scene_files(path.parent)
+            # Not only a start but every save comes here, and a save writes the
+            # scenes in memory: one added now would be gone again right away.
+            prepare_scene_files(path.parent, merge=False)
         elif path.name == "system_shortcuts.json":
             prepare_shortcut_files(path.parent)
     if not path.exists():
@@ -1243,8 +1275,10 @@ __all__ = [
     "MigrationRegistry",
     "MigrationResult",
     "SchemaVersionError",
+    "StorageWriteError",
     "backup_path_for",
     "build_default_registry",
+    "find_backup",
     "load_versioned_json",
     "migrate_all_data_files",
     "migrate_data_file",

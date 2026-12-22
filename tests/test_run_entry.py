@@ -7,6 +7,7 @@ when it is disabled. The Docker image is tested in tests/deploy (``-m docker``).
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -163,6 +164,47 @@ def test_check_writable_explains_an_unwritable_directory(tmp_path: Path) -> None
     blocker.write_text("x", encoding="utf-8")
     with pytest.raises(run.ConfigError, match="not writable"):
         run.check_writable(blocker / "data")
+
+
+@pytest.mark.parametrize(("code", "advice", "not_advice"), [
+    (errno.EROFS, "mounted read-only", "chown"),
+    (errno.EACCES, "sudo chown -R", "read-only"),
+])
+def test_check_writable_gives_advice_that_can_help(monkeypatch, tmp_path: Path, code: int, advice: str, not_advice: str) -> None:
+    """The owner of the folder does not matter on a disk nobody can write to."""
+    def refuse(**_: object) -> None:
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(run.tempfile, "NamedTemporaryFile", refuse)
+    with pytest.raises(run.ConfigError, match="is not writable") as error:
+        run.check_writable(tmp_path)
+    assert advice in str(error.value) and not_advice not in str(error.value)
+
+
+SCENES = {"scenes": [{"id": "s", "name": "Not taken over yet", "steps": []}]}
+
+
+@pytest.mark.parametrize(("files", "named", "advice"), [
+    ({"profiles.json": "{broken"}, "profiles.json", "Put a good copy in its place"),
+    ({"scenes.json": {"scenes": [{"id": "s"}]}}, "scenes.json", "Put a good copy in its place"),
+    ({"cec_macros.json": {"schema_version": 999, "macros": []}}, "cec_macros.json", "Start the newer version"),
+    ({"shortcuts.json": {"mute_all_audio": {"label": "A"}}, "system_shortcuts.json": {"mute_all_audio": {"label": "B"}}},
+     "shortcuts.json", "Put a good copy in its place"),
+])
+def test_data_that_cannot_be_used_ends_with_one_plain_line(tmp_path: Path, files: dict, named: str, advice: str) -> None:
+    for name, content in {"scenes.json": SCENES, **files}.items():
+        (tmp_path / name).write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    env = {**os.environ, "DATA_DIR": str(tmp_path), "MATRIX_DATA_DIR": str(tmp_path), "UC_CONFIG_HOME": str(tmp_path),
+           "UC_ENABLED": "false", "MATRIX_HOST": "127.0.0.1", "PYTHONIOENCODING": "utf-8"}
+    done = subprocess.run([sys.executable, "-B", str(ROOT / "run.py")], env=env, cwd=ROOT, capture_output=True,
+                          text=True, encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL)
+    log = done.stdout + done.stderr
+    assert done.returncode == 1, log
+    assert "Traceback" not in log
+    assert [line for line in log.splitlines() if "ERROR" in line] == log.splitlines()[-1:]
+    assert str(tmp_path / named) in log.splitlines()[-1] and advice in log.splitlines()[-1]
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 def test_main_rejects_bad_configuration(monkeypatch: pytest.MonkeyPatch) -> None:

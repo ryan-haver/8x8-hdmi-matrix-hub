@@ -41,13 +41,19 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "cryptography>=42.0.0",
+    # tests/mcp
+    "mcp==2.3.0",
     # tools/validate (feature registry, evidence schema): docs/validation/README.md
     "pyyaml>=6.0",
     "jsonschema>=4.20",
 ]
 
+# The local MCP server for AI assistants: docs/clients/MCP.md
+mcp = ["mcp==2.3.0"]
+
 [project.scripts]
 orei-matrix-driver = "hub.cli:main"
+hdmi-hub-mcp = "hub.mcp:main"
 
 [project.urls]
 Homepage = "https://github.com/ryan-haver/8x8-hdmi-matrix-hub"

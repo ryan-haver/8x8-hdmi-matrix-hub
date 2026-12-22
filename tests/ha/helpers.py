@@ -78,6 +78,8 @@ class MockHub:
         self.api_keys: set[str] = set()
         #: 404 makes this a hub from before the access model (it has no such route).
         self.auth_status_code = 200
+        #: ``{path: (HTTP status, body)}`` of the multi-matrix API. By default a hub from before it.
+        self.multi_matrix: dict[str, tuple[int, dict[str, Any] | None]] = {"": (404, None)}
         self.register()
 
     def register(self) -> None:
@@ -91,6 +93,9 @@ class MockHub:
             else:
                 self.mock.get(_route(route), json=body, status=self.status_codes.get(route, 200))
         self.mock.get(_route(AUTH_ROUTE), side_effect=self._auth_status)
+        for path, (status, answer) in self.multi_matrix.items():
+            self.mock.get(_route(f"/api/multi-matrix{path}"), status=status,
+                          **({"text": "404: Not Found"} if answer is None else {"json": answer}))
         for path, kwargs in self.post_overrides.items():
             self.mock.post(_route(path), **kwargs)
         # Any other write endpoint succeeds.

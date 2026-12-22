@@ -1,1 +1,62 @@
 /* The scene and schedule sections of the "All matrices" page. */
+.mm-page [hidden] { display: none !important; }
+
+.mm-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1rem; }
+.mm-page h2 { font-size: 1.125rem; margin-bottom: 0.75rem; }
+.mm-title h2 { margin: 0; }
+.mm-page h2:focus { outline: none; } /* it only gets the focus so that a screen reader starts there */
+.mm-page h3 { font-size: 1rem; margin: 1rem 0 0.375rem; }
+.mm-card h3 { margin-top: 0; }
+.mm-card ul, .mm-preview ul, .mm-conflict ul, [data-result] ul { margin: 0.375rem 0; padding-left: 1.25rem; }
+.mm-card, .mm-page td, .mm-page li { overflow-wrap: anywhere; }
+.mm-card > p { margin-top: 0.25rem; }
+
+.mm-status { min-height: 1.5rem; margin-bottom: 0.75rem; color: var(--text-primary); }
+.mm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+
+/* The end of a run has its own headline. Then this line is only for the screen reader. */
+.mm-status:has(+ div .mm-headline) { position: absolute; width: 1px; height: 1px; min-height: 0; overflow: hidden; clip-path: inset(50%); }
+.mm-card .btn, .mm-step .btn { padding-inline: 0.625rem; }
+#mm-uses { margin-top: 1rem; }
+
+.mm-field { display: grid; gap: 0.25rem; max-width: 32rem; margin-bottom: 0.75rem; }
+.mm-field label { color: var(--text-secondary); font-size: 0.875rem; }
+.mm-field .select, .mm-field .input { min-width: 0; color-scheme: dark; }
+
+/* A narrow list box cuts the name of a way off, so there it is below as well. */
+@media (min-width: 40rem) { .mm-way { display: none; } }
+
+.mm-steps { list-style: none; padding: 0; }
+.mm-step, .mm-choices { max-width: 48rem; margin-bottom: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border-color); border-radius: 0.5rem; }
+.mm-step { background: var(--bg-secondary); }
+.mm-step legend, .mm-choices legend { padding: 0 0.375rem; font-weight: 600; }
+.mm-switch { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; }
+.mm-switch input { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.mm-switch label { flex: 1; padding: 0.5rem 0; }
+
+.mm-preview, #mm-run > * { max-width: 48rem; }
+.mm-preview table, .mm-history { width: 100%; border-collapse: collapse; }
+.mm-preview th, .mm-preview td, .mm-history th, .mm-history td {
+  padding: 0.375rem 0.75rem 0.375rem 0;
+  border-bottom: 1px solid var(--border-color);
+  font-weight: normal;
+  text-align: left;
+  vertical-align: top;
+}
+.mm-preview thead th, .mm-history thead th { color: var(--text-secondary); font-size: 0.8125rem; }
+#mm-draft-preview:not(:empty) { max-width: 50rem; margin: 1rem 0; padding: 1rem; border: 1px solid var(--accent); border-radius: 0.5rem; }
+
+.mm-plan { padding-left: 1.5rem; }
+.mm-plan li { margin-bottom: 0.375rem; }
+.mm-plan .mm-note { display: block; }
+.mm-badge { margin-left: 0.5rem; color: var(--text-secondary); }
+[data-state="confirmed"] .mm-badge, .mm-headline[data-done="true"] { color: var(--color-success); }
+[data-state="failed"] .mm-badge, [data-state="unknown"] .mm-badge, .mm-headline { color: var(--color-warning); }
+.mm-headline { font-size: 1.125rem; font-weight: 600; }
+
+.mm-conflict { max-width: 48rem; margin-bottom: 1rem; padding: 0.75rem 1rem; border-left: 4px solid var(--color-warning); background: var(--bg-secondary); }
+
+.mm-dialog { width: min(28rem, calc(100vw - 2rem)); margin: auto; padding: 1.25rem; border: 1px solid var(--border-color); border-radius: 0.5rem; background: var(--bg-secondary); color: var(--text-primary); }
+.mm-dialog::backdrop { background: var(--bg-base); opacity: 0.7; }
+
+#mm-message:not(:empty) { margin-top: 0.75rem; }

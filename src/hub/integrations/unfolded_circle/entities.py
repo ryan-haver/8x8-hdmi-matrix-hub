@@ -16,6 +16,8 @@ from ucapi.select import Select
 from ucapi.sensor import DeviceClasses as SensorDeviceClasses
 from ucapi.switch import Features as SwitchFeatures
 
+from hub.integrations.hub_client import SharedScenes
+
 # Standard UC command names (UC-12)
 STANDARD_CEC_COMMANDS: tuple[str, ...] = (
     "CURSOR_UP",
@@ -754,6 +756,67 @@ def _build_matrix_remote(
             "user_interface": {"pages": pages},
         },
     }
+
+
+#: IDs of the entities for shared scenes. No preset, profile or old scene has an entity that begins like this.
+SHARED_SCENE_BUTTON = "button.shared_scene_"
+SHARED_MATRIX_SENSOR = "sensor.shared_matrix_"
+SHARED_SCENE_COMMAND = "SHARED_SCENE_"
+
+_MATRIX_STATES = {
+    "ready": "Connected",
+    "connecting": "Connecting",
+    "offline": "Offline",
+    "not_connected": "Not connected",
+}
+
+
+def is_shared_entity(entity_id: str) -> bool:
+    """These depend on the matrices of the shared scenes, not on the hub's single matrix."""
+    return entity_id.startswith((SHARED_SCENE_BUTTON, SHARED_MATRIX_SENSOR))
+
+
+def build_shared_entities(shared: SharedScenes) -> list[dict[str, Any]]:
+    """A button for each shared scene, like a preset, and a sensor with the connection of each matrix."""
+    buttons = [
+        {
+            "entity_id": f"{SHARED_SCENE_BUTTON}{scene['id']}",
+            "entity_type": "button",
+            "name": {"en": scene["name"]},
+            "features": ["press"],
+            "attributes": {"state": "AVAILABLE"},
+        }
+        for scene in shared.scenes
+    ]
+    sensors = [
+        {
+            "entity_id": f"{SHARED_MATRIX_SENSOR}{matrix['id']}",
+            "entity_type": "sensor",
+            "name": {"en": f"{matrix['name']} connection"},
+            "features": [],
+            "device_class": "custom",
+            "attributes": {"state": "ON", "value": _MATRIX_STATES.get(str(matrix["state"]), "Unknown")},
+            "options": {"custom_unit": ""},
+        }
+        for matrix in shared.matrices
+    ]
+    return [*buttons, *sensors]
+
+
+def add_shared_commands(entities: list[dict[str, Any]], shared: SharedScenes) -> None:
+    """Commands and a page on ``remote.orei_matrix``, where the full entity set has the hub's other scenes."""
+    if not shared.scenes:
+        return
+    remote = next(entity for entity in entities if entity["entity_id"] == "remote.orei_matrix")
+    # The options share both lists with the entity.
+    remote["simple_commands"].extend(f"{SHARED_SCENE_COMMAND}{scene['id']}" for scene in shared.scenes)
+    remote["ui_pages"].append(
+        _grid_page(
+            "orei_matrix_shared_scenes",
+            "Shared scenes",
+            [(scene["name"], f"{SHARED_SCENE_COMMAND}{scene['id']}", "uc:magic") for scene in shared.scenes],
+        )
+    )
 
 
 def build_compatible_entities(snapshot: Any = None) -> list[dict[str, Any]]:

@@ -182,7 +182,10 @@ class MultiMatrix:
             self._folder.mkdir(parents=True, exist_ok=True)
             atomic_write_json(path, document)
         else:
-            document = json.loads(path.read_text(encoding="utf-8"))
+            document = _json_file(path)
+            if not (self._folder / "scene_journal.sqlite3").exists():
+                _LOG.warning("scene_journal.sqlite3 is missing beside %s, so blocked outputs and earlier runs are "
+                             "not known any more", path)
         if not isinstance(document, dict) or document.get("schema_version") != 1:
             raise DocumentError("installation", "is not a file of this version")
         return _read(document)
@@ -192,8 +195,13 @@ class MultiMatrix:
         path = self._folder / "logins.json"
         if not path.exists():
             return {}
-        saved = json.loads(path.read_text(encoding="utf-8")).get(str(self._saved.document["generation"]), {})
-        return {device_id: Login(**login) for device_id, login in saved.items()}
+        saved = _json_file(path)
+        try:
+            logins = saved[str(self._saved.document["generation"])]
+            return {device_id: Login(**login) for device_id, login in logins.items()}
+        except (AttributeError, KeyError, TypeError):  # its text could hold a password
+            raise DocumentError("logins.json", "does not belong to this installation.json. Put back a backup of the "
+                                               "whole folder, or delete logins.json and type the logins again") from None
 
     async def _write_logins(self, generations: Mapping[int, Mapping[str, Login]]) -> None:
         document = {str(generation): {name: vars(login) for name, login in logins.items()}
@@ -485,7 +493,7 @@ class MultiMatrix:
         scene_id = self._item("triggers", trigger_id)["trigger"]["scene_id"]
         if not self._saved.scenes[scene_id].device_ids <= self._saved.setup.principals[principal_id].device_ids:
             raise SceneRefusedError("policy_rejected", "the caller may not run this scene")
-        return _occurrence(await self._scheduler.deliver(trigger_id, event_id))
+        return _occurrence(await self._scheduler.deliver(trigger_id, event_id, principal_id))
 
     async def history(self, trigger_id: str, principal_id: str) -> list[dict[str, Any]]:
         """A client sees that a trigger ran, but the run itself only if it is its own."""
@@ -531,6 +539,13 @@ class MultiMatrix:
         saved = _read(document)
         await asyncio.to_thread(atomic_write_json, self._folder / "installation.json", document)
         self._saved = saved
+
+
+def _json_file(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:  # its text could hold a password
+        raise DocumentError(path.name, "is damaged: it is not valid JSON. Put back a backup of the whole folder") from None
 
 
 def _is_for(login: Login, link: Link) -> bool:

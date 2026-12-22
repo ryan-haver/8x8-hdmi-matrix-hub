@@ -20,7 +20,8 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from graphlib import CycleError, TopologicalSorter
 from typing import Any, TypeVar
 
@@ -44,6 +45,10 @@ from .scene_types import (
 _LOG = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+#: More than the time limits of a session allow for one command with its readings.
+LONGEST_STEP = timedelta(seconds=30)
+LONGEST_RUN = timedelta(days=7)
 
 
 class _CancelRequestedError(Exception):
@@ -241,7 +246,7 @@ class Executor:
         try:
             try:
                 await self._unless_cancelled(run, self._locks.acquire(run.run_id, run.plan))
-                await self._unless_cancelled(run, self._check_again(run.plan))
+                run.plan = await self._unless_cancelled(run, self._check_again(run.plan))
             except _CancelRequestedError:
                 for step in run.plan.steps:
                     await self._finish(run, step, "cancelled")
@@ -264,8 +269,11 @@ class Executor:
             self._locks.release(run.run_id)
             del self._runs[run.run_id]
 
-    async def _check_again(self, plan: ScenePlan) -> None:
-        """With the locks held: is this still the plan that was accepted, on outputs that nothing else can change?"""
+    async def _check_again(self, plan: ScenePlan) -> ScenePlan:
+        """With the locks held: is this still the plan that was accepted, on outputs that nothing else can change?
+
+        It then is valid for as long as the run may take from now on, whatever its turn and its waits took.
+        """
         try:
             if await self.fenced_outputs() & (plan.exclusive | plan.shared):
                 raise SceneRefusedError("policy_rejected", "an earlier send to an output of this scene may still land")
@@ -276,6 +284,7 @@ class Executor:
                 plan.shared,
             ):
                 raise SceneRefusedError("policy_rejected", "the devices changed and the scene now needs another plan")
+            return replace(plan, expires_at=fresh.expires_at + _longest(plan))
         except SceneRefusedError:
             raise
         except Exception as error:  # its text may hold an address, so it stays out of the receipt
@@ -382,6 +391,13 @@ class Executor:
             return task.result()
         finally:
             task.cancel()
+
+
+def _longest(plan: ScenePlan) -> timedelta:
+    """How long the run may take when every step is slow and none runs beside another."""
+    waits = sum(step.wait_ms for step in plan.steps)
+    seconds = waits / 1000 + LONGEST_STEP.total_seconds() * len(plan.steps)
+    return timedelta(seconds=min(seconds, LONGEST_RUN.total_seconds()))
 
 
 def _check_plan(plan: ScenePlan) -> None:

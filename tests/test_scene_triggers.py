@@ -108,7 +108,7 @@ class Runner:
         self.run_ids: dict[str, str] = {}
         self.leaves_open = False
 
-    async def run(self, scene_id: str, key: ReceiptKey) -> Receipt:
+    async def run(self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None) -> Receipt:
         self.keys.append(key)
         self.check(scene_id, key)
         if scene_id in self.gates:

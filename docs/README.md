@@ -64,6 +64,8 @@ needs:
 | [`DOCKER.md`](DOCKER.md)                                            | Anyone deploying with Docker   | `wp-g2-client-guides-doc-archive` (DOC-05) |
 | [`HOME_ASSISTANT.md`](HOME_ASSISTANT.md)                            | Home Assistant users           | `wp-g2-client-guides-doc-archive` (DOC-04) |
 | [`FLIC_SETUP.md`](FLIC_SETUP.md)                                    | Flic Hub owners                | `wp-g2-client-guides-doc-archive` |
+| [`clients/MCP.md`](clients/MCP.md) | Anyone who wants an AI assistant to use the hub | multi-matrix wave 2 |
+| [`production/LINUX_INSTALL.md`](production/LINUX_INSTALL.md) | Anyone with a Linux server: install, upgrade, go back, back up | multi-matrix wave 2 |
 | [`UNFOLDED_CIRCLE.md`](UNFOLDED_CIRCLE.md) | Remote 3 operators             | `wp-g2-client-guides-doc-archive` (UC-20) |
 | `SECURITY.md` (project root)                                        | Threat model, two-level access, always-on protections, vulnerability disclosure | `wp-f1-security-policy-doc` |
 
@@ -106,7 +108,7 @@ needs:
 | [`validation/README.md`](validation/README.md)                    | How the proof of function works here — what the levels (V0..V5) mean, how to add a scenario, how to add a client |
 | [`validation/VALIDATION_PLAN.md`](validation/VALIDATION_PLAN.md)  | The validation plan: principles, levels, release gates                                                      |
 | [`validation/LEDGER.md`](validation/LEDGER.md)                    | Generated row-by-row report: each feature's level, freshness, linked evidence and open findings            |
-| [`validation/features.yaml`](validation/features.yaml)            | The registry: every feature (272 today), its interfaces, recorded level, linked findings and scenarios — full path `docs/validation/features.yaml` |
+| [`validation/features.yaml`](validation/features.yaml)            | The registry: every feature (279 today), its interfaces, recorded level, linked findings and scenarios — full path `docs/validation/features.yaml` |
 | [`validation/findings_pending.yaml`](validation/findings_pending.yaml) | Findings discovered by validation that still need a register row in `REMEDIATION_PLAN.md` §4 — full path `docs/validation/findings_pending.yaml`            |
 | [`validation/evidence.schema.json`](validation/evidence.schema.json) | The JSON schema of an evidence record                                                                       |
 | [`validation/evidence/`](validation/evidence)                     | Committed evidence records (115 today); each is a JSON file plus an artifact folder of screenshots / device logs |

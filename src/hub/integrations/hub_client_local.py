@@ -12,8 +12,21 @@ import logging
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from typing import Any
+from uuid import uuid4
 
-from .hub_client import EventPublisher, HubClient, HubEvent, HubSnapshot, apply_status, port_map, project
+from .hub_client import (
+    EventPublisher,
+    HubClient,
+    HubEvent,
+    HubSnapshot,
+    SharedSceneRefusedError,
+    SharedSceneResult,
+    SharedScenes,
+    apply_status,
+    follow_shared_run,
+    port_map,
+    project,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -193,6 +206,53 @@ class HubClientLocal(EventPublisher, HubClient):
         result = await self._action_runner(kind, action_id, passcode=passcode)
         await self._refresh()
         return result
+
+    def _multi_matrix(self) -> Any:
+        """The hub's multi-matrix control, or None while it is off or did not start."""
+        service = getattr(getattr(self.provider, "runtime", None), "multi_matrix", None)
+        return service if service is not None and service.running else None
+
+    async def shared_scenes(self) -> SharedScenes | None:
+        """The shared scenes and their matrices; None when multi-matrix control is off."""
+        service = self._multi_matrix()
+        if service is None:
+            return None
+        return SharedScenes.read(service.scenes(), await service.devices(), service.setup())
+
+    async def run_shared_scene(
+        self, scene_id: str, *, limit: float, key: str | None = None, client_id: str | None = None
+    ) -> SharedSceneResult:
+        """Run a shared scene once and wait for its end.
+
+        ``key`` is only for a caller that repeats its own request. ``client_id`` is the ID of
+        the API key it came with; without one the hub itself asks, as the operator.
+        """
+        from hub.domain.scene_types import SceneRefusedError
+        from hub.persistence.scene_journal import SceneJournalError
+
+        service = self._multi_matrix()
+        key = key or uuid4().hex
+
+        async def start() -> dict[str, Any]:
+            if service is None:
+                raise SharedSceneRefusedError("not_available", "multi-matrix control is off or did not start")
+            try:
+                return await service.run(scene_id, service.principal_for(client_id), key, None)
+            except LookupError as error:
+                raise SharedSceneRefusedError("not_found", str(error)) from error
+            except SceneRefusedError as error:
+                raise SharedSceneRefusedError(error.outcome, error.detail) from error
+            except (SceneJournalError, OSError) as error:
+                raise SharedSceneRefusedError("storage", "the hub could not read or write its records") from error
+
+        async def look(run_id: str) -> dict[str, Any]:
+            try:
+                return await service.run_state(run_id, service.principal_for(client_id))
+            except (LookupError, SceneJournalError, OSError) as error:
+                raise SharedSceneRefusedError("storage", "the hub could not read its records") from error
+
+        # No answer can get lost here, and planning reads every matrix: one attempt with all the time.
+        return await follow_shared_run(start, look, limit=limit, interval=0.2, attempts=1)
 
     async def close(self) -> None:
         if self._unsubscribe is not None:

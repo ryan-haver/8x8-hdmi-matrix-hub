@@ -13,6 +13,8 @@ import ucapi
 from .entities import (
     CEC_COMMAND_ALIASES,
     OUTPUT_CEC_COMMAND_SET,
+    SHARED_SCENE_BUTTON,
+    SHARED_SCENE_COMMAND,
     is_item_pin_blocked,
     normalize_snapshot,
 )
@@ -26,10 +28,17 @@ STATUS_NOT_FOUND = int(ucapi.StatusCodes.NOT_FOUND)
 STATUS_SERVER_ERROR = int(ucapi.StatusCodes.SERVER_ERROR)
 STATUS_NOT_IMPLEMENTED = int(ucapi.StatusCodes.NOT_IMPLEMENTED)
 STATUS_SERVICE_UNAVAILABLE = int(ucapi.StatusCodes.SERVICE_UNAVAILABLE)
+STATUS_UNAUTHORIZED = int(ucapi.StatusCodes.UNAUTHORIZED)
+STATUS_CONFLICT = int(ucapi.StatusCodes.CONFLICT)
+STATUS_TIMEOUT = int(ucapi.StatusCodes.TIMEOUT)
 
 MAX_CMD_REPEAT = 20
 MAX_CMD_DELAY_MS = 5000
 DEFAULT_CMD_DELAY_MS = 0
+
+#: How long a press waits for the end of a shared scene. The scripted Remote (tools/uc_remote_sim.py)
+#: gives up after 10 seconds.
+SHARED_SCENE_LIMIT = 8.0
 
 
 def _to_status_code(code: int) -> ucapi.StatusCodes:
@@ -177,6 +186,11 @@ class UCCommandDispatcher:
                 else getattr(entity_id, "id", "")
             )
         try:
+            if entity_id.startswith(SHARED_SCENE_BUTTON):  # does not need the hub's single matrix
+                if cmd_id != "push":
+                    return _to_status_code(STATUS_NOT_IMPLEMENTED)
+                return _to_status_code(await self._run_shared_scene(entity_id.removeprefix(SHARED_SCENE_BUTTON)))
+
             if not self._is_available():
                 return _to_status_code(STATUS_SERVICE_UNAVAILABLE)
 
@@ -438,6 +452,10 @@ class UCCommandDispatcher:
                 return None
             return ("scene", item_id)
 
+        if upper.startswith(SHARED_SCENE_COMMAND):
+            item_id = token[len(SHARED_SCENE_COMMAND) :].strip()
+            return ("shared_scene", item_id) if item_id else None
+
         if upper.startswith("SHORTCUT_"):
             item_id = token[len("SHORTCUT_") :].strip()
             return ("shortcut", item_id) if item_id else None
@@ -480,7 +498,11 @@ class UCCommandDispatcher:
                 diff = self.projector.apply_event("routing", {"input": int(target), "output": None})
                 self._emit_diff(diff)
             else:
-                code = await self._call_run_action_status(kind, str(target))
+                code = await (
+                    self._run_shared_scene(str(target))
+                    if kind == "shared_scene"
+                    else self._call_run_action_status(kind, str(target))
+                )
                 if code != STATUS_OK:
                     return code
 
@@ -489,6 +511,20 @@ class UCCommandDispatcher:
     # ------------------------------------------------------------------
     # HubClient call adapters
     # ------------------------------------------------------------------
+
+    async def _run_shared_scene(self, scene_id: str) -> int:
+        """One press, one run. The Remote shows only the status, so each kind of end has its own; the log says more."""
+        ended = await self.hub_client.run_shared_scene(scene_id, limit=SHARED_SCENE_LIMIT)
+        if ended.result == "confirmed":
+            return STATUS_OK
+        _LOG.warning("Shared scene %s: %s. %s", scene_id, ended.result, ended.message)
+        if ended.result == "refused":
+            return {
+                "not_found": STATUS_NOT_FOUND,
+                "unauthorized": STATUS_UNAUTHORIZED,
+                "not_available": STATUS_SERVICE_UNAVAILABLE,
+            }.get(ended.code, STATUS_CONFLICT)
+        return STATUS_SERVER_ERROR if ended.result == "failed" else STATUS_TIMEOUT
 
     @staticmethod
     def _interpret_result(out: Any) -> int:

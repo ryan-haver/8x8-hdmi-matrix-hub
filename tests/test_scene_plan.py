@@ -998,6 +998,24 @@ def test_a_command_under_way_near_a_protected_picture():
     assert home.refusal(beside, under_way=[behind]) == ("policy_rejected", "capture-a/in4")
 
 
+def test_a_command_under_way_that_keeps_the_protected_picture_holds_up_nothing():
+    """A splitter gives one picture to two inputs of bk-a and, through the multiviewer, to bk-b."""
+    protected = Policy(protected_inputs=ports("monitor-a/in3"))
+    home = Home("boxes", protected).do(
+        route("bk-a/in1", "bk-a/out3"), single("mv-a/in1", "mv-a/out1"), route("bk-b/in2", "bk-b/out2")
+    )
+    step, coming = route("bk-a/in2", "bk-a/out3"), route("bk-b/in3", "bk-b/out2")
+    assert home.refusal(step, under_way=[coming]) == ("policy_rejected", "monitor-a/in3")
+    home.topology = replace(home.topology, connections=tuple(
+        replace(cable, source=port("split-a/out3")) if cable.destination == port("bk-a/in2") else cable
+        for cable in home.topology.connections
+    ))
+    assert commands(home.plan(step, under_way=[coming])) == [step]
+    assert commands(home.plan(coming, under_way=[step])) == [coming]
+    away = route("bk-b/in4", "bk-b/out2")
+    assert home.refusal(step, under_way=[away]) == ("policy_rejected", "monitor-a/in3")
+
+
 def test_an_unknown_tile_that_no_step_is_near_does_not_count_as_exposed():
     """The capture input shows a quad. The scene hides console-1 on one tile, and another tile is unknown."""
     home = Home(policy=PRIVATE).do(

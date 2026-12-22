@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from graphlib import CycleError, TopologicalSorter
-from itertools import pairwise
+from itertools import combinations, pairwise
 from typing import Literal, NoReturn
 
 from .scene_permissions import Authority, PermissionRequest, Principal, check_scene_permission
@@ -47,6 +47,8 @@ MAX_ACTIONS = 500
 MAX_CABLES_FOLLOWED = 10_000
 #: Steps that can change what a watched sink shows. Every combination of them is looked at: 2^12 = 4096.
 MAX_WATCHED_STEPS = 12
+#: Commands of other scenes on the way to one protected picture. Every combination of them may have arrived.
+MAX_ON_THE_WAY = 4
 
 _ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
@@ -131,6 +133,12 @@ def plan_scene(
         exclusive=frozenset(changes),
         shared=frozenset(used_outputs - changes.keys()),
     )
+
+
+def switched_devices(scene_id: str, topology: Topology, scenes: Iterable[Scene]) -> frozenset[str]:
+    """The devices that the scene really gives a command to, which can be fewer than it names. Refused as in a plan."""
+    actions = _expand(_Wiring(topology), _resolve(scene_id, topology.installation_id, scenes), scene_id)
+    return frozenset(action.device_id for action in actions if not isinstance(action, Wait))
 
 
 def request_basis(
@@ -536,7 +544,7 @@ def _add_safe_order(
     steps = [i for i, action in enumerate(actions) if not isinstance(action, Wait) and action.output in touched]
     if len(steps) > MAX_WATCHED_STEPS:
         detail = f"more than {MAX_WATCHED_STEPS} steps can change a protected or private picture"
-        _refuse("policy_rejected", detail, (captures + protected)[0])
+        _refuse("policy_rejected", detail, [*captures, *protected][0])
     outputs = [action.output for action in (actions[i] for i in steps) if not isinstance(action, Wait)]
 
     @cache
@@ -547,8 +555,8 @@ def _add_safe_order(
             states = ({**state, **new} for state in (settled, *arrived))
             if policy.private_sources & wiring.upstream([wiring.feed[sink]], *states):
                 return "a private picture reaches a capture input", sink
-        for sink in protected:
-            if not wiring.same_picture(sink, before, {**before, **new}):
+        for sink, arrivals in protected.items():
+            if not all(wiring.same_picture(sink, before, {**before, **arrival, **new}) for arrival in arrivals):
                 return "a protected picture changes", sink
         return None
 
@@ -567,7 +575,7 @@ def _add_safe_order(
     else:
         order = _safe_order(needs, first, harmed)
         if not order:
-            _refuse("policy_rejected", "no order of the steps keeps this sink safe", (captures + protected)[0])
+            _refuse("policy_rejected", "no order of the steps keeps this sink safe", [*captures, *protected][0])
         for one, other in _needed_pairs(needs, order, harmed):
             after[steps[other]].add(steps[one])
     if exposed:
@@ -595,11 +603,14 @@ def _watched_sinks(
     settled: State,
     pending: list[tuple[PortRef, View]],
     changes: State,
-) -> tuple[list[PortRef], list[PortRef], set[PortRef]]:
-    """The capture and the protected inputs that need a check, and the changed outputs that can reach them."""
+) -> tuple[list[PortRef], dict[PortRef, list[State]], set[PortRef]]:
+    """The capture and the protected inputs that need a check, and the changed outputs that can reach them.
+
+    A protected input comes with every set of commands under way that may have arrived when a step is done.
+    """
     changed = {output for output, view in changes.items() if before.get(output) != view}
     captures: list[PortRef] = []
-    protected: list[PortRef] = []
+    protected: dict[PortRef, list[State]] = {}
     touched: set[PortRef] = set()
     for sink in sorted(policy.capture_inputs & wiring.feed.keys()):
         arrived = [{**settled, output: view} for output, view in pending]
@@ -611,9 +622,12 @@ def _watched_sinks(
         arrived = [{**before, output: view} for output, view in pending]
         possible = wiring.upstream([wiring.feed[sink]], before, {**before, **changes}, *arrived)
         if possible & changed:
-            if possible & {output for output, _ in pending} - changes.keys():
-                _refuse("policy_rejected", "another scene is changing a switch on the way to this picture", sink)
-            protected.append(sink)
+            on_the_way = [(output, view) for output, view in pending if output in possible - changes.keys()]
+            if len(on_the_way) > MAX_ON_THE_WAY:
+                _refuse("policy_rejected", "other scenes are changing the switches on the way to this picture", sink)
+            protected[sink] = [
+                dict(some) for count in range(len(on_the_way) + 1) for some in combinations(on_the_way, count)
+            ]
             touched |= possible & changed
     return captures, protected, touched
 

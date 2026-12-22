@@ -8,6 +8,9 @@ WebSocket port 9095); Flic is enabled by default and HA discovery is optional
 and disabled by default. The shared runtime resolves settings through
 `hub.cli`; see [`CONFIGURATION.md`](CONFIGURATION.md).
 
+For a plain Linux server, [`production/LINUX_INSTALL.md`](production/LINUX_INSTALL.md) is a
+recipe from installing to going back, with the published image.
+
 ## Quick start (Docker Compose)
 
 ```bash
@@ -29,6 +32,7 @@ MATRIX_HOST=192.168.1.50      # the matrix's IP address
 MATRIX_DATA_DIR=./data        # host folder for persistent data (default ./data)
 HUB_PORT=8080                 # host port of the web UI / REST API (default 8080)
 LOG_LEVEL=INFO
+MULTI_MATRIX_ENABLED=true     # control several matrices (default false)
 HUB_HOST_IP=192.168.1.20      # this machine's LAN IP; only needed for the Remote 3 files below
 ```
 
@@ -147,6 +151,7 @@ logs their use. Compose-only variables
 | `CONTROL_PIN` | | unset | Optional second PIN that unlocks control-level access only (Flic, kiosk "remembered device", REST `?key=`) |
 | `ALLOWED_HOSTS` | | unset | Comma-separated Host header values accepted in addition to IPs and `localhost` |
 | `CORS_ALLOWED_ORIGINS` | | unset | Comma-separated allowed origins, or `*`. Same-origin is always allowed |
+| `MULTI_MATRIX_ENABLED` | | `false` | `true` turns on the control of several matrices ([`api/MULTI_MATRIX_API_V1.md`](api/MULTI_MATRIX_API_V1.md)) |
 | `UC_ENABLED` | | `false` | `true` starts the Remote 3 integration; otherwise `ucapi` is not imported and 9095 stays closed |
 | `UC_INTEGRATION_HTTP_PORT` | `UC_PORT` | `9095` (driver.json) | Integration WebSocket port |
 | `UC_INTEGRATION_INTERFACE` | | all interfaces | Bind address, also the address mDNS announces: set it to the LAN IP |
@@ -195,14 +200,18 @@ may be set separately: Remote config uses `UC_CONFIG_HOME`; data stores use
 | `profiles.json`, `cec_macros.json`, `scenes.json` | Profiles, CEC macros, legacy scenes |
 | `config_state.json`, `driver.lock` | Remote config home: matrix address, names and address-bound login from setup; single-instance lock |
 | `security.json` | Admin / control PIN hashes, persistent "remembered device" tokens and named API key hashes (`src/rest_api/security.py`) |
+| `multi_matrix/` | Several matrices: `installation.json`, `logins.json` (passwords in clear text), `scene_journal.sqlite3`, `occurrences.sqlite3`. Back up all four together while the hub is stopped |
 | `flic_buttons.json` | Registered Flic buttons (`src/hub/integrations/flic/__init__.py:FlicButtonRegistry`) |
 
 The container runs as UID/GID 1000 (build-time `--build-arg APP_UID=… APP_GID=…`
 to change it). A host folder must be writable by that user: `sudo chown -R
 1000:1000 ./data`. If it is not, the hub stops at start-up with a message naming
-the folder and the chown command. When Docker creates a missing bind-mount folder
+the folder and the chown command, or saying that the disk is read-only. When Docker creates a missing bind-mount folder
 it belongs to root, so create it first. Docker Desktop (Windows, macOS) does not
 need this. A named volume (`-v hub-data:/data`) also works without it.
+
+The control of several matrices needs a file system with hard links, so not FAT or exFAT. Without
+them it stays off and the log says `Multi-matrix control did not start`; the rest of the hub works.
 
 Check what the running hub uses:
 
@@ -320,3 +329,7 @@ docker compose up -d
 and the image health check, web UI and kiosk, `/api/status` against the BK-808
 simulator in a container, port 9095 only with UC, `ucapi` not imported without
 UC, non-root user, data kept across a restart, clean stop, and each compose file.
+
+`python tools/linux_install_check.py` checks what happens to the data and to several matrices: stop and kill
+during a scene, backup and restore, upgrade from the published image and back, and a data folder that is
+full, read-only or damaged. It prints one line per check; run it before a release.

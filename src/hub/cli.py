@@ -35,6 +35,7 @@ Both UC modes use one asynchronous runtime and the same matrix owner.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import os
@@ -46,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from hub.persistence import MigrationError
 from hub.runtime_paths import SOURCE_ROOT, driver_metadata_path
 
 PROJECT_ROOT = SOURCE_ROOT
@@ -213,9 +215,18 @@ def check_writable(directory: Path) -> None:
     except OSError as exc:
         uid = os.getuid() if hasattr(os, "getuid") else "?"
         gid = os.getgid() if hasattr(os, "getgid") else "?"
+        if exc.errno == errno.EROFS:
+            # Changing the owner cannot help: nobody can write there.
+            advice = (
+                "It is mounted read-only. Remove :ro or read_only from this volume, or mount the disk "
+                "read-write again; a disk with errors is switched to read-only, so check it first"
+            )
+        else:
+            advice = (
+                f"On the host: sudo chown -R {uid}:{gid} <your data folder> (docs/DOCKER.md, Persistent storage)"
+            )
         raise ConfigError(
-            f"data directory {directory} is not writable by uid {uid} gid {gid} ({exc.strerror or exc}). "
-            f"On the host: sudo chown -R {uid}:{gid} <your data folder> (docs/DOCKER.md, Persistent storage)"
+            f"data directory {directory} is not writable by uid {uid} gid {gid} ({exc.strerror or exc}). {advice}"
         ) from None
 
 
@@ -390,6 +401,9 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as exc:
         _LOG.error("Configuration error: %s", exc)
         return 2
+    except MigrationError as exc:
+        _LOG.error("The stored data cannot be used: %s. Nothing was deleted. %s", exc, exc.advice)
+        return 1
     except KeyboardInterrupt:
         pass
     return 0

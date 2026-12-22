@@ -5,13 +5,18 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from hub.integrations.hub_client import SharedScenes
+
 from .entities import (
+    add_shared_commands,
     build_compatible_entities,
     build_entities,
+    build_shared_entities,
     extract_favorite_preset_numbers,
     extract_input_names,
     extract_output_names,
     extract_presets,
+    is_shared_entity,
     normalize_snapshot,
 )
 
@@ -103,6 +108,8 @@ class EntityStateProjector:
             "shortcuts": [],
         }
         self.routed_inputs: dict[int, int] = {}
+        #: None while the hub has no shared scenes.
+        self.shared: SharedScenes | None = None
 
         # Tracked CEC / matrix power states: ("input"|"output"|"matrix", port) -> "UNKNOWN"|"ON"|"OFF"
         self._power_states: dict[tuple[str, int], str] = {}
@@ -131,12 +138,30 @@ class EntityStateProjector:
         for k, v in self.catalog.items():
             snap.setdefault(k, list(v))
         if self.compatible:
-            return build_compatible_entities(snap)
-        return build_entities(
-            snap,
-            include_select=self.include_select,
-            include_legacy_sensors=self.include_legacy_sensors,
-        )
+            entities = build_compatible_entities(snap)
+        else:
+            entities = build_entities(
+                snap,
+                include_select=self.include_select,
+                include_legacy_sensors=self.include_legacy_sensors,
+            )
+            if self.shared:
+                add_shared_commands(entities, self.shared)
+        return entities + build_shared_entities(self.shared) if self.shared else entities
+
+    def set_shared(self, shared: SharedScenes | None) -> None:
+        """Take over the shared scenes and matrix states. The next diff carries what changed."""
+        self.shared = shared
+        now = {desc["entity_id"]: desc["attributes"] for desc in build_shared_entities(shared)} if shared else {}
+        for eid in [eid for eid in self.truth if is_shared_entity(eid) and eid not in now]:
+            self.available_entities.pop(eid, None)
+            if eid in self.configured_entities:  # the Remote still shows it
+                self.truth[eid]["state"] = "UNAVAILABLE"
+            else:
+                for known in (self.truth, self.last_pushed, self.entity_names):
+                    known.pop(eid, None)
+        for eid, attributes in now.items():
+            self.truth.setdefault(eid, {}).update(attributes)
 
     def _seed_defaults(self) -> None:
         """Initialize available entities with safe default states (`UNKNOWN` power, no fabricated values)."""
@@ -237,7 +262,7 @@ class EntityStateProjector:
     def projected_attributes(self, entity_id: str) -> dict[str, Any]:
         """Return the current projected attributes for `entity_id`."""
         attrs = dict(self.truth.get(entity_id, {}))
-        if not self.connected:
+        if not self.connected and not is_shared_entity(entity_id):
             attrs["state"] = "UNAVAILABLE"
         return attrs
 

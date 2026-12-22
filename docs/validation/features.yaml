@@ -4958,6 +4958,19 @@ features:
   evidence: []
   findings: []
   scenarios: []
+- id: F-API-043
+  area: api
+  title: Local MCP server for AI assistants
+  claim: docs/clients/MCP.md
+  interfaces:
+    env: [HUB_URL, HUB_API_KEY]
+    docs: [docs/clients/MCP.md]
+  target: V3
+  current: V2
+  basis: 'tests/mcp starts the server as a process and talks to a hub with three simulated matrices. No real AI client. Simulators only, no real matrix.'
+  evidence: []
+  findings: []
+  scenarios: []
 - id: F-DOM-001
   area: domain
   title: Create, edit and delete profiles
@@ -6661,7 +6674,43 @@ features:
     ui: ['All matrices page']
   target: V3
   current: V2
-  basis: 'tests/e2e/multi-matrix/devices.spec.ts reads three simulated matrices in a browser; it changes nothing on them yet.'
+  basis: 'tests/e2e/multi-matrix/devices.spec.ts shows three simulated matrices in a browser, also a lost one, and allows a blocked output again.'
+  evidence: []
+  findings: []
+  scenarios: []
+- id: F-UI-038
+  area: ui
+  title: Set up matrices, devices, cables, rules and limits of API keys
+  claim: docs/api/MULTI_MATRIX_API_V1.md
+  interfaces:
+    ui: ['All matrices page, Setup']
+  target: V3
+  current: V2
+  basis: 'tests/e2e/multi-matrix/setup.spec.ts drives the screen in a browser. Simulators only, no real matrix.'
+  evidence: []
+  findings: []
+  scenarios: []
+- id: F-UI-039
+  area: ui
+  title: Make, preview and run scenes across several matrices
+  claim: docs/api/MULTI_MATRIX_API_V1.md
+  interfaces:
+    ui: ['All matrices page, Scenes']
+  target: V3
+  current: V2
+  basis: 'tests/e2e/multi-matrix/scenes.spec.ts drives the screen in a browser. Simulators only, no real matrix.'
+  evidence: []
+  findings: []
+  scenarios: []
+- id: F-UI-040
+  area: ui
+  title: Buttons and schedules for shared scenes, with their history
+  claim: docs/api/MULTI_MATRIX_API_V1.md
+  interfaces:
+    ui: ['All matrices page, Buttons and schedules']
+  target: V3
+  current: V2
+  basis: 'tests/e2e/multi-matrix/schedules.spec.ts drives the screen in a browser. Simulators only, no real matrix.'
   evidence: []
   findings: []
   scenarios: []
@@ -7070,6 +7119,18 @@ features:
   evidence: []
   findings: [UC-19]
   scenarios: []
+- id: F-UC-018
+  area: uc
+  title: Shared scenes and the state of each matrix on the Remote
+  claim: docs/UNFOLDED_CIRCLE.md
+  interfaces:
+    uc: ['button.shared_scene_<id>', 'sensor.shared_matrix_<id>']
+  target: V4
+  current: V2
+  basis: 'tests/uc/test_shared_scenes.py and tests/test_shared_scene_clients.py. No real Remote. Simulators only, no real matrix.'
+  evidence: []
+  findings: []
+  scenarios: []
 - id: F-HA-001
   area: ha
   title: Add the hub in Home Assistant (config flow)
@@ -7312,6 +7373,18 @@ features:
   - docs/validation/evidence/F-HA-011/2026-10-04-V3-7dbc4dc7-ha.service_switch_input-ha.json
   findings: []
   scenarios: [ha.service_recall_preset, ha.service_switch_input]
+- id: F-HA-019
+  area: ha
+  title: Shared scenes and the state of each matrix in Home Assistant
+  claim: docs/HOME_ASSISTANT.md
+  interfaces:
+    ha: ['button for each shared scene', 'connectivity sensor for each matrix']
+  target: V4
+  current: V2
+  basis: 'tests/ha/test_shared_scenes.py. No real Home Assistant installation. Simulators only, no real matrix.'
+  evidence: []
+  findings: []
+  scenarios: []
 - id: F-FLIC-001
   area: flic
   title: Button click recalls a preset
@@ -7433,6 +7506,18 @@ features:
   evidence: []
   findings: [SEC-08]
   scenarios: ["flic.preset", "flic.power_off", "flic.power_on", "flic.source_power", "flic.display_volume", "flic.profile", "flic.profile_pin_refused", "flic.all_outputs", "flic.cycle_next", "flic.cec_output_navigation_refused", "flic.sdk_single", "flic.sdk_double", "flic.sdk_hold", "flic.sdk_startup_and_click", "flic.sdk_duo_left", "flic.sdk_duo_right"]
+- id: F-FLIC-011
+  area: flic
+  title: Run a shared scene from a Flic button
+  claim: docs/FLIC_SETUP.md
+  interfaces:
+    rest: [GET /api/integrations/flic/shared-scenes, 'POST /api/integrations/flic/shared-scenes/{scene_id}/run']
+  target: V4
+  current: V2
+  basis: 'tests/test_shared_scene_clients.py. No real Flic Hub. Simulators only, no real matrix.'
+  evidence: []
+  findings: []
+  scenarios: []
 - id: F-OPS-001
   area: ops
   title: Run the hub from the Docker image

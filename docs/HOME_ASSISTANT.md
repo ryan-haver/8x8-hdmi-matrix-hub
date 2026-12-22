@@ -715,9 +715,31 @@ curl http://192.168.1.145:8080/api/auth/status
 | `button` Reboot | Restarts the matrix (admin route) |
 | `binary_sensor` Input N signal | On while the source on input N sends video |
 | `binary_sensor` Output N display | On while a display is connected to output N |
+| `button` *name of the scene* | Runs a shared scene, which can span several matrices |
+| `binary_sensor` *name of the matrix* connection | On while the hub is connected to that matrix of the shared scenes |
 
 Entities become unavailable (not "off") when the hub or the matrix cannot be read.
 Renaming an input, output or preset on the hub renames the entities after the next poll.
+
+#### Shared scenes
+
+The last two entities exist only while multi-matrix control is on in the hub
+(`MULTI_MATRIX_ENABLED=true`). A new, renamed or deleted scene shows after the next
+poll. A hub that was off is asked again after it restarted or could not be reached;
+to see the scenes at once, reload the integration.
+
+A press waits up to 30 seconds for the end of the scene and succeeds only when every
+step is confirmed. Otherwise Home Assistant shows one of three errors:
+
+- **The hub did not start the scene**: nothing was changed. The message says why, for
+  example a deleted scene, a missing API key, or an API key that may not use one of
+  the matrices.
+- **The scene was not done completely**: the message names the steps. What was done
+  before stays.
+- **Nobody can tell whether the scene is done**: look at the hub's page for all
+  matrices before you start it again.
+
+All entities, also these, are unavailable while the hub's single matrix cannot be read.
 
 ### Services
 

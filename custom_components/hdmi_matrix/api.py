@@ -10,11 +10,15 @@ success.
 
 from __future__ import annotations
 
+import asyncio
+from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
+from uuid import uuid4
 
 import aiohttp
 
-from .const import REQUEST_TIMEOUT
+from .const import REQUEST_TIMEOUT, SHARED_SCENE_ATTEMPTS, SHARED_SCENE_INTERVAL, SHARED_SCENE_LIMIT
 
 
 class HubError(Exception):
@@ -28,11 +32,33 @@ class HubConnectionError(HubError):
 class HubResponseError(HubError):
     """The hub answered with an error (non-2xx or ``success: false``)."""
 
-    def __init__(self, path: str, status: int, error: str | None) -> None:
+    def __init__(self, path: str, status: int, error: str | None, code: str | None = None) -> None:
         self.path = path
         self.status = status
+        self.code = code
         self.error = error or f"HTTP {status}"
         super().__init__(f"{path}: {self.error} (HTTP {status})")
+
+
+class SharedSceneError(HubError):
+    """A shared scene did not end well: ``result`` is ``refused``, ``failed`` or ``unknown``."""
+
+    def __init__(self, result: str, reason: str) -> None:
+        self.result = result
+        self.reason = reason
+        super().__init__(f"{result}: {reason}")
+
+
+@dataclass(frozen=True)
+class SharedScenes:
+    """The hub's scenes for several matrices, and the connection of each matrix, by ID."""
+
+    #: ``{scene_id: name}``
+    scenes: dict[str, str]
+    #: ``{device_id: name}``
+    matrices: dict[str, str]
+    #: ``{device_id: state}``, empty when it could not be read.
+    states: dict[str, str]
 
 
 def _validate_auth_status(auth: Any) -> dict[str, Any]:
@@ -64,6 +90,8 @@ class HubClient:
         url_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
         self.base_url = f"http://{url_host}:{port}"
         self._timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT)
+        #: Whether the hub has shared scenes; None until it was asked.
+        self._has_shared_scenes: bool | None = None
 
     async def _request(
         self, method: str, path: str, payload: dict[str, Any] | None = None, *, envelope: bool = True
@@ -86,6 +114,7 @@ class HubClient:
                     body = None
                 status = resp.status
         except (TimeoutError, aiohttp.ClientError) as err:
+            self._has_shared_scenes = None  # the hub may come back with another setting or version
             raise HubConnectionError(f"{method} {path}: {err or type(err).__name__}") from err
         if not isinstance(body, dict):
             raise HubResponseError(path, status, "the hub sent no JSON answer")
@@ -94,7 +123,7 @@ class HubClient:
                 raise HubResponseError(path, status, body.get("error"))
             return body
         if not 200 <= status < 300 or body.get("success") is not True:
-            raise HubResponseError(path, status, body.get("error"))
+            raise HubResponseError(path, status, body.get("error"), body.get("code"))
         return body.get("data")
 
     async def get(self, path: str) -> Any:
@@ -146,7 +175,73 @@ class HubClient:
         auth = _validate_auth_status(await self.auth_status())
         return (not auth["control_pin_set"]) or auth["session_level"] in ("control", "admin")
 
+    async def shared_scenes(self) -> SharedScenes | None:
+        """The scenes for several matrices; None when the hub has none, now or in this version.
+
+        A hub without them is asked once, and again only after it could not be reached.
+        """
+        prefix = "/api/multi-matrix"
+        if self._has_shared_scenes is None:
+            try:
+                self._has_shared_scenes = (await self.get(prefix)).get("running") is True
+            except HubResponseError as err:
+                if err.status != 404:
+                    raise
+                self._has_shared_scenes = False  # an older hub has no such address
+        if not self._has_shared_scenes:
+            return None
+        try:
+            scenes, devices, setup = [await self.get(prefix + path) for path in ("/scenes", "/devices", "/setup")]
+        except HubResponseError as err:
+            if err.code == "not_available":
+                self._has_shared_scenes = None
+            raise
+        names = {device["device_id"]: device["name"] for device in setup["setup"]["devices"]}
+        return SharedScenes(
+            scenes={item["scene"]["scene_id"]: item["scene"]["name"] for item in scenes},
+            matrices={item["device_id"]: names.get(item["device_id"], item["device_id"]) for item in devices},
+            states={item["device_id"]: item["state"] for item in devices},
+        )
+
     # ------------------------------------------------------------ writes
+
+    async def run_shared_scene(self, scene_id: str) -> None:
+        """Run a shared scene once and wait for its end; anything but success raises :class:`SharedSceneError`.
+
+        The component ships on its own, so this repeats the rules of ``follow_shared_run`` in the hub's
+        ``hub_client.py``. ``tests/test_shared_scene_clients.py`` checks both against one hub.
+        """
+        loop = asyncio.get_running_loop()
+        end = loop.time() + SHARED_SCENE_LIMIT
+        start = f"/api/multi-matrix/scenes/{quote(scene_id, safe='')}/run"
+        body = {"idempotency_key": uuid4().hex}
+        run: dict[str, Any] | None = None
+        lost = 0
+        while True:
+            try:
+                async with asyncio.timeout_at(end):
+                    run = await (self.post(start, body) if run is None else self.get(f"/api/multi-matrix/runs/{run['run_id']}"))
+            except (TimeoutError, HubConnectionError):
+                lost += run is None
+            except HubResponseError as err:
+                if run is None and (err.status < 400 or (err.status >= 500 and err.code is None)):
+                    lost += 1  # not an answer of the scene API: the start may have worked
+                elif run is None and lost:
+                    raise SharedSceneError(
+                        "unknown", f"the hub's first answer was lost, and then it said: {err.error}"
+                    ) from err
+                elif run is None:
+                    missing_key = "the hub wants an API key that may send commands; enter one in the settings of this integration"
+                    raise SharedSceneError("refused", missing_key if err.status in (401, 403) else err.error) from err
+            if run is not None and run["finished"]:
+                return _check_run(run)
+            if run is None and (lost >= SHARED_SCENE_ATTEMPTS or loop.time() + SHARED_SCENE_INTERVAL >= end):
+                raise SharedSceneError("unknown", "the hub did not answer, so the scene may or may not have started")
+            if loop.time() + SHARED_SCENE_INTERVAL >= end:
+                raise SharedSceneError(
+                    "unknown", f"the scene was not over after {SHARED_SCENE_LIMIT} seconds and may still be running"
+                )
+            await asyncio.sleep(SHARED_SCENE_INTERVAL)
 
     async def route(self, output: int, input_num: int) -> None:
         await self.post(f"/api/output/{output}/source", {"input": input_num})
@@ -168,3 +263,20 @@ class HubClient:
 
     async def send_cec(self, port_type: str, port: int, command: str) -> None:
         await self.post(f"/api/cec/{port_type}/{port}/{command}")
+
+
+def _check_run(run: dict[str, Any]) -> None:
+    """Only a run whose every step is confirmed is done."""
+    steps = [step for step in run["steps"] if step["state"] != "confirmed"]
+    if not steps:
+        return
+    named = [
+        f"{step['step_id']} {step['state']}" + (f" ({why})" if (why := step["detail"] or step["outcome"]) else "")
+        for step in steps
+    ]
+    more = f" and {len(named) - 5} more" if len(named) > 5 else ""
+    failed = all(step["state"] in ("failed", "skipped", "cancelled") for step in steps)
+    raise SharedSceneError(
+        "failed" if failed else "unknown",
+        f"{len(steps)} of {len(run['steps'])} steps are not confirmed: {', '.join(named[:5])}{more}",
+    )

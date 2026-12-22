@@ -104,7 +104,7 @@ async def serve(port: int, empty: bool, folder: Path) -> None:
     forget_real_matrix()
     environ = {
         **os.environ,
-        "API_PORT": str(port), "API_HOST": "127.0.0.1", "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
+        "API_PORT": str(port), "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
         "MATRIX_HOST": "127.0.0.1", "MATRIX_PORT": str(simulators[0].https_port),
         "OREI_TELNET_PORT": str(simulators[0].telnet_port), "MULTI_MATRIX_ENABLED": "true",
         # Every browser test sends an address of its own and so has a request limit of its own.

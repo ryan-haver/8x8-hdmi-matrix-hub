@@ -10,6 +10,7 @@ import logging
 import os
 from collections import deque
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,8 @@ _LOG = logging.getLogger("uc.bridge")
 DEFAULT_DRIVER_JSON_PATH = Path(__file__).resolve().parents[4] / "driver.json"
 MAX_DIAGNOSTIC_UPDATES = 100
 CLEANUP_TIMEOUT = 2.0
+#: There are no live events for shared scenes, so they are read again this often (seconds).
+SHARED_REFRESH = 5.0
 
 
 def _ensure_sensitive_keys() -> None:
@@ -99,6 +102,7 @@ class UCBridge:
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._stop_task: asyncio.Task[None] | None = None
         self._runtime_name_baseline: Any = None
+        self._shared_task: asyncio.Task[Any] | None = None
 
     def _persistence_runtime(self) -> Any:
         owner = getattr(self._reconfigure_hook, "__self__", None)
@@ -426,7 +430,35 @@ class UCBridge:
                 snap["input_names"] = dict(self.migrated_config["input_names"])
             if not snap.get("output_names") and self.migrated_config.get("output_names"):
                 snap["output_names"] = dict(self.migrated_config["output_names"])
+        await self._read_shared()
         return snap
+
+    async def _read_shared(self) -> None:
+        """Read the shared scenes and keep them fresh from then on. A hub without them is left alone."""
+        read = getattr(self.hub_client, "shared_scenes", None)
+        if read is None:
+            return
+        try:
+            shared = await read()
+        except Exception as error:
+            _LOG.debug("The shared scenes could not be read: %s", type(error).__name__)
+            shared = self.projector.shared
+            if shared is not None:  # the scenes stay, but nobody knows which matrix is connected now
+                shared = replace(shared, matrices=[{**matrix, "state": "unknown"} for matrix in shared.matrices])
+        self.projector.set_shared(shared)
+        if shared is not None and (self._shared_task is None or self._shared_task.done()):
+            self._shared_task = self._schedule_task(self._refresh_shared())
+
+    async def _refresh_shared(self) -> None:
+        while self.projector.shared is not None:
+            await asyncio.sleep(SHARED_REFRESH)
+            if self.projector.standby or not self._configured:
+                continue
+            before = self.projector.shared
+            await self._read_shared()
+            if self.projector.shared != before:
+                self._sync_entities_from_projector()
+                self._deliver_diff(self.projector._compute_diff())
 
     async def start(self, hub_client: Any) -> None:
         """Start the UC integration server, project initial state if configured, subscribe, and publish mDNS."""

@@ -172,8 +172,8 @@ As documented in `src/hub/env.py`, several low-level transport, security, and mo
 |----------|--------|---------|------|--------|-------------|
 | `POLLING_INTERVAL` | `hub/runtime/composition.py` | unset | Number (seconds) | `false` | Fallback refresh interval when `STATUS_POLL_INTERVAL` is unset. |
 | `POLLING_ENABLED` | Legacy `src/driver.py` | n/a | n/a | `false` | The legacy driver is not the runtime entry path; this setting no longer controls shared runtime refresh. |
-| `HUB_URL` | `src/hub/integrations/hub_client.py` | `"http://127.0.0.1:8080"` | URL | `false` | Base URL used by `HubClient.from_env()` to connect to the core hub REST/WebSocket API. |
-| `HUB_API_KEY` | `src/hub/integrations/hub_client.py` | `None` | String | `true` | API key used by `HubClient.from_env()` (falls back to `API_KEY` or `CONTROL_API_KEY`). |
+| `HUB_URL` | `src/hub/integrations/hub_client.py`, `src/hub/mcp/hub.py` | `"http://127.0.0.1:8080"` | URL | `false` | Base URL used by `HubClient.from_env()` to connect to the core hub REST/WebSocket API. |
+| `HUB_API_KEY` | `src/hub/integrations/hub_client.py`, `src/hub/mcp/hub.py` | `None` | String | `true` | API key used by `HubClient.from_env()` (falls back to `API_KEY` or `CONTROL_API_KEY`). |
 | `HOST_IP` | `src/hub/integrations/homeassistant` | `None` | IPv4 address | `false` | Explicit LAN IPv4 address advertised by the Home Assistant mDNS discovery service (checked after `UC_INTEGRATION_INTERFACE`, before `API_HOST`). |
 | `API_HOST` | `src/hub/integrations/homeassistant` | `None` | IPv4 address | `false` | Fallback LAN IPv4 address checked by `homeassistant` if `UC_INTEGRATION_INTERFACE` and `HOST_IP` are unset. |
 | `HA_DISCOVERY_SERVICE_NAME` | `src/hub/integrations/homeassistant` | `"OREI HDMI Matrix Hub"` | String | `false` | Instance name advertised under `_orei-hdmi-matrix._tcp.local.` by the Home Assistant mDNS publisher. |

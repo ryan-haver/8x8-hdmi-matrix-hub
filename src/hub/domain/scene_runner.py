@@ -12,13 +12,15 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from weakref import WeakKeyDictionary
 
 from ..runtime.command_gate import Gate
 from .scene_executor import Executor
 from .scene_permissions import Authority, Principal
-from .scene_plan import plan_scene, request_basis
+from .scene_plan import plan_scene, request_basis, switched_devices
 from .scene_types import (
     DeviceObservation,
+    DeviceSession,
     Policy,
     PortRef,
     Receipt,
@@ -29,8 +31,13 @@ from .scene_types import (
     ScenePlan,
     SceneRefusedError,
     SessionDirectory,
+    SessionStatus,
     Topology,
 )
+
+#: How long a scene waits for the reading of a device that it does not change, and how old its last one may be then.
+OTHER_DEVICE_SECONDS = 0.3
+RECENT = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -94,15 +101,20 @@ class Runner:
         self._max_observation_age = max_observation_age
         self._plan_valid_for = plan_valid_for
         gate = Gate(_Current(installation), sessions, journal, clock, max_observation_age)
+        #: The latest reading of a device for a scene that does not change it.
+        self._readings: WeakKeyDictionary[DeviceSession, asyncio.Task[SessionStatus]] = WeakKeyDictionary()
         self._executor = Executor(journal, gate, sleep, self._plan_again)
 
     async def preview(self, scene_id: str, principal_id: str, *, draft: Scene | None = None) -> ScenePlan:
         """The steps the scene would take now. Sends nothing. ``draft`` stands in for the saved scene."""
         return await self._plan(scene_id, principal_id, draft)
 
-    async def run(self, scene_id: str, key: ReceiptKey) -> Receipt:
-        """Run the scene and return the finished receipt. A repeated call finds its run, as with ``start``."""
-        plan = await self._plan_or_known(scene_id, key, None)
+    async def run(self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None) -> Receipt:
+        """Run the scene and return the finished receipt. A repeated call finds its run, as with ``start``.
+
+        Whoever pressed a button, if named, must be allowed to use every device of the scene, too.
+        """
+        plan = await self._plan_or_known(scene_id, key, None, pressed_by)
         if isinstance(plan, Receipt):
             return await self._executor.follow(plan)
         return await self._executor.execute(plan, key)
@@ -116,22 +128,21 @@ class Runner:
         plan = await self._plan_or_known(scene_id, key, expected_digest)
         return plan if isinstance(plan, Receipt) else await self._executor.start(plan, key)
 
-    async def _plan_or_known(self, scene_id: str, key: ReceiptKey, expected_digest: str | None) -> ScenePlan | Receipt:
-        """The plan, or when there is none now, the receipt of the run that this key already started.
+    async def _plan_or_known(
+        self, scene_id: str, key: ReceiptKey, expected_digest: str | None, pressed_by: str | None = None
+    ) -> ScenePlan | Receipt:
+        """The receipt of the run that this key already started, or a plan.
 
-        An uncertain run can itself be the reason why its scene cannot be planned again.
+        The key comes first: the run itself may be why its scene needs other steps now, or cannot be planned at all.
         """
-        try:
-            plan = await self._plan(scene_id, key.principal_id)
-            if expected_digest not in (None, plan.request_digest):
-                raise SceneRefusedError("policy_rejected", "the preview is out of date", scene_id)
-        except SceneRefusedError:
-            known = await self._journal.find(key, self._basis(scene_id, key.principal_id))
-            if known is None:
-                raise
+        known = await self._journal.find(key, self._basis(scene_id, key.principal_id))
+        if known is not None:
             if expected_digest not in (None, known.request_digest):
-                raise SceneRefusedError("idempotency_conflict", "the key belongs to another request") from None
+                raise SceneRefusedError("idempotency_conflict", "the key belongs to another request")
             return known
+        plan = await self._plan(scene_id, key.principal_id, pressed_by=pressed_by)
+        if expected_digest not in (None, plan.request_digest):
+            raise SceneRefusedError("policy_rejected", "the preview is out of date", scene_id)
         return plan
 
     async def stop(self) -> None:
@@ -165,20 +176,28 @@ class Runner:
         except SceneRefusedError:
             return None
 
-    async def _plan(self, scene_id: str, principal_id: str, draft: Scene | None = None) -> ScenePlan:
+    async def _plan(
+        self, scene_id: str, principal_id: str, draft: Scene | None = None, pressed_by: str | None = None
+    ) -> ScenePlan:
         with self._executor.commands_under_way() as under_way:
-            observations = await self._observe()
+            before = self._installation()
+            switched = switched_devices(scene_id, before.topology, _with(draft, before.scenes))
+            observations = await self._observe(switched)
             fenced = await self._executor.fenced_outputs()
         # Read after the devices, so that a change saved meanwhile is part of the plan.
         saved = self._installation()
         principal = saved.principals.get(principal_id)
         if principal is None:
             raise SceneRefusedError("policy_rejected", "the caller is unknown")  # the name could be a password
+        if pressed_by is not None and scene_id in saved.scenes:  # of this very version of the scene, which is planned now
+            presser = saved.principals.get(pressed_by)
+            if presser is None or not saved.scenes[scene_id].device_ids <= presser.device_ids:
+                raise SceneRefusedError("policy_rejected", "the caller may not run this scene")
         return plan_scene(
             scene_id,
             topology=saved.topology,
             policy=saved.policy,
-            scenes=({**saved.scenes, draft.scene_id: draft} if draft else saved.scenes).values(),
+            scenes=_with(draft, saved.scenes),
             observations=observations,
             authority=saved.authority,
             principal=principal,
@@ -188,18 +207,39 @@ class Runner:
             under_way=under_way,
         )
 
-    async def _observe(self) -> list[DeviceObservation]:
-        """What each device shows now. What cannot be read or is too old is left out, so it is unknown."""
+    async def _observe(self, own: frozenset[str]) -> list[DeviceObservation]:
+        """What each device shows now. What cannot be read or is too old is left out, so it is unknown.
+
+        ``own`` are the devices that the scene switches. Another one that is busy or slow does not hold the scene up: its last
+        reading counts if it is recent. What the hub itself sends there is not missed, because every command is
+        read back before it ends, and those under way are known to the planner.
+        """
         devices = self._installation().topology.devices
-        read = await asyncio.gather(*(self._read(device.device_id) for device in devices if device.capabilities))
+        read = await asyncio.gather(
+            *(self._read(device.device_id, device.device_id in own) for device in devices if device.capabilities)
+        )
         return [observation for observation in read if observation is not None]
 
-    async def _read(self, device_id: str) -> DeviceObservation | None:
+    async def _read(self, device_id: str, own: bool) -> DeviceObservation | None:
         session = self._sessions.session(device_id)
         if session is None or session.status().state != "ready":
             return None
-        status = await session.refresh()
+        limit = self._max_observation_age
+        if own:
+            await session.refresh()
+        else:
+            reading = self._readings.get(session)
+            if reading is None or reading.done():
+                # On its own, because a session gives up its connection when a read is cancelled.
+                reading = self._readings[session] = asyncio.create_task(session.refresh())
+            if not (await asyncio.wait({reading}, timeout=OTHER_DEVICE_SECONDS))[0]:
+                limit = min(limit, RECENT)
+        status = session.status()
         if status.state != "ready" or status.binding_id is None or status.observation is None:
             return None
         age = self._clock() - status.observation.observed_at
-        return status.observation if timedelta(0) <= age <= self._max_observation_age else None
+        return status.observation if timedelta(0) <= age <= limit else None
+
+
+def _with(draft: Scene | None, saved: Mapping[str, Scene]) -> list[Scene]:
+    return list(({**saved, draft.scene_id: draft} if draft else saved).values())

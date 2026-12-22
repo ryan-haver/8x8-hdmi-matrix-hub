@@ -250,21 +250,25 @@ def test_the_migrated_file_carries_the_current_schema_version(tmp_path):
     assert read_json(path)[SCHEMA_VERSION_KEY] == CURRENT_SCHEMA_VERSION
 
 
-def test_conflicting_backup_blocks_migration_and_preserves_both_originals(tmp_path):
+def test_a_changed_file_gets_a_second_backup_and_the_first_one_stays(tmp_path):
     """A prior backup is not proof that different current bytes were backed up."""
     path = write_json(tmp_path / "profiles.json", LEGACY_PROFILES_ENVELOPE)
     original = path.read_text(encoding="utf-8")
 
     first = migrate_data_file(path)
     assert first.migrated
-    # Put different v0 content back and migrate again: same target backup name.
+    # An older release has written the file again: the name of the first backup is taken.
     write_json(path, {"profiles": [{"id": "later", "name": "Written after the first migration"}]})
     later = path.read_bytes()
-    with pytest.raises(MigrationError, match="backup failed"):
-        migrate_data_file(path)
-    assert path.read_bytes() == later
+    second = migrate_data_file(path)
+    assert second.backup == tmp_path / "profiles.json.v0.2.bak"
+    assert second.backup.read_bytes() == later
     assert first.backup.read_bytes() == original.encode("utf-8")
     assert read_json(path)["profiles"][0]["id"] == "later"
+    # The same bytes once more need no third one.
+    path.write_bytes(later)
+    assert migrate_data_file(path).backup == second.backup
+    assert len(list(tmp_path.glob("*.bak"))) == 2
 
 
 def test_backup_can_be_skipped(tmp_path):

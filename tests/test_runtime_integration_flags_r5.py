@@ -115,7 +115,7 @@ def test_routes_presence_when_flic_enabled():
     paths = [r[1] for r in routes]
     assert "/api/integrations/flic/register" in paths
     assert "/api/integrations/flic/buttons" in paths
-    assert len(routes) == 2
+    assert len(routes) == 4
 
 
 def test_routes_absence_when_flic_disabled():
