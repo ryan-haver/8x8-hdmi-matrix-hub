@@ -87,6 +87,31 @@ test('a press without any answer is asked about, also after a reload, and not pr
   await expect.poll(async () => (await bench.api('get', '/triggers/lost/history')).length).toBe(2);
 });
 
+test('a refusal after a lost answer does not say that nothing was started', async ({ page, bench }) => {
+  await save(bench, 'busy', 'Busy');
+  const events: string[] = [];
+  let refuse = true;
+  await page.route('**/press', async (route) => {
+    events.push(route.request().postDataJSON().event_id);
+    if (events.length === 1) {
+      await route.fetch(); // it is done, but the answer is lost
+      return route.abort();
+    }
+    return refuse ? route.fulfill({ status: 429, json: { success: false, data: null, error: 'slow down' } }) : route.continue();
+  });
+  await open(page);
+  await button(page, 'Press now Busy').click();
+  await expect(page.locator('.mm-status')).toContainText('Too many requests at once.');
+  await expect(page.locator('.mm-status')).toContainText('It is unknown whether the scene started.');
+  await button(page, 'Ask again about the last press Busy').click(); // refused once more, and still not forgotten
+  await expect.poll(() => events.length).toBe(3);
+  refuse = false;
+  await button(page, 'Ask again about the last press Busy').click();
+  await expect(page.locator('.mm-status')).toHaveText('“Busy”: Done. Every step is confirmed.');
+  expect(new Set(events).size).toBe(1);
+  expect(await bench.api('get', '/triggers/busy/history')).toHaveLength(1);
+});
+
 test('a late answer to an old press does not hide the press after it', async ({ page, bench }) => {
   await save(bench, 'late', 'Late');
   let answerOld = () => {};

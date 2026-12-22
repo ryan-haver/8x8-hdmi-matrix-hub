@@ -141,7 +141,8 @@ class Runner:
         """
         known = await self._journal.find(key, self._basis(scene_id, key.principal_id))
         if known is not None:
-            if expected_digest not in (None, known.request_digest):
+            # The journal has the digest for the owner of the trigger, so that of whoever pressed cannot be compared.
+            if pressed_by is None and expected_digest not in (None, known.request_digest):
                 raise SceneRefusedError("idempotency_conflict", "the key belongs to another request")
             return known
         plan = await self._plan(scene_id, key.principal_id, pressed_by=pressed_by)

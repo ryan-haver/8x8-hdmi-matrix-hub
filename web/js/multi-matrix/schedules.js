@@ -172,14 +172,15 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
         look();
         let text;
         let answered = true;
+        let unsure = Boolean(before); // an earlier try got no answer, and a refusal does not say what became of that one
         try {
             const item = await untilAnswered(() => multiMatrixApi.press(id, event), page.signal,
-                () => stage.say('The hub did not answer. Asking again. The scene will not start twice.'));
+                () => { unsure = true; stage.say('The hub did not answer. Asking again. The scene will not start twice.'); });
             text = ending(item).text;
         } catch (error) {
-            answered = !lost(error) && error.status < 500; // an earlier try may have arrived although the last one failed
+            answered = !unsure && !lost(error) && error.status < 500;
             text = answered ? `Nothing was started. ${explain(error)}`
-                : 'The hub does not answer. It is unknown whether the scene started. Ask again: if it did start, you will see how it ended, and it will not start twice. Otherwise it starts then.';
+                : `${lost(error) ? 'The hub does not answer.' : `An answer of the hub was lost, and now it says: ${explain(error)}`} It is unknown whether the scene started. Ask again: if it did start, you will see how it ended, and it will not start twice. Otherwise it starts then.`;
         }
         pressing.delete(id);
         // The answer may come late, when the button was already pressed again. That press stays.

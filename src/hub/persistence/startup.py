@@ -169,6 +169,17 @@ def _has_all_of(older: dict, current: dict) -> bool:
     return all(key in current and (_same if key == "passcode_hash" else eq)(value, current[key]) for key, value in older.items())
 
 
+def _with_runs_of_both(older: dict, current: dict) -> dict:
+    """``older`` replaces ``current``, but what ran in either version stays in the history."""
+    here, there = current.get("execution_history") or [], older.get("execution_history") or []
+    history = [*here, *(entry for entry in there if entry not in here)]
+    return {
+        **older,
+        "execution_history": sorted(history, key=lambda entry: entry.get("timestamp") or ""),
+        "last_executed": max(filter(None, (older.get("last_executed"), current.get("last_executed"))), default=None),
+    }
+
+
 def _compare_scenes(current: list, older: list, last_import: list) -> tuple[list, list, list]:
     """What an older release saved in ``scenes.json`` since the last import.
 
@@ -232,7 +243,9 @@ def _plan_import(source: Path, target: Path, payload: Any, *, merge: bool = True
         if (added or updated or differing) and not merge:
             raise MigrationError(f"{source}: changed while the hub was running; a restart takes its scenes over")
         newer = {scene["id"]: scene for scene in updated}
-        current["scenes"] = [newer.get(scene["id"], scene) for scene in current["scenes"]] + added
+        current["scenes"] = [
+            _with_runs_of_both(newer[scene["id"]], scene) if scene["id"] in newer else scene for scene in current["scenes"]
+        ] + added
         return _Import(current, digest, added, updated, differing)
     # Shortcut dual files must agree, unless the backup shows that this alias was
     # imported before: older releases drop that note when they save shortcuts.

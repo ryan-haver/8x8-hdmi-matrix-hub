@@ -328,6 +328,49 @@ test('a run that is found again shows the cables of that run, not those of now',
   await expect(page.locator('[data-result=confirmed] li').first()).toContainText('Console 1 from Input 1 on Output 1');
 });
 
+test('a refusal after a lost answer keeps the run, until the user stops asking', async ({ page, bench, request }) => {
+  await allShow(request, 8);
+  await save(bench, 'busy', 'Busy', [show('pc', 'monitor')]);
+  const keys: string[] = [];
+  let refuse = true;
+  await page.route('**/run', async (route) => {
+    keys.push(route.request().postDataJSON().idempotency_key);
+    if (keys.length === 1) {
+      await route.fetch();
+      return route.abort();
+    }
+    return refuse ? route.fulfill({ status: 429, json: { success: false, data: null, error: 'slow down' } }) : route.continue();
+  });
+  const unknown = page.getByRole('alert').filter({ hasText: /Too many requests at once.*It is unknown whether the scene started/ });
+  await open(page);
+  await run(page, 'Busy');
+  await expect(unknown).toBeVisible();
+  await button(page, 'Ask again').click();
+  await expect.poll(() => keys.length).toBe(3);
+  await expect(unknown).toBeVisible();
+  refuse = false;
+  await button(page, 'Ask again').click();
+  await expect(headline(page)).toHaveText('Done. Every step is confirmed.');
+  expect(new Set(keys).size).toBe(1);
+  expect(await switches(request)).toBe(1);
+
+  refuse = true;
+  keys.length = 0;
+  await button(page, 'Run it again').click();
+  await button(page, 'Run now').click();
+  await expect(unknown).toBeVisible();
+  await button(page, 'Do not ask again').click();
+  await expect(card(page, 'Busy')).toBeVisible();
+  await page.reload();
+  await expect(card(page, 'Busy')).toBeVisible();
+});
+
+test('what another version of the page left behind does not block the scenes', async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem('mm-run', JSON.stringify({ scene: { name: 'Old' }, key: 'k', receipt: null })));
+  await open(page);
+  await expect(card(page, 'PC on the desk monitor')).toBeVisible();
+});
+
 test('a late answer to an old run does not hide the run after it', async ({ page, bench, request }) => {
   await allShow(request, 8);
   await save(bench, 'old', 'Old', [show('pc', 'monitor')]);

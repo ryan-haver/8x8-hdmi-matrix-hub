@@ -157,6 +157,22 @@ def test_saving_another_scene_here_is_no_change_of_this_one(data: Path, caplog, 
     assert "was also changed" not in caplog.text
 
 
+def test_runs_of_both_versions_stay_in_the_history(data: Path) -> None:
+    hub = start(data)
+    by_name(hub, FIRST).record_execution("success", 1)
+    hub.scenes._save()
+    here, = by_name(hub, FIRST).execution_history
+    there = {**here.to_dict(), "timestamp": "2999-01-01T00:00:00+00:00", "status": "error"}
+    save_in_published(data, name="Changed there", execution_history=[there], last_executed=there["timestamp"])
+    hub = start(data)
+    scene = by_name(hub, "Changed there")
+    assert [entry.to_dict() for entry in scene.execution_history] == [here.to_dict(), there]
+    assert scene.last_executed == there["timestamp"]
+    save_in_published(data, name="Once more", execution_history=[], last_executed=None)
+    scene = by_name(start(data), "Once more")
+    assert len(scene.execution_history) == 2 and scene.last_executed == there["timestamp"]
+
+
 def test_removing_an_exclusion_in_the_older_version_is_a_difference(data: Path, caplog) -> None:
     exclusion = {"p-evening": {"1": {"scaler": True}}}
     save_in_published(data, overrides=exclusion)

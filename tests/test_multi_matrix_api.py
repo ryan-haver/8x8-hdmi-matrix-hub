@@ -19,6 +19,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from hub.domain.installation_document import DocumentError, Link, parse_scene, parse_setup, parse_trigger
+from hub.domain.scene_types import ReceiptKey
 from hub.runtime import multi_matrix
 from hub.runtime.multi_matrix import Login, MultiMatrix
 from rest_api.app import create_rest_app
@@ -467,6 +468,15 @@ async def test_a_press_with_a_preview_runs_nothing_else(hub: Hub, limited: bool)
     assert (ended["state"], ended["outcome"], ended["run"]) == ("refused", "policy_rejected", None)
     assert "preview is out of date" in ended["detail"]
     assert await press("1") == first and await press("2") == ended
+
+
+async def test_a_repeated_run_for_a_presser_finds_its_receipt(hub: Hub):
+    await hub.save_setup({**_setup(), "clients": [{"client_id": "tablet", "device_ids": ["bk"]}]})
+    await hub.save("scene", SCENE)
+    runner, key = hub.service._runner, ReceiptKey(hub.service.installation_id, "operator", "k")
+    digest = (await runner.preview("movie", "tablet")).request_digest
+    first = await runner.run("movie", key, pressed_by="tablet", expected_digest=digest)
+    assert await runner.run("movie", key, pressed_by="tablet", expected_digest=digest) == first
 
 
 async def test_a_scene_that_is_changed_after_the_press_is_checked_as_it_runs(hub: Hub, monkeypatch: pytest.MonkeyPatch):

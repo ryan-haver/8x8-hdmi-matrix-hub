@@ -14,6 +14,7 @@ const multiMatrixRuns = (() => {
      * after a reload. `basis` has the cables and scenes of its preview, because they may be different by then.
      */
     let going = saved.read();
+    if (!going?.basis) going = null; // from another version of this page
 
     function keep(run) {
         going = run;
@@ -194,22 +195,28 @@ const multiMatrixRuns = (() => {
                         'Something changed after the preview, so nothing was sent. This is what the scene would do now. Do you still want to run it?'),
                     preview(about),
                     el('div', { class: 'mm-actions' },
-                        button('Run now', () => { keep({ ...about, scene, key: newKey(), receipt: null }); send(going); },
+                        button('Run now', () => { keep({ ...about, scene, key: newKey(), receipt: null }); send(going, false); },
                             { kind: 'primary', single: true, id: 'mm-run-now' }),
                         backButton()));
             }
 
-            async function send(run) {
+            /** `again`: an earlier try of this run got no answer. A refusal does not say what became of that one. */
+            async function send(run, again) {
+                let unsure = again;
                 fill(area,el('p', {}, 'Starting…'));
                 heading.focus(); // the pressed button is gone
                 try {
                     run.receipt = await untilAnswered(
                         () => multiMatrixApi.run(scene.scene_id, run.key, run.plan.digest), signal,
-                        () => stage.say('The hub did not answer. Asking again. The scene will not start twice.'));
+                        () => { unsure = true; stage.say('The hub did not answer. Asking again. The scene will not start twice.'); });
                 } catch (error) {
                     if (signal.aborted) return; // `going` still has the key, so the user can come back to it
                     if (lost(error)) {
                         unanswered(run);
+                        return;
+                    }
+                    if (unsure) {
+                        unanswered(run, `An answer of the hub was lost, and now it says: ${explain(error, wiring)}`);
                         return;
                     }
                     forget(run);
@@ -230,7 +237,8 @@ const multiMatrixRuns = (() => {
                     el('p', { class: 'mm-warning', role: 'alert' },
                         `${reason} It is unknown whether the scene started. You can ask again: if it did start, you will see that run, and it will not start twice. Otherwise it starts then.`),
                     el('div', { class: 'mm-actions' },
-                        button('Ask again', () => send(run), { kind: 'primary', single: true }), backButton()));
+                        button('Ask again', () => send(run, true), { kind: 'primary', single: true }),
+                        button('Do not ask again', () => { forget(run); back(); }), backButton()));
             }
 
             async function follow(run) {
