@@ -20,7 +20,7 @@ Any problem refuses the whole snapshot. Every problem is reported, by file and c
 
 | Code | Meaning |
 | --- | --- |
-| `unreadable` | The file cannot be read or is not a regular file. |
+| `unreadable` | The file cannot be read, is not a regular file, or lies behind a link that leads nowhere. |
 | `invalid_json` | It is not UTF-8 JSON, repeats an object key, holds a number JSON does not allow, or holds half of a surrogate pair. |
 | `unsupported_version` | Its `schema_version` is not a whole number from 0 to 2. |
 | `invalid_records` | The existing validation for that file refuses it. |

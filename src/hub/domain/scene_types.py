@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -99,6 +99,17 @@ class SceneRefusedError(Exception):
 # ------------------------------------------------------------------ topology
 
 
+def _unique(values: Iterable[object]) -> bool:
+    items = list(values)
+    return len(set(items)) == len(items)
+
+
+def _require(valid: bool, message: str) -> None:
+    """A revision is only worth something when it covers valid fields, so an invalid value is never built."""
+    if not valid:
+        raise ValueError(message)
+
+
 @dataclass(frozen=True, order=True)
 class PortRef:
     """A port named by its device and stable ID. A port number alone never identifies one."""
@@ -116,6 +127,10 @@ class Port:
     direction: Direction
     number: int
 
+    def __post_init__(self) -> None:
+        _require(self.direction in ("input", "output"), "a port is an input or an output")
+        _require(type(self.number) is int and self.number >= 1, "port numbers start at 1")
+
 
 @dataclass(frozen=True)
 class TopologyDevice:
@@ -127,6 +142,11 @@ class TopologyDevice:
     ports: tuple[Port, ...]
     #: Capability names whose flag is false; they belong to the revision as well.
     absent_capabilities: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        _require(not self.capabilities & self.absent_capabilities, "a capability is present or absent, not both")
+        _require(_unique(port.port_id for port in self.ports), "a port ID occurs twice on one device")
+        _require(_unique((port.direction, port.number) for port in self.ports), "one physical port has two IDs")
 
 
 @dataclass(frozen=True)
@@ -144,6 +164,16 @@ class Topology:
     policy_revision: str
     devices: tuple[TopologyDevice, ...]
     connections: tuple[Connection, ...]
+
+    def __post_init__(self) -> None:
+        _require(_unique(device.device_id for device in self.devices), "a device ID occurs twice")
+        _require(_unique(cable.connection_id for cable in self.connections), "a cable ID occurs twice")
+        directions = {
+            PortRef(device.device_id, port.port_id): port.direction for device in self.devices for port in device.ports
+        }
+        for cable in self.connections:
+            _require(directions.get(cable.source) == "output", "a cable starts at an output of a known device")
+            _require(directions.get(cable.destination) == "input", "a cable ends at an input of a known device")
 
     def projection(self) -> dict[str, Any]:
         return {
@@ -213,6 +243,9 @@ class Route:
     source: PortRef
     destination: PortRef
 
+    def __post_init__(self) -> None:
+        _require(self.source.device_id == self.destination.device_id, "a route stays on one matrix")
+
     @property
     def device_id(self) -> str:
         return self.destination.device_id
@@ -241,6 +274,11 @@ class SetLayout:
     output: PortRef
     mode: LayoutMode
     input: PortRef | None = None
+
+    def __post_init__(self) -> None:
+        _require(self.mode in ("single", "quad"), "a layout is single or quad")
+        _require((self.mode == "single") == (self.input is not None), "single names one input and quad names none")
+        _require(self.input is None or self.input.device_id == self.output.device_id, "a layout stays on one device")
 
     @property
     def device_id(self) -> str:
@@ -286,6 +324,9 @@ class Wait:
     """A pause. Whole milliseconds keep the existing fractional seconds exactly."""
 
     milliseconds: int
+
+    def __post_init__(self) -> None:
+        _require(type(self.milliseconds) is int and self.milliseconds >= 0, "a wait is a whole number of milliseconds")
 
     def projection(self) -> dict[str, Any]:
         return {"kind": "wait", "milliseconds": self.milliseconds}
@@ -351,6 +392,9 @@ class PlannedStep:
     wait_ms: int = 0
     #: Steps that must be confirmed first.
     after: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require(self.command is None or self.wait_ms == 0, "a step is a command or a wait")
 
     def projection(self) -> dict[str, Any]:
         return {
@@ -461,6 +505,12 @@ class SceneJournal(Protocol):
     async def is_attempting(self, run_id: str, step_id: str) -> bool:
         """Whether a durable intent exists for this step and it has not finished."""
 
+    async def claim_send(self, run_id: str, step_id: str, request_digest: str) -> bool:
+        """Use up the intent of this step: true once, and only for the plan that was accepted.
+
+        False when the step has no open intent, was claimed before, or belongs to a plan with another digest.
+        """
+
     async def recover(self) -> tuple[Receipt, ...]:
         """After a start: turn "attempting" into "unknown" and "pending" into "cancelled". Sends nothing."""
 
@@ -472,7 +522,8 @@ class SceneJournal(Protocol):
 # ------------------------------------------------------- sessions and sending
 
 SessionState = Literal["connecting", "ready", "offline", "retired"]
-#: "not_sent" needs positive evidence. "acknowledged" is only the device's answer, not proof of effect.
+#: "not_sent" needs positive evidence. "acknowledged" is the device's own answer to this very command, matched to it
+#: by the protocol. A success of the transport alone, such as a closed write or an HTTP status, is "unknown".
 SendReport = Literal["not_sent", "acknowledged", "refused", "unknown"]
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -141,6 +142,10 @@ def link_directory(link: Path, target: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
+def unlink_directory(link: Path) -> None:
+    os.rmdir(link) if os.name == "nt" else link.unlink()
+
+
 @pytest.mark.parametrize("shared_first", [True, False])
 def test_a_directory_that_becomes_another_one_is_a_change(tmp_path, monkeypatch, shared_first):
     scenes = '{"scenes": [{"id": "a", "outputs": {"1": {"input": 2}}}]}'
@@ -155,7 +160,7 @@ def test_a_directory_that_becomes_another_one_is_a_change(tmp_path, monkeypatch,
     def slot_paths(config_dir: Path, data_dir: Path) -> dict[str, Path]:
         calls.append(1)
         if len(calls) == 2:
-            os.rmdir(data) if os.name == "nt" else data.unlink()
+            unlink_directory(data)
             link_directory(data, after)
         return real(config_dir, data_dir)
 
@@ -163,6 +168,45 @@ def test_a_directory_that_becomes_another_one_is_a_change(tmp_path, monkeypatch,
     with pytest.raises(SnapshotError) as refused:
         take_legacy_snapshot(config, data)
     assert str(refused.value) == "data/scenes.json: changed_during_read"
+
+
+def test_a_directory_link_that_leads_nowhere_is_not_an_empty_directory(tmp_path):
+    config, data, target = tmp_path / "config", tmp_path / "data", tmp_path / "target"
+    config.mkdir()
+    target.mkdir()
+    link_directory(data, target)
+    target.rmdir()
+    with pytest.raises(SnapshotError) as refused:
+        take_legacy_snapshot(config, data)
+    assert {problem.code for problem in refused.value.problems} == {"unreadable"}
+    assert {problem.slot for problem in refused.value.problems} == {s for s in legacy_snapshot.SLOTS if s.startswith("data/")}
+
+
+@pytest.mark.parametrize("from_the_start", [True, False])
+def test_a_directory_link_that_leads_back_to_itself_is_reported(tmp_path, monkeypatch, from_the_start):
+    config, data, target, back = (tmp_path / name for name in ("config", "data", "target", "back"))
+    for directory in (config, target):
+        directory.mkdir()
+    (target / "scenes_v2.json").write_text('{"scenes": []}', encoding="utf-8")
+    link_directory(data, target)
+    real, calls = legacy_snapshot._slot_paths, []
+
+    def slot_paths(config_dir: Path, data_dir: Path) -> dict[str, Path]:
+        calls.append(1)
+        if len(calls) == (1 if from_the_start else 2):
+            unlink_directory(data)
+            back.mkdir()  # a junction can only be made to a directory that exists
+            link_directory(data, back)
+            back.rmdir()
+            link_directory(back, data)
+        return real(config_dir, data_dir)
+
+    monkeypatch.setattr(legacy_snapshot, "_slot_paths", slot_paths)
+    with pytest.raises(SnapshotError) as refused:
+        take_legacy_snapshot(config, data)
+    problems = {problem.slot: problem.code for problem in refused.value.problems}
+    assert problems["data/scenes_v2.json"] == ("unreadable" if from_the_start else "changed_during_read")
+    assert all(slot.startswith("data/") for slot in problems)
 
 
 def test_the_opened_object_must_be_a_regular_file(tmp_path, monkeypatch):
@@ -183,8 +227,19 @@ def test_a_pipe_that_replaces_a_file_does_not_block(tmp_path, monkeypatch):
     os.mkfifo(pipe)
     real = Path.stat
     monkeypatch.setattr(Path, "stat", lambda self, **options: real(regular if self == pipe else self, **options))
-    with pytest.raises(SnapshotError) as refused:
-        take_legacy_snapshot(installation.config, installation.data)
+    # A read that waits for a writer gets one after five seconds, so this fails instead of hanging.
+    writers: list[int] = []
+    rescue = threading.Timer(5, lambda: writers.append(os.open(pipe, os.O_RDWR | os.O_NONBLOCK)))
+    rescue.start()
+    try:
+        with pytest.raises(SnapshotError) as refused:
+            take_legacy_snapshot(installation.config, installation.data)
+    finally:
+        rescue.cancel()
+        rescue.join()
+        for writer in writers:
+            os.close(writer)
+    assert not writers, "the read waited for a writer"
     assert str(refused.value) == "data/scenes_v2.json: unreadable"
 
 

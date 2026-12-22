@@ -128,7 +128,8 @@ def _slot_paths(config_dir: Path, data_dir: Path) -> dict[str, Path]:
     try:
         shared = os.path.samefile(config_dir, data_dir)
     except OSError:
-        shared = config_dir.resolve() == data_dir.resolve()
+        # Unlike Path.resolve, this does not raise for a link that leads back to itself.
+        shared = Path(os.path.realpath(config_dir)) == Path(os.path.realpath(data_dir))
     if shared:  # one scenes.json, recorded once
         del paths["data/scenes.json"]
     return paths
@@ -146,7 +147,8 @@ def _read(path: Path) -> bytes | None:
         finally:
             os.close(handle)
     except FileNotFoundError:
-        if path.is_symlink():
+        # A link that leads nowhere, also one to the directory, hides files. That is not the same as having none.
+        if any(os.path.lexists(part) and not part.exists() for part in (path, *path.parents)):
             raise
         return None
 

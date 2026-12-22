@@ -144,3 +144,49 @@ def test_every_outcome_of_a_finished_step_has_a_state():
 
 def test_commands_need_effects_the_permission_check_knows():
     assert {Route(IN, OUT).effect.kind, SetLayout(OUT, "quad").effect.kind} <= EFFECT_KINDS
+
+
+def test_a_device_with_contradicting_fields_is_refused():
+    one, two = Port("a", "input", 1), Port("b", "input", 1)
+    for ports in ((one, two), (one, replace(two, port_id="a", number=2))):
+        with pytest.raises(ValueError):
+            TopologyDevice("matrix-a", "model", frozenset(), ports)
+    with pytest.raises(ValueError):
+        TopologyDevice("matrix-a", "model", frozenset({"route"}), (), frozenset({"route"}))
+    for direction, number in (("sideways", 1), ("input", 0), ("input", True)):
+        with pytest.raises(ValueError):
+            Port("a", direction, number)  # type: ignore[arg-type]
+
+
+def test_a_topology_with_double_ids_or_impossible_cables_is_refused():
+    good = topology(REVISIONS["topology_baseline"]["projection"])
+    cable = good.connections[0]
+    impossible = [
+        Connection("other", cable.destination, cable.source),
+        Connection("other", PortRef("nowhere", "x"), cable.destination),
+        Connection("other", cable.source, PortRef(cable.destination.device_id, "x")),
+        cable,
+    ]
+    for extra in impossible:
+        with pytest.raises(ValueError):
+            replace(good, connections=(*good.connections, extra))
+    with pytest.raises(ValueError):
+        replace(good, devices=(*good.devices, good.devices[0]))
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: Route(PortRef("matrix-b", IN.port_id), OUT),
+        lambda: SetLayout(OUT, "single", PortRef("matrix-b", IN.port_id)),
+        lambda: SetLayout(OUT, "single"),
+        lambda: SetLayout(OUT, "quad", IN),
+        lambda: SetLayout(OUT, "triple"),
+        lambda: Wait(-1),
+        lambda: Wait(0.5),
+        lambda: PlannedStep("1", Route(IN, OUT), 5),
+    ],
+)
+def test_a_command_that_would_lose_something_in_its_hash_is_refused(build: Any):
+    with pytest.raises(ValueError):
+        build()

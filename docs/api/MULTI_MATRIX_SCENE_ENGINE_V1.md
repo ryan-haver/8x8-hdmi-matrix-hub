@@ -20,22 +20,32 @@ These rules connect the packages of the scene engine. The types are in `src/hub/
 3. The time comes from a function the caller passes in. Times are timezone-aware UTC.
 4. An error names what was refused. It never contains an address, a login or a password.
 5. Unknown is an answer. No part turns it into success, failure or another device.
+6. These parts send directly and work in standalone mode only. Delegated runs through Companion need a separate gate, so `delegated_accepted` and `simulated_not_applied` cannot come from this one.
+7. Observed routes map an output to the input it shows.
+8. The types refuse invalid values when they are built, so a revision always covers valid fields.
 
 ## Planning
 
-- A scene is refused whole. The planner raises `SceneRefusedError` with the outcome and the subject, before anything is sent.
+- A scene is refused whole. The planner raises `SceneRefusedError` with the outcome and the subject, before anything is sent. A scene of another installation gives `installation_mismatch`, the permission check its own outcome, and every other refusal here `policy_rejected`.
+- When several things are wrong, the subject may be any of them.
 - `ShowSource` follows cables from a source's output to a sink's input. No path, or more than one without a deciding `via`, is refused with `policy_rejected`.
-- `RunScene` is replaced by the steps of that scene, in place. A cycle, a missing scene or one of another installation is refused.
+- `RunScene` is replaced by the steps of that scene, in place. A cycle, a missing scene, one of another installation or one that `dependency_ids` does not list is refused.
 - Every step must stay on the devices the scene names in `device_ids`. A `local` scene names exactly one.
 - Two steps that give one output different content are a conflict and are refused. The same content twice becomes one step.
-- `after` keeps the scene's order for steps that share a path, and for every step around a `Wait`. Steps that do not depend on each other have no order.
-- `exclusive` holds each output that a step sets. `shared` holds each other output on a path that the scene's pictures use.
+- `after` keeps the scene's order for steps that share a path, and for every step around a `Wait`. Steps that do not depend on each other have no order. Two steps share a path when one signal, from a source to a sink, passes the outputs of both, either as observed before the scene or as it will be after it.
+- The hops of one `ShowSource` run from the source to the sink.
+- Steps are named `step-1`, `step-2` and so on in the order of the expanded scene, after repeated commands are removed; the first of them stays. `after` names only direct predecessors, without those that follow from others.
+- `exclusive` holds each output that a step sets. `shared` holds each other matrix or multiviewer output on a path that the scene's pictures use.
 - A `protected_inputs` sink must show the same picture after every step as before the scene.
-- A `private_sources` picture must not reach a `capture_inputs` sink after any step, in any order that `after` allows, also as a tile of a quad. An unknown current state on such a path is refused.
+- A `private_sources` picture must not reach a `capture_inputs` sink after any step, in any order that `after` allows, also as a tile of a quad.
+- An unknown current state is refused when a step sets an output on a cable path from a private source to a capture input and any output on that path is unknown. A scene that sets nothing on such a path is not refused for it, so one offline matrix does not stop unrelated scenes.
+- A device that has inputs and outputs but can neither route nor set a layout, such as a splitter, counts as showing any of its inputs on every output. No step can set it.
+- An output with a fence counts as unknown, whatever was observed. The caller leaves it out of the observations it hands to the planner.
+- Where the scene's own order leaves two steps free but one order would break a rule about pictures, the planner adds the safe order to `after`. If no order is safe, it refuses.
 
 ## Sending
 
-The gate checks these in order. The first one that fails decides, and nothing is sent.
+The gate checks these in order. The first one that fails decides, and nothing is sent. Whoever creates the gate sets how old an observation may be.
 
 | Check | Outcome |
 | --- | --- |
@@ -44,11 +54,17 @@ The gate checks these in order. The first one that fails decides, and nothing is
 | The mode is `standalone`. In delegated mode nothing is ever sent directly. | `policy_rejected` |
 | The plan has not expired. | `policy_rejected` |
 | Topology, policy, scene and dependency revisions are the current ones. | `topology_conflict` for the topology, otherwise `policy_rejected` |
-| No fence is on the output. | `delivery_unknown` |
+| No fence is on the output. Nothing is sent, so this adds no new fence. | `policy_rejected` |
 | The device has a session, and it is ready. | `unreachable_before_send` |
 | The session has a verified binding. | `binding_unverified` |
 | The device's observation is fresh. | `unreachable_before_send` |
-| The journal has an open intent for this step. | `policy_rejected` |
+| The step belongs to the plan, and `claim_send` uses up its open intent. It is the last check, directly before the send. | `policy_rejected` |
+
+`refresh` does not raise when the device cannot be read. It returns the status with the older observation, so the gate compares times: only an observation from after the send is a readback.
+
+A step can be sent once. `claim_send` answers yes only once per step, and only for the plan that the journal accepted, so a second call or another command is refused.
+
+`acknowledged` means that the device itself answered this command and that the protocol ties the answer to it. That and the later readback together are the evidence for `applied`; neither is enough alone. When only the transport succeeded, the report is `unknown`.
 
 After the send:
 
@@ -65,12 +81,17 @@ After the send:
 
 - The executor accepts the plan in the journal first. If the journal fails, nothing is sent.
 - It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.
+- With the locks held, it reads the fences. If one is on an output in `exclusive` or `shared`, nothing is sent and every step ends `failed` with `policy_rejected`. The late send could still change what this scene builds on.
+- Then, and before the first step begins, it has the scene planned again from a fresh read of the devices. If that is refused, or its `request_digest`, `exclusive` or `shared` differ from the accepted plan, nothing is sent: every step ends `failed` with the outcome of the refusal, or `policy_rejected` for a difference. Two scenes that are each safe alone could otherwise show a private picture together.
 - `begin_attempt` returns before the gate is called. A step whose intent could not be recorded is `failed` and not sent.
 - A step runs only when every step in `after` is confirmed. Otherwise it is `skipped`. Independent branches go on.
-- After a cancel, steps that have not begun are `cancelled`. A begun send runs to its end.
-- A step that ends `unknown` puts a fence on its output. The fence outlives restarts. Only `release_fence` removes it.
-- After a restart, `recover` marks begun steps `unknown` and the others `cancelled`. Nothing is sent again by itself.
-- The state of a finished step follows `STATE_OF_OUTCOME`.
+- After a cancel, steps that have not begun are `cancelled`; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.
+- A step that ends `unknown` puts a fence on its output, also with `converged_unattributed`: the late send could still land after a later change. The fence outlives restarts. Only `release_fence` removes it.
+- After a restart, `recover` marks begun steps `unknown` and the others `cancelled`. Nothing is sent again by itself. It is called once, before the first run, and never while a run is going.
+- The state of a finished step follows `STATE_OF_OUTCOME`. A step that sends must begin before it can be confirmed or unknown. A begun step cannot be cancelled.
+- A receipt that was dropped for its age keeps its key refused for a documented time, with `idempotency_conflict`.
+- The journal records who releases a fence and why. The caller must check the permission.
+- A `Wait` does not go to the gate. It ends `confirmed` without an outcome. A cancel ends a running wait at once as `cancelled`.
 
 ## Triggers
 
