@@ -229,9 +229,9 @@ async def list_triggers(request: web.Request, service: MultiMatrix) -> Any:
 
 async def put_trigger(request: web.Request, service: MultiMatrix) -> Any:
     """PUT /api/multi-matrix/triggers/{trigger_id} - Create (revision null) or change what starts a scene."""
-    body = await _body(request, {"revision", "trigger"})
+    body = await _body(request, {"revision", "trigger"}, frozenset({"time_zone"}))
     document = _same_id(body["trigger"], "trigger_id", request.match_info["trigger_id"])
-    return await service.save_trigger(document, body["revision"], _caller(request, service))
+    return await service.save_trigger(document, body["revision"], _caller(request, service), body.get("time_zone"))
 
 
 async def delete_trigger(request: web.Request, service: MultiMatrix) -> Any:
@@ -241,8 +241,11 @@ async def delete_trigger(request: web.Request, service: MultiMatrix) -> Any:
 
 async def press_trigger(request: web.Request, service: MultiMatrix) -> Any:
     """POST /api/multi-matrix/triggers/{trigger_id}/press - Deliver one button press or event and wait for its end."""
-    body = await _body(request, {"event_id"})
-    return await service.press(request.match_info["trigger_id"], _text(body, "event_id"), _caller(request, service))
+    body = await _body(request, {"event_id"}, frozenset({"preview_digest"}))
+    digest = _text(body, "preview_digest") if body.get("preview_digest") is not None else None
+    return await service.press(
+        request.match_info["trigger_id"], _text(body, "event_id"), _caller(request, service), digest
+    )
 
 
 async def trigger_history(request: web.Request, service: MultiMatrix) -> Any:

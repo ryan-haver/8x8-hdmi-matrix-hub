@@ -36,8 +36,9 @@ const multiMatrixApi = (() => {
         runState: (runId) => call('GET', `/runs/${id(runId)}`),
         cancel: (runId) => call('POST', `/runs/${id(runId)}/cancel`),
         triggers: () => call('GET', '/triggers'),
-        saveTrigger: (revision, trigger) =>
-            call('PUT', `/triggers/${id(trigger.trigger_id)}`, { revision, trigger }),
+        /** `timeZone` is the one the user saw with the time. The hub refuses the change when it has another one now. */
+        saveTrigger: (revision, trigger, timeZone) =>
+            call('PUT', `/triggers/${id(trigger.trigger_id)}`, { revision, trigger, time_zone: timeZone }),
         deleteTrigger: (triggerId, revision) =>
             call('DELETE', `/triggers/${id(triggerId)}?revision=${id(revision)}`),
         press: (triggerId, eventId) => call('POST', `/triggers/${id(triggerId)}/press`, { event_id: eventId }),

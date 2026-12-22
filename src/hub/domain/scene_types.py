@@ -492,6 +492,8 @@ class ScenePlan:
     exclusive: frozenset[PortRef]
     #: Other outputs the resulting pictures depend on: many readers, no writer.
     shared: frozenset[PortRef]
+    #: Whoever pressed the button of a trigger that ``principal_id`` owns. They need the permission as well.
+    pressed_by: str | None = None
 
     def __post_init__(self) -> None:
         _require_utc(self.expires_at)
@@ -698,4 +700,6 @@ class SceneExecutor(Protocol):
 class SceneRunner(Protocol):
     """What a button, schedule or client calls: plan a saved scene now and execute it."""
 
-    async def run(self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None) -> Receipt: ...
+    async def run(
+        self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None, expected_digest: str | None = None
+    ) -> Receipt: ...

@@ -260,6 +260,84 @@ async def test_a_button_runs_a_scene_once_and_keeps_its_history(matrices, tmp_pa
         assert "desk starts it" in (await api("DELETE", f"/scenes/pc?revision={(await api('GET', '/scenes/pc'))['revision']}", None, 409))["error"]
 
 
+@pytest.mark.parametrize("waits_for", ["its turn", "its second step"])
+async def test_a_limit_that_is_saved_while_a_pressed_scene_waits_still_counts(matrices, tmp_path, waits_for):
+    def rooms(scene_id: str, *steps: tuple[int, int] | int) -> dict[str, Any]:
+        """A scene of routes (input, output) and of waits in milliseconds, on the one matrix that the tablet may use."""
+        made = [{"kind": "wait", "milliseconds": step} if isinstance(step, int) else
+                {"kind": "route", "device_id": "bk-rooms", "source_port_id": f"in{step[0]}",
+                 "destination_port_id": f"out{step[1]}"} for step in steps]
+        return {**scene(scene_id), "scope": "local", "device_ids": ["bk-rooms"], "steps": made}
+
+    async def step_ends(run_id: str) -> None:
+        async with asyncio.timeout(10):
+            while (await api("GET", f"/runs/{run_id}"))["steps"][0]["state"] != "confirmed":
+                await asyncio.sleep(0.01)
+
+    first_waits = waits_for == "its turn"
+    async with hub(tmp_path) as api:
+        await set_up(api, matrices, rooms("before", (3, 2), 60_000, (4, 1)), rooms("own", (1, 1)),
+                     rooms("two", (1, 3), 1_000, (2, 4)))
+        button = {"trigger_id": "b", "name": "B", "scene_id": "own" if first_waits else "two", "enabled": True,
+                  "when": {"kind": "button"}}
+        await api("PUT", "/triggers/b", {"revision": None, "trigger": button})
+        accepted: list[str] = []
+        accept = api.service._journal.accept
+
+        async def note(*request: Any) -> Any:
+            receipt, new = await accept(*request)
+            accepted.append(receipt.run_id)
+            return receipt, new
+
+        api.service._journal.accept = note
+        if first_waits:
+            before = await api("POST", "/scenes/before/run", {"idempotency_key": "k"}, 202)
+            await step_ends(before["run_id"])
+        pressed = asyncio.create_task(api.service.press("b", "e", "tablet"))
+        async with asyncio.timeout(10):
+            while len(accepted) < 1 + first_waits:
+                await asyncio.sleep(0.01)
+        if not first_waits:
+            await step_ends(accepted[0])
+        saved = await api("GET", "/setup")
+        saved["setup"]["clients"][0]["device_ids"] = []
+        await api("PUT", "/setup", {"revision": saved["revision"], "setup": saved["setup"]})
+        if first_waits:
+            await api("POST", f"/runs/{before['run_id']}/cancel")
+        ended = await pressed
+        assert ended["run"]["steps"][-1]["outcome"] == "policy_rejected"
+    assert routes(matrices["bk-rooms"]) == ([5, 3, 5, 5] if first_waits else [5, 5, 1, 5]) + [5] * 4
+
+
+async def test_a_pressed_scene_is_refused_whole_when_one_of_its_matrices_is_not_allowed_any_more(matrices, tmp_path):
+    def route(device_id: str) -> dict[str, Any]:
+        return {"kind": "route", "device_id": device_id, "source_port_id": "in1", "destination_port_id": "out4"}
+
+    async with hub(tmp_path) as api:
+        await set_up(api, matrices, {**scene("both"), "device_ids": ["bk-pc", "bk-rooms"],
+                                     "steps": [route("bk-rooms"), route("bk-pc")]})
+        button = {"trigger_id": "b", "name": "B", "scene_id": "both", "enabled": True, "when": {"kind": "button"}}
+        await api("PUT", "/triggers/b", {"revision": None, "trigger": button})
+
+        async def limit(*device_ids: str) -> None:
+            saved = await api("GET", "/setup")
+            saved["setup"]["clients"][0]["device_ids"] = list(device_ids)
+            await api("PUT", "/setup", {"revision": saved["revision"], "setup": saved["setup"]})
+
+        await limit("bk-pc", "bk-rooms")
+        accept = api.service._journal.accept
+
+        async def then_limit(*request: Any) -> Any:
+            accepted = await accept(*request)
+            await limit("bk-rooms")
+            return accepted
+
+        api.service._journal.accept = then_limit
+        ended = await api.service.press("b", "e", "tablet")
+        assert [step["outcome"] for step in ended["run"]["steps"]] == ["policy_rejected"] * 2
+    assert routes(matrices["bk-rooms"]) == routes(matrices["bk-pc"]) == [5] * 8
+
+
 async def test_a_new_address_connects_again_without_touching_the_others(matrices, tmp_path):
     async with hub(tmp_path) as api:
         await set_up(api, matrices, scene("pc", ("pc/out", "monitor/in")))

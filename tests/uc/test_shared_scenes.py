@@ -7,7 +7,7 @@ from typing import Any
 
 import aiohttp
 
-from tests.sim.test_sim_multi_matrix_api import matrices, routes, scene, setup  # noqa: F401  (matrices is a fixture)
+from tests.sim.test_sim_multi_matrix_api import CABLES, matrices, routes, scene, setup  # noqa: F401  (matrices is a fixture)
 
 from ._helpers import wait_for
 
@@ -102,7 +102,9 @@ async def test_shared_scenes_run_while_the_single_matrix_is_away(
 ):
     hub = await uc_hub_factory(extra_env=switched_on(uc_simulator, *matrices.values()))
     async with api_of(hub) as ask:
-        await prepare(ask, matrices, scene("pc", ("pc/out", "monitor/in")))
+        wii = scene("wii", ("console-1/out", "room-1/in"))
+        wii["steps"][0]["via"] = [f"cable-{CABLES.index(('bk-console/out1', 'bk-rooms/in1'))}"]
+        await prepare(ask, matrices, scene("pc", ("pc/out", "monitor/in")), wii)
         remote = await uc_remote_factory(url=hub.uc_url)
         await sim.set_faults({"drop_http": True, "telnet_refuse": True})
 
@@ -112,6 +114,14 @@ async def test_shared_scenes_run_while_the_single_matrix_is_away(
         assert await wait_for(away, timeout=20)
         assert (await remote.entity_state("button.shared_scene_pc"))["state"] == "AVAILABLE"
         assert (await remote.button_push("button.shared_scene_pc"))["code"] == 200
+        assert routes(matrices["bk-pc"])[0] == 1
+        # Also from a page or an activity of the big remote, but nothing that needs the single matrix.
+        matrices["bk-pc"].state.outputs[0].source = 7
+        both = ["SHARED_SCENE_wii", "SHARED_SCENE_pc"]
+        assert (await remote.remote_send_cmd_sequence("remote.orei_matrix", [*both, "PRESET_1"]))["code"] == 503
+        assert routes(matrices["bk-pc"])[0] == 7
+        assert (await remote.remote_send_cmd_sequence("remote.orei_matrix", both))["code"] == 200
+        assert (await remote.remote_send_cmd("remote.orei_matrix", "SHARED_SCENE_pc"))["code"] == 200
         assert routes(matrices["bk-pc"])[0] == 1
 
 

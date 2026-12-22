@@ -233,8 +233,11 @@ class Between:
         self.run_ids: list[str] = []
         self.arrived = asyncio.Event()
         self.release = asyncio.Event()
+        self.before_press: Callable[[], Any] = lambda: None
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
+        if request.path.endswith("/press"):
+            await asyncio.to_thread(self.before_press)
         async with aiohttp.ClientSession(auto_decompress=False) as session, session.request(
             request.method, URL + request.path_qs, data=await request.read(),
             headers={name: request.headers[name] for name in ("X-API-Key", "Content-Type") if name in request.headers},
@@ -329,6 +332,20 @@ async def test_a_button_needs_a_preview_too_and_one_event_runs_once(connect: Con
         assert again["run"]["run_id"] == pressed["run"]["run_id"]
         assert len((await mcp.call("get_trigger_history", trigger_id="tv-button"))["occurrences"]) == 1
         assert (await mcp.call("list_my_runs"))["runs"][0]["run_id"] == pressed["run"]["run_id"]
+
+
+async def test_a_button_that_gets_another_scene_right_before_the_press_runs_nothing(
+    connect: Connect, between: tuple[Between, str]
+) -> None:
+    proxy, url = between
+    trigger = {"trigger_id": "swapped", "name": "swapped", "scene_id": "room-two", "enabled": True, "when": {"kind": "button"}}
+    path = "/api/multi-matrix/triggers/swapped"
+    revision = request("PUT", path, {"revision": None, "trigger": trigger})["data"]["revision"]
+    proxy.before_press = lambda: request("PUT", path, {"revision": revision, "trigger": {**trigger, "scene_id": "desk"}})
+    async with connect(url=url) as mcp:
+        digest = (await mcp.call("preview_scene", scene_id="room-two"))["digest"]
+        pressed = await mcp.call("press_button", trigger_id="swapped", preview_digest=digest)
+        assert (pressed["state"], pressed["outcome"], pressed["run"]) == ("refused", "policy_rejected", None)
 
 
 async def test_a_key_for_one_matrix_cannot_reach_the_others(connect: Connect) -> None:

@@ -749,6 +749,9 @@ class OreiMatrix:
         host = f"[{self.host}]" if ":" in self.host else self.host
         return f"{protocol}://{host}:{self.port}/cgi-bin/instr"
 
+    def _http_session(self, connector: aiohttp.TCPConnector) -> aiohttp.ClientSession:
+        return aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(), connector=connector)
+
     async def _connect_once(self) -> bool:
         """One login attempt, then Telnet. Used through :meth:`connect`."""
         if self._intentional_disconnect:
@@ -790,7 +793,7 @@ class OreiMatrix:
                         resolver=resolver,
                         use_dns_cache=False,
                     )
-                self._session = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(), connector=connector)
+                self._session = self._http_session(connector)
                 self._owned_session = self._session
 
             _LOG.debug("Authenticating with matrix...")

@@ -273,6 +273,20 @@ test('removing a matrix takes its cables, rules and open forms along', async ({ 
   expect(await saved(bench)).toMatchObject({ devices: [{ device_id: 'desk-pc' }], connections: [] });
 });
 
+test('a typed login goes with its removed matrix and does not stop the next save', async ({ page, bench }) => {
+  await empty(bench);
+  await open(page);
+  await find(page, 0, ['Admin', 'admin']);
+  await page.getByRole('form', { name: 'Add a matrix' }).getByLabel('Name').fill('Consoles');
+  await page.getByRole('button', { name: 'Add this matrix' }).click();
+  await card(page, 'consoles').getByRole('button', { name: 'Remove Consoles' }).click();
+  await expect(card(page, 'consoles')).toHaveCount(0);
+  await addDevice(page, 'Desk PC', /^Source/);
+  await save(page);
+  await expect(said(page)).toContainText('Saved.');
+  expect(await saved(bench)).toMatchObject({ devices: [{ device_id: 'desk-pc' }] });
+});
+
 test('what a scene uses stays, and the scene is named', async ({ page, bench }) => {
   await open(page);
   await card(page, 'monitor').getByRole('button', { name: 'Remove Desk monitor' }).click();

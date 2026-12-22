@@ -62,6 +62,59 @@ test('a double click and a lost answer press only once', async ({ page, bench })
   expect(await bench.api('get', '/triggers/twice/history')).toHaveLength(1);
 });
 
+test('a press without any answer is asked about, also after a reload, and not pressed anew', async ({ page, bench }) => {
+  await save(bench, 'lost', 'Lost');
+  const events: string[] = [];
+  let lose = true;
+  await page.route('**/press', async (route) => {
+    events.push(route.request().postDataJSON().event_id);
+    if (!lose) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+  await open(page);
+  await button(page, 'Press now Lost').click();
+  await expect(page.locator('.mm-status')).toContainText('It is unknown whether the scene started.');
+  await expect(button(page, 'Ask again about the last press Lost')).toBeVisible();
+  await page.reload();
+  lose = false;
+  await button(page, 'Ask again about the last press Lost').click();
+  await expect(page.locator('.mm-status')).toHaveText('“Lost”: Done. Every step is confirmed.');
+  expect(new Set(events).size).toBe(1);
+  expect(await bench.api('get', '/triggers/lost/history')).toHaveLength(1);
+  // Now it is a new wish.
+  await button(page, 'Press now Lost').click();
+  await expect.poll(async () => (await bench.api('get', '/triggers/lost/history')).length).toBe(2);
+});
+
+test('the second click of a slow double click does not press again', async ({ page, bench }) => {
+  await save(bench, 'quick', 'Quick');
+  await open(page);
+  await button(page, 'Press now Quick').click();
+  await expect(page.locator('.mm-status')).toHaveText('“Quick”: Done. Every step is confirmed.');
+  await button(page, 'Press now Quick').dispatchEvent('click', { detail: 2 });
+  await page.waitForTimeout(300);
+  expect(await bench.api('get', '/triggers/quick/history')).toHaveLength(1);
+});
+
+test('a time is not saved in another time zone than the form shows', async ({ page, bench }) => {
+  await open(page);
+  await button(page, 'New button or schedule').click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Morning');
+  await page.getByLabel('Scene to start').selectOption('PC on the desk monitor');
+  await page.getByLabel('Chosen weekdays').check();
+  await page.getByLabel('Monday').check();
+  await page.getByLabel(`Time in ${ZONE}`).fill('07:00');
+  const { revision, setup } = await bench.api('get', '/setup');
+  await bench.api('put', '/setup', { revision, setup: { ...setup, time_zone: 'America/Denver' } });
+  await button(page, 'Save').click();
+  await expect(page.getByRole('alert')).toContainText(`changed from ${ZONE} to America/Denver meanwhile`);
+  expect(await bench.api('get', '/triggers')).toEqual([]);
+  await expect(page.getByLabel('Time in America/Denver')).toHaveValue('07:00');
+  await button(page, 'Save').click();
+  await expect(card(page, 'Morning')).toContainText('Every Monday at 07:00 (America/Denver)');
+});
+
 test('a refused press says why', async ({ page, bench }) => {
   const steps = [{
     kind: 'show_source', via: [], source: { device_id: 'pc', port_id: 'out' }, destination: { device_id: 'capture', port_id: 'in' },

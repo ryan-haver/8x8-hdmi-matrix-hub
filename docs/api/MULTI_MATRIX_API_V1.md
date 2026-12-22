@@ -29,7 +29,7 @@ The access guard answers 401, 403, 415, 421 and 429 as it does for every other r
 | --- | --- | --- |
 | 400 | `bad_request` | The body has a missing or unknown field |
 | 404 | `not_found` | No such scene, trigger, run or block |
-| 409 | `conflict` | `details.reason` is `changed` (somebody changed it meanwhile), `in_use` (with the `scene_id` or `trigger_id` that uses it) or `blocked` (with the `device_id` and `port_id` of a blocked output) |
+| 409 | `conflict` | `details.reason` is `changed` (somebody changed it meanwhile), `in_use` (with the `scene_id` or `trigger_id` that uses it), `blocked` (with the `device_id` and `port_id` of a blocked output) or `time_zone` (with the `time_zone` of the hub now) |
 | 409 | a scene outcome such as `policy_rejected` | The scene is refused and nothing was sent; `details.subject` names the port or device |
 | 422 | `invalid` | A mistake in a document; `details.path` names its place, such as `scene.steps[0].via` |
 | 503 | `not_available` | Multi-matrix control is off or did not start |
@@ -75,9 +75,9 @@ All paths begin with `/api/multi-matrix`.
 | `GET /runs/{run_id}` | | a run |
 | `POST /runs/{run_id}/cancel` | | a run; nothing is undone |
 | `GET /triggers` | | `[{revision, trigger, next_run_at}]` |
-| `PUT /triggers/{trigger_id}` | `{revision, trigger}` | `{revision, trigger, next_run_at}` |
+| `PUT /triggers/{trigger_id}` | `{revision, trigger, time_zone?}` | `{revision, trigger, next_run_at}` |
 | `DELETE /triggers/{trigger_id}?revision=` | | `null`; the history stays |
-| `POST /triggers/{trigger_id}/press` | `{event_id}` | an occurrence, when the run is over |
+| `POST /triggers/{trigger_id}/press` | `{event_id, preview_digest?}` | an occurrence, when the run is over |
 | `GET /triggers/{trigger_id}/history` | | occurrences, newest first |
 
 ### Setup
@@ -177,6 +177,11 @@ setup's `time_zone`. It acts for whoever saved it, with the permissions that cal
 it runs.
 
 An occurrence is `{scene_id, state, recorded_at, event_id, due_at, outcome, detail, run}`;
+With `preview_digest` in a press, only the scene of that preview runs. If the button starts something else by
+now, the occurrence is `refused` with `policy_rejected`, and its event ID is used up.
+
+With `time_zone` in the request, a schedule is saved only while the hub still has that time zone.
+
 `state` is `claimed`, `finished`, `refused`, `missed` or `interrupted`. A time that passed while the
 hub was off is `missed` and never run late. In the history a client gets `run` only for its
 own runs, otherwise `null`.
@@ -187,6 +192,11 @@ In `multi_matrix` in the data folder: `installation.json`, `logins.json` (passwo
 text, like the single matrix's), `scene_journal.sqlite3` and `occurrences.sqlite3`. Back up all four together
 while the hub is stopped, and put back all four together. If a file is damaged or does not fit the others, multi-matrix control does not start, the
 file is left as it is, and the rest of the hub works.
+
+The same holds when `scene_journal.sqlite3` or `occurrences.sqlite3` is missing: without them the hub
+does not know which outputs are blocked and what already ran. If there is no backup, switch every matrix
+off and on again, so that no old command can still arrive, and create the empty file
+`start_without_records` in the folder. The next start removes it.
 
 ## Not there yet
 

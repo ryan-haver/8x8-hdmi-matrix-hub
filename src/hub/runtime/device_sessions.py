@@ -109,7 +109,7 @@ class _Session:
                 return "unknown"
 
     async def _is_bound_unit(self, transport: DeviceTransport) -> bool:
-        """Another unit can take over the address at any time: below a transport, each request may be a connection."""
+        """Another unit can take over the address at any time, so the transport is asked again at each use."""
         check = self._verify(self.device_id, self._endpoint, transport)
         try:
             bound = await self._use("verify", check, self._timing.read)

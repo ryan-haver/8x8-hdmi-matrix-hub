@@ -131,6 +131,7 @@ async def test_a_second_scene_for_an_output_waits_for_the_first_one(rig, tmp_pat
         await until(lambda: len(rig.switches) == 1)
         second = asyncio.create_task(try_to_run(service, "stream-other", "k2"))
         await asyncio.wait({second}, timeout=0.5)
+        assert not second.done() and len(rig.switches) == 1, "the second scene did not wait"
         go_on.set()
         assert outcomes(await finished(service, first["run_id"])) == ["applied"] * 3
         ended = await second

@@ -4,7 +4,6 @@ Checks everything again just before the send, sends at most once, reads back and
 claims no more than the readback proves. It never retries and writes no journal.
 
 The rules are in ``docs/api/MULTI_MATRIX_SCENE_ENGINE_V1.md``, section "Sending".
-Nothing in the running hub uses this module yet.
 """
 
 from __future__ import annotations
@@ -125,16 +124,17 @@ class Gate:
             fences = await self._journal.fences()
 
         def permission() -> Outcome | None:
-            principal = state.principal(plan.principal_id)
-            if principal is None:
-                return "policy_rejected"
-            decision = check_scene_permission(
-                state.installation_id(),
-                state.authority(),
-                principal,
-                PermissionRequest(plan.installation_id, plan.authority_epoch, (command.effect,)),
-            )
-            return None if decision.outcome == "permitted" else decision.outcome
+            wanted = PermissionRequest(plan.installation_id, plan.authority_epoch, (command.effect,))
+            for principal_id in (plan.principal_id, plan.pressed_by):
+                if principal_id is None:
+                    continue
+                principal = state.principal(principal_id)
+                if principal is None:
+                    return "policy_rejected"
+                decision = check_scene_permission(state.installation_id(), state.authority(), principal, wanted)
+                if decision.outcome != "permitted":
+                    return decision.outcome
+            return None
 
         def ready() -> bool:
             status = self._status(command.device_id)

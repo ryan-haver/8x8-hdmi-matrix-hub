@@ -69,6 +69,8 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
 
     function change(work, text = '', focus = undefined) {
         work();
+        // A typed login goes with its matrix. The hub would refuse everything because of it.
+        for (const id of state.logins.keys()) if (!M.deviceOf(state.draft, id)?.connection) state.logins.delete(id);
         render(focus);
         say(text);
     }

@@ -268,6 +268,7 @@ async def _logins_after_a_restart(hub: Hub, copy_to: Path) -> list[str | None]:
     copy_to.mkdir()
     for name in ("installation.json", "logins.json"):
         shutil.copy(hub.folder / "multi_matrix" / name, copy_to / name)
+    (copy_to / multi_matrix.START_WITHOUT_RECORDS).touch()
     used: list[str | None] = []
 
     def driver(link: Link, login: Login | None) -> Any:
@@ -366,6 +367,15 @@ async def test_a_schedule_shows_its_next_time_in_the_zone_of_the_hub(hub: Hub):
     await hub("POST", "/triggers/t/press", {"event_id": "e"}, 409)
 
 
+async def test_a_time_is_only_saved_in_the_zone_that_the_user_saw(hub: Hub):
+    await hub.save("scene", SCENE)
+    daily = {**TRIGGER, "when": {"kind": "weekly", "days": [0], "time": "07:00"}}
+    body = {"revision": None, "trigger": daily, "time_zone": "America/Denver"}
+    assert (await hub("PUT", "/triggers/t", body, 409))["details"] == {"reason": "time_zone", "time_zone": "UTC"}
+    assert await hub("GET", "/triggers") == []
+    await hub("PUT", "/triggers/t", {**body, "time_zone": "UTC"})
+
+
 async def test_a_new_time_zone_never_runs_a_time_that_was_already_over(hub: Hub):
     """12:30 in New York is 16:30 UTC. At 17:00 UTC the zone changes to UTC, where 12:30 is long over."""
     await hub.save("scene", SCENE)
@@ -433,6 +443,26 @@ async def test_an_unknown_key_is_nobody_and_a_limited_key_changes_nothing(hub: H
     await hub("PUT", "/scenes/movie", new, headers=limited)
 
 
+async def test_a_press_with_a_preview_runs_nothing_else(hub: Hub):
+    other = {**SCENE, "scene_id": "other", "name": "Other", "steps": [
+        {"kind": "route", "device_id": "bk", "source_port_id": "in1", "destination_port_id": "out2"}]}
+    for scene in (SCENE, other):
+        await hub.save("scene", scene)
+    saved = await hub.save("trigger", TRIGGER)
+    digest = (await hub("POST", "/scenes/movie/preview"))["digest"]
+
+    async def press(event_id: str) -> dict[str, Any]:
+        return await hub("POST", "/triggers/t/press", {"event_id": event_id, "preview_digest": digest})
+
+    first = await press("1")
+    assert first["run"]["scene_id"] == "movie"
+    await hub.save("trigger", {**TRIGGER, "scene_id": "other"}, saved["revision"])
+    ended = await press("2")
+    assert (ended["state"], ended["outcome"], ended["run"]) == ("refused", "policy_rejected", None)
+    assert "preview is out of date" in ended["detail"]
+    assert await press("1") == first and await press("2") == ended
+
+
 async def test_a_scene_that_is_changed_after_the_press_is_checked_as_it_runs(hub: Hub, monkeypatch: pytest.MonkeyPatch):
     key = await (await hub.client.post("/api/auth/api-keys", json={"name": "Tablet"})).json()
     setup = _setup()
@@ -468,14 +498,38 @@ async def test_a_file_that_is_damaged_or_does_not_fit_is_named_and_left_alone(
     assert (folder / name).read_text(encoding="utf-8") == content
 
 
-async def test_a_lost_journal_is_mentioned_in_the_log(hub: Hub, tmp_path: Path, caplog: pytest.LogCaptureFixture):
-    folder = tmp_path / "copy"
-    folder.mkdir()
-    shutil.copy(hub.folder / "multi_matrix" / "installation.json", folder)
-    service = MultiMatrix(folder)
+@pytest.mark.parametrize("lost", ["scene_journal.sqlite3", "occurrences.sqlite3"])
+async def test_lost_records_stop_the_start_until_a_person_decides(tmp_path: Path, lost: str):
+    async def start() -> None:
+        service = MultiMatrix(tmp_path)
+        await service.start()
+        await service.stop()
+
+    await start()
+    word = tmp_path / multi_matrix.START_WITHOUT_RECORDS
+    for _ in range(2):  # the word counts for one start
+        (tmp_path / lost).unlink()
+        for _ in range(2):
+            with pytest.raises(DocumentError, match=f"{re.escape(lost)}: is missing"):
+                await start()
+            assert not (tmp_path / lost).exists()
+        word.touch()
+        await start()
+        assert (tmp_path / lost).exists() and not word.exists()
+    word.touch()
+    await start()  # and it is not kept for a later loss
+    assert not word.exists()
+
+
+async def test_a_first_start_that_broke_off_is_not_taken_for_a_loss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(multi_matrix, "OccurrenceStore", None)  # the hub ends after the journal was made
+        with pytest.raises(TypeError):
+            await MultiMatrix(tmp_path).start()
+    service = MultiMatrix(tmp_path)
     await service.start()
     await service.stop()
-    assert "scene_journal.sqlite3 is missing" in caplog.text
+    assert (tmp_path / "installation.json").exists()
 
 
 @pytest.mark.parametrize("said", [None, False, "true", 1])

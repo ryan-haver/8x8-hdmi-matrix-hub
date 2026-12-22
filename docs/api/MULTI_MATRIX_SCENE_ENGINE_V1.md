@@ -54,7 +54,7 @@ The gate checks these in order. The first one that fails decides, and nothing is
 | Check | Outcome |
 | --- | --- |
 | The plan and the current state name the same installation. | `installation_mismatch` |
-| The caller exists and may cause the effect, by the permission check. | its outcome; an unknown caller gives `policy_rejected` |
+| The caller, and whoever pressed the button if there is one, exists and may cause the effect, by the permission check. | its outcome; an unknown caller gives `policy_rejected` |
 | The mode is `standalone`. In delegated mode nothing is ever sent directly. | `policy_rejected` |
 | The plan has not expired. | `policy_rejected` |
 | Topology, policy, scene and dependency revisions are the current ones. | `topology_conflict` for the topology, otherwise `policy_rejected` |
@@ -66,7 +66,7 @@ The gate checks these in order. The first one that fails decides, and nothing is
 
 The checks run before the claim, after it, and once more inside the session when nothing else uses the device any more. A poll can take seconds, and a permission, a plan or the caller's wish may end during it. Nothing is awaited between that last yes and the send.
 
-The session asks the device which unit it is before every send, just before the last checks, and after every reading. Below a session each request may be a new connection, and another unit may have taken over the address. If it is another one, or it does not say, nothing is sent and the reading does not count.
+The session asks the device which unit it is before every send, just before the last checks, and after every reading. If it is another one, or it does not say, nothing is sent and the reading does not count. For a BK-808, all requests of one login use the same network connection, and none is opened in its place: when it ends, the session is offline and connects and verifies again. So the unit that was asked is the one that was read and that gets the command, also when another one takes over the address in between. This needs a matrix that keeps its connection open; firmware V1.10.01 says that it does so for 200 seconds.
 
 A session is ready only while its binding is verified. A lost login ends the connection, and only a new one with a new verification makes the session ready again, because another unit may answer at the address by then. Until then it is offline and its `last_error` says why, so the check of the binding is a second safeguard.
 
@@ -114,4 +114,4 @@ After the send:
 - A run missed by more than 60 seconds, for example while the hub was off, is recorded as missed and does not run late.
 - If the previous run of the same trigger is not finished, the new one is refused and recorded.
 - Each occurrence is claimed durably before it runs. Two schedulers never run the same occurrence. A claim whose run did not finish before a restart is not run again.
-- Permission is checked when the scene runs, not only when the trigger was saved. The scene acts for the owner of the trigger. Whoever pressed a button must be allowed to use every device of the scene as it is planned then.
+- Permission is checked when the scene runs, not only when the trigger was saved. The scene acts for the owner of the trigger. Whoever pressed a button must be allowed to use every device of the scene as it is planned then, also when the scene had to wait for its turn, and the device of each command when that is sent.

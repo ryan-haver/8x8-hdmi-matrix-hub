@@ -2,11 +2,12 @@
 
 It adds no protocol of its own. It only keeps the driver from repeating a send and from logging in again by
 itself: after a lost login another unit may answer at the address, so only the session connects, and it verifies
-the unit each time. It says exactly as much about a send as the matrix answered. It takes ``result`` 1 to a switch
+the unit each time. The driver has to keep one network connection for all requests of a login, so that the unit
+that was asked is the one that is read and gets the command. It says exactly as much about a send as the matrix answered. It takes ``result`` 1 to a switch
 command as "carried out". The capture of firmware V1.10.01 in ``tests/fixtures/device`` fits that: 1 for the one
 switch it holds, with the new route afterwards, and 0 for impossible ports. That the answer never comes before the
 switch is still to be confirmed on a real matrix, before this is used with one. The rules are in
-``docs/api/MULTI_MATRIX_SCENE_ENGINE_V1.md``. Nothing in the running hub uses it yet.
+``docs/api/MULTI_MATRIX_SCENE_ENGINE_V1.md``.
 """
 
 from __future__ import annotations

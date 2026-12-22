@@ -264,6 +264,49 @@ test('after a lost answer the same request goes out again and nothing is sent tw
   expect(await switches(request)).toBe(1);
 });
 
+test('the preview shows the cables that it was made with, not those of the open list', async ({ page, bench, request }) => {
+  await allShow(request, 8);
+  await save(bench, 'plain', 'Plain', [
+    { kind: 'route', device_id: 'bk-console', source_port_id: 'in1', destination_port_id: 'out1' }], ['bk-console']);
+  await open(page);
+  const { revision, setup } = await bench.api('get', '/setup');
+  const [one, two] = ['in1', 'in2'].map((name) =>
+    setup.connections.find((cable: any) => cable.to.device_id === 'bk-console' && cable.to.port_id === name));
+  [one.from, two.from] = [two.from, one.from];
+  await bench.api('put', '/setup', { revision, setup });
+  await button(page, 'Run Plain').click();
+  await expect(page.locator('.mm-plan li').first()).toContainText('Console 2 from Input 1 on Output 1');
+  await button(page, 'Run now').click();
+  await expect(headline(page)).toHaveText('Done. Every step is confirmed.');
+});
+
+test('a run is found again after a reload, also when its answer never came', async ({ page, bench, request }) => {
+  await allShow(request, 8);
+  await save(bench, 'slow', 'Slow', [show('pc', 'monitor'), wait(3000)]);
+  const keys: string[] = [];
+  let lose = true;
+  await page.route('**/run', async (route) => {
+    keys.push(route.request().postDataJSON().idempotency_key);
+    if (!lose) return route.continue();
+    await route.fetch(); // the hub gets it, but the answer is lost
+    return route.abort();
+  });
+  await open(page);
+  await run(page, 'Slow');
+  await expect.poll(() => keys.length).toBeGreaterThan(0);
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: 'It is unknown whether the scene started.' })).toBeVisible();
+  lose = false;
+  await button(page, 'Ask again').click();
+  await expect(button(page, 'Cancel the run')).toBeVisible();
+  await page.reload(); // now the answer is known, so it goes on by itself
+  await expect(headline(page)).toHaveText('Done. Every step is confirmed.');
+  expect(new Set(keys).size).toBe(1);
+  expect(await switches(request)).toBe(1);
+  await page.reload();
+  await expect(card(page, 'Slow')).toBeVisible();
+});
+
 test('somebody else saved it meanwhile: the draft stays, and the user decides', async ({ page, bench }) => {
   await open(page);
   await button(page, 'Edit PC on the desk monitor').click();

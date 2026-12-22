@@ -2,7 +2,7 @@
 MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => {
     const { el } = MultiMatrix;
     const {
-        UNBLOCK, ask, button, conflict, explain, field, fill, keep, keepFocus, lost, newKey, select, stage: makeStage, untilAnswered, why,
+        UNBLOCK, ask, button, conflict, explain, field, fill, keep, keepFocus, lost, newKey, note, select, stage: makeStage, untilAnswered, why,
     } = multiMatrixWords;
     const stage = makeStage(view, page);
     const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -12,6 +12,8 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
     const waits = (trigger) => ['button', 'event'].includes(trigger.when.kind);
     /** Triggers whose press is on its way, so that a second click does not press again. */
     const pressing = new Set();
+    /** Per trigger the event ID of a press whose answer is missing. Only with the same one can it be asked about. */
+    const unanswered = note('mm-presses');
 
     // ----------------------------------------------------------- times
 
@@ -112,7 +114,7 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
             const { zone, scenes, triggers } = await load();
             const histories = await Promise.all(triggers.map(({ trigger }) => multiMatrixApi.history(trigger.trigger_id)));
             if (signal.aborted) return;
-            const items = triggers.map((item, index) => ({ ...item, last: histories[index][0], pressed: pressing.has(item.trigger.trigger_id) }));
+            const items = triggers.map((item, index) => ({ ...item, last: histories[index][0], pressed: pressing.has(item.trigger.trigger_id), open: item.trigger.trigger_id in (unanswered.read() ?? {}) }));
             const state = JSON.stringify([zone, scenes, items]);
             if (state === drawn && !always) return; // a screen reader starts again when the page changes, so only when it must
             drawn = state;
@@ -125,14 +127,15 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
         MultiMatrix.repeat(10, signal, () => refresh());
     }
 
-    function card({ revision, trigger, next_run_at: next, last, pressed }, scenes, zone) {
+    function card({ revision, trigger, next_run_at: next, last, pressed, open }, scenes, zone) {
         const id = trigger.trigger_id;
+        const pressText = pressed ? 'Running…' : open ? 'Ask again about the last press' : 'Press now';
         const scene = scenes.find((item) => item.scene.scene_id === trigger.scene_id)?.scene.name ?? trigger.scene_id;
         const toggle = el('input', {
             id: `mm-on-${id}`, type: 'checkbox', checked: trigger.enabled,
             onchange: () => {
                 if (acting) toggle.checked = trigger.enabled;
-                else act(() => switchTo(revision, { ...trigger, enabled: toggle.checked }));
+                else act(() => switchTo(revision, { ...trigger, enabled: toggle.checked }, zone));
             },
         });
         let coming = next && `Next run: ${moment(next, zone)}`;
@@ -148,8 +151,8 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
             trigger.when.kind === 'event' && el('p', { class: 'mm-note' }, 'Name for the other system: ', el('code', {}, id)),
             el('div', { class: 'mm-switch' }, toggle, el('label', { for: toggle.id }, 'Switched on')),
             el('div', { class: 'mm-actions' },
-                waits(trigger) && trigger.enabled && button(pressed ? 'Running…' : 'Press now', () => press(trigger),
-                    { kind: 'primary', id: `mm-press-${id}`, name: `${pressed ? 'Running…' : 'Press now'} ${trigger.name}` }),
+                waits(trigger) && trigger.enabled && button(pressText, () => press(trigger),
+                    { kind: 'primary', single: true, id: `mm-press-${id}`, name: `${pressText} ${trigger.name}` }),
                 button('Edit', () => act(() => openEditor(id)), { id: `mm-edit-${id}`, name: `Edit ${trigger.name}` }),
                 button('History', () => stage.show((body, screen) => history(body, screen, trigger, zone)),
                     { id: `mm-history-${id}`, name: `History of ${trigger.name}` }),
@@ -161,30 +164,38 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
         const id = trigger.trigger_id;
         if (pressing.has(id)) return;
         pressing.add(id);
-        const event = newKey();
-        stage.say(`“${trigger.name}” is pressed. Waiting for the end of the run.`);
+        const before = unanswered.read()?.[id];
+        const event = before ?? newKey();
+        unanswered.write({ ...unanswered.read(), [id]: event });
+        stage.say(before ? `Asking about the last press of “${trigger.name}”.` : `“${trigger.name}” is pressed. Waiting for the end of the run.`);
         const look = () => refresh().catch(() => {}); // the regular look at the list reports a problem
         look();
         let text;
+        let answered = true;
         try {
             const item = await untilAnswered(() => multiMatrixApi.press(id, event), page.signal,
                 () => stage.say('The hub did not answer. Asking again. The scene will not start twice.'));
             text = ending(item).text;
         } catch (error) {
-            text = lost(error)
-                ? 'The hub does not answer. It is unknown whether the scene started. The history shows it when the hub answers again.'
-                : `Nothing was started. ${explain(error)}`;
+            answered = !lost(error) && error.status < 500; // an earlier try may have arrived although the last one failed
+            text = answered ? `Nothing was started. ${explain(error)}`
+                : 'The hub does not answer. It is unknown whether the scene started. Ask again: if it did start, you will see how it ended, and it will not start twice. Otherwise it starts then.';
         }
         pressing.delete(id);
+        if (answered) {
+            const others = unanswered.read() ?? {};
+            delete others[id];
+            unanswered.write(others);
+        }
         if (page.signal.aborted) return;
         stage.say(`“${trigger.name}”: ${text}`);
         look();
     }
 
-    async function switchTo(revision, trigger) {
+    async function switchTo(revision, trigger, zone) {
         let text;
         try {
-            const { item } = await keep('trigger', trigger, () => multiMatrixApi.saveTrigger(revision, trigger), multiMatrixApi.triggers);
+            const { item } = await keep('trigger', trigger, () => multiMatrixApi.saveTrigger(revision, trigger, zone), multiMatrixApi.triggers);
             text = item
                 ? `“${trigger.name}” is switched ${trigger.enabled ? 'on' : 'off'}.`
                 : `“${trigger.name}” was changed by somebody else meanwhile, so nothing was switched. This is how it is now.`;
@@ -239,7 +250,8 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
         else await stage.show((body, screen) => editor(body, screen, { item, zone, scenes }));
     }
 
-    function editor(body, screen, { item, zone, scenes }) {
+    function editor(body, screen, { item, zone: shownZone, scenes }) {
+        let zone = shownZone;
         const old = item?.trigger;
         let revision = item?.revision ?? null;
         let triggerId = old?.trigger_id;
@@ -311,8 +323,15 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
             busy = true;
             let result;
             try {
-                result = await keep('trigger', trigger, () => multiMatrixApi.saveTrigger(revision, trigger), multiMatrixApi.triggers);
+                result = await keep('trigger', trigger, () => multiMatrixApi.saveTrigger(revision, trigger, zone), multiMatrixApi.triggers);
             } catch (error) {
+                const { reason, time_zone: newZone } = error.body?.details ?? {};
+                if (reason === 'time_zone') {
+                    warn(`This is not saved. The time zone of the hub was changed from ${zone} to ${newZone} meanwhile. Look at the time again, then press Save.`);
+                    zone = newZone;
+                    drawTime();
+                    return;
+                }
                 warn(lost(error)
                     ? 'The hub did not answer, so it is unknown whether this is saved. Your version is still here. Press Save again.'
                     : `This is not saved. ${explain(error)}`);

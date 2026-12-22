@@ -152,16 +152,18 @@ def _saved_part(scene: dict) -> dict:
     return {key: value for key, value in scene.items() if key not in _RUN_FIELDS}
 
 
-def _compare_scenes(current: list, older: list, last_import: list) -> tuple[list, list]:
+def _compare_scenes(current: list, older: list, last_import: list) -> tuple[list, list, list]:
     """What an older release saved in ``scenes.json`` since the last import.
 
     :param last_import: the scenes of ``scenes.json`` as they were then; empty
         when that is not known, so that a scene rather comes back than gets lost.
-    :returns: ``(scenes to add, scenes that differ from the current ones)``.
+    :returns: ``(scenes to add, scenes changed only there, scenes changed in both)``.
     """
     by_id = {scene["id"]: scene for scene in current}
     before = {scene["id"]: _saved_part(scene) for scene in last_import}
-    added, differing = [], []
+    added: list = []
+    updated: list = []
+    differing: list = []
     for scene in older:
         saved = _saved_part(scene)
         if before.get(scene["id"]) == saved:
@@ -169,8 +171,9 @@ def _compare_scenes(current: list, older: list, last_import: list) -> tuple[list
         if scene["id"] not in by_id:
             added.append(scene)
         elif any(key not in by_id[scene["id"]] or by_id[scene["id"]][key] != value for key, value in saved.items()):
-            differing.append(scene)
-    return added, differing
+            untouched_here = before.get(scene["id"]) == _saved_part(by_id[scene["id"]])
+            (updated if untouched_here else differing).append(scene)
+    return added, updated, differing
 
 
 def _scenes_of_last_import(source: Path, digest: Any) -> list:
@@ -190,6 +193,7 @@ class _Import:
     content: dict
     digest: str
     added: list = field(default_factory=list)
+    updated: list = field(default_factory=list)
     differing: list = field(default_factory=list)
 
 
@@ -206,11 +210,12 @@ def _plan_import(source: Path, target: Path, payload: Any, *, merge: bool = True
         return None
     if target.name == SCENES_V2_FILENAME:
         last_import = _scenes_of_last_import(source, recorded)
-        added, differing = _compare_scenes(current["scenes"], normalized["scenes"], last_import)
-        if (added or differing) and not merge:
+        added, updated, differing = _compare_scenes(current["scenes"], normalized["scenes"], last_import)
+        if (added or updated or differing) and not merge:
             raise MigrationError(f"{source}: changed while the hub was running; a restart takes its scenes over")
-        current["scenes"] = [*current["scenes"], *added]
-        return _Import(current, digest, added, differing)
+        newer = {scene["id"]: scene for scene in updated}
+        current["scenes"] = [newer.get(scene["id"], scene) for scene in current["scenes"]] + added
+        return _Import(current, digest, added, updated, differing)
     # Shortcut dual files must agree, unless the backup shows that this alias was
     # imported before: older releases drop that note when they save shortcuts.
     imported_before = recorded is None and migration.find_backup(source, digest) is not None
@@ -246,6 +251,9 @@ def _import_catalog(source: Path, target: Path, payload: Any, *, merge: bool = T
     if plan.added and target.exists():
         names = ", ".join(repr(scene.get("name")) for scene in plan.added)
         _LOG.info("Added scenes saved by an older version of the hub: %s", names)
+    if plan.updated:
+        names = ", ".join(repr(scene.get("name")) for scene in plan.updated)
+        _LOG.info("Took over scenes changed in an older version of the hub: %s", names)
     _imports(target, plan.content)[source.name] = plan.digest
     try:
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -384,7 +384,7 @@ async def press_button(
     if trigger is None or trigger["when"].get("kind") != "button":
         raise HubError("not_found", "There is no button with this ID.", 'Use a trigger from list_triggers whose kind is "button".')
     if event_id is None or await _event(app.hub, trigger_id, event_id) is None:
-        # The hub has no digest for a press, so it is compared here, right before.
+        # The hub compares it too, when the scene starts. Here a wrong one uses up no event ID.
         preview = await app.hub.ask("POST", f"/scenes/{trigger['scene_id']}/preview")
         if preview["digest"] != preview_digest:
             raise HubError("preview_out_of_date", "This is not the digest of what the button would do now. Nothing was sent.",
@@ -393,7 +393,8 @@ async def press_button(
     event_id = event_id or uuid4().hex
     asked = app.remember(event_id, trigger_id=trigger_id)
     try:
-        occurrence = _occurrence(await app.hub.ask("POST", f"/triggers/{trigger_id}/press", {"event_id": event_id}))
+        occurrence = _occurrence(await app.hub.ask("POST", f"/triggers/{trigger_id}/press",
+                                                {"event_id": event_id, "preview_digest": preview_digest}))
     except AnswerLostError:
         # Also after a long run: the hub goes on without us, and its history says whether the press arrived.
         with contextlib.suppress(HubError):

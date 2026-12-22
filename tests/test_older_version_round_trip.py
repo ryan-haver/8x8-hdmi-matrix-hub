@@ -132,10 +132,24 @@ def test_a_scene_changed_in_both_versions_stays_and_the_older_one_is_named(data:
     assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
 
 
+def test_a_scene_changed_only_there_is_taken_over_each_time(data: Path, caplog) -> None:
+    hub = start(data)
+    assert scenes(hub) == [FIRST]
+    exclusion = {"p-evening": {"1": {"scaler": True}}}
+    for changes in ({"name": "Changed there"}, {"overrides": exclusion}, {"overrides": {}}, {"name": "Once more"}):
+        save_in_published(data, **changes)
+        hub = start(data)
+        scene, = read(data / "scenes_v2.json")["scenes"]
+        assert {key: scene[key] for key in changes} == changes
+    assert scenes(hub) == ["Once more"]
+    assert "was also changed" not in caplog.text
+
+
 def test_removing_an_exclusion_in_the_older_version_is_a_difference(data: Path, caplog) -> None:
     exclusion = {"p-evening": {"1": {"scaler": True}}}
     save_in_published(data, overrides=exclusion)
-    start(data)
+    hub = start(data)
+    hub.scenes.update_scene(by_name(hub, FIRST).id, name="Changed here")
     save_in_published(data, overrides={})
     start(data)
     assert "was also changed in an older version" in caplog.text

@@ -191,7 +191,7 @@ class UCCommandDispatcher:
                     return _to_status_code(STATUS_NOT_IMPLEMENTED)
                 return _to_status_code(await self._run_shared_scene(entity_id.removeprefix(SHARED_SCENE_BUTTON)))
 
-            if not self._is_available():
+            if not self._is_available() and not self._is_shared_only(entity_id, cmd_id, params):
                 return _to_status_code(STATUS_SERVICE_UNAVAILABLE)
 
             if entity_id == "remote.orei_matrix":
@@ -465,6 +465,14 @@ class UCCommandDispatcher:
             return ("macro", item_id) if item_id else None
 
         return None
+
+    def _is_shared_only(self, entity_id: str, cmd_id: str, params: dict[str, Any] | None) -> bool:
+        """Commands for shared scenes do not need the hub's single matrix, wherever they come from."""
+        norm = cmd_id.strip().lower()
+        if entity_id != "remote.orei_matrix" or norm not in ("send_cmd", "send_cmd_sequence"):
+            return False
+        parsed = [self._parse_matrix_command(command) for command in extract_command_sequence(norm, params) or []]
+        return bool(parsed) and all(item is not None and item[0] == "shared_scene" for item in parsed)
 
     async def _handle_matrix_remote(
         self,

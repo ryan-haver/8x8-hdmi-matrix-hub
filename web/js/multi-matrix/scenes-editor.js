@@ -222,8 +222,9 @@ const multiMatrixSceneEditor = (() => {
                 let answer;
                 try {
                     const plan = await multiMatrixApi.previewDraft(scene);
-                    const states = await multiMatrixApi.devices(); // after the preview, which reads the matrices
-                    answer = multiMatrixRuns.preview({ wiring, plan, states });
+                    // After the preview, which reads the matrices and uses the cables as they are saved now.
+                    const [{ setup }, states] = await Promise.all([multiMatrixApi.setup(), multiMatrixApi.devices()]);
+                    answer = multiMatrixRuns.preview({ wiring: multiMatrixWiring(setup, MultiMatrix.models, scenes), plan, states });
                 } catch (error) {
                     if (page.signal.aborted) return;
                     stage.say('');

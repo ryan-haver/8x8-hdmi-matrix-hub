@@ -254,6 +254,15 @@ class Stress:
         if self.chance.random() < 0.4:
             await self.kill_a_hub()
 
+    async def finish(self) -> None:
+        """One more start, because the last round may have ended with a stop or a kill that nobody has looked at."""
+        from tests.sim import test_sim_multi_matrix_faults as rigging
+
+        self.records.heal()
+        async with rigging.hub(self.folder, clock=self.clock) as service:
+            await self.compare(service, restarted=True)
+        await self.quiet()
+
     async def quiet(self) -> None:
         """Until no switch command can land any more."""
         async with asyncio.timeout(20):
@@ -353,6 +362,7 @@ async def stress(seconds: float, seed: int) -> int:
                             if time.monotonic() - reported > 30:
                                 reported = time.monotonic()
                                 print(f"{rounds} rounds, {commands + len(rig.switches)} commands", flush=True)
+                        await one.finish()
                     except Exception as error:
                         print(f"BROKEN with --seed {seed} in round {rounds + 1}: {type(error).__name__}: {error}")
                         traceback.print_exception(error, file=sys.stdout)

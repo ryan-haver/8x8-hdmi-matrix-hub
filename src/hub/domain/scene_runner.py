@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from weakref import WeakKeyDictionary
 
@@ -109,12 +109,15 @@ class Runner:
         """The steps the scene would take now. Sends nothing. ``draft`` stands in for the saved scene."""
         return await self._plan(scene_id, principal_id, draft)
 
-    async def run(self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None) -> Receipt:
+    async def run(
+        self, scene_id: str, key: ReceiptKey, *, pressed_by: str | None = None, expected_digest: str | None = None
+    ) -> Receipt:
         """Run the scene and return the finished receipt. A repeated call finds its run, as with ``start``.
 
-        Whoever pressed a button, if named, must be allowed to use every device of the scene, too.
+        Whoever pressed a button, if named, must be allowed to use every device of the scene when its turn comes, and
+        the device of each command when that is sent. ``expected_digest`` is as with ``start``.
         """
-        plan = await self._plan_or_known(scene_id, key, None, pressed_by)
+        plan = await self._plan_or_known(scene_id, key, expected_digest, pressed_by)
         if isinstance(plan, Receipt):
             return await self._executor.follow(plan)
         return await self._executor.execute(plan, key)
@@ -160,7 +163,7 @@ class Runner:
         return await self._executor.cancel(run_id)
 
     async def _plan_again(self, plan: ScenePlan) -> ScenePlan:
-        return await self._plan(plan.scene_id, plan.principal_id)
+        return await self._plan(plan.scene_id, plan.principal_id, pressed_by=plan.pressed_by)
 
     def _basis(self, scene_id: str, principal_id: str) -> RequestBasis | None:
         """What a request for this scene is based on now, or None when the scene itself is not valid any more."""
@@ -193,7 +196,7 @@ class Runner:
             presser = saved.principals.get(pressed_by)
             if presser is None or not saved.scenes[scene_id].device_ids <= presser.device_ids:
                 raise SceneRefusedError("policy_rejected", "the caller may not run this scene")
-        return plan_scene(
+        plan = plan_scene(
             scene_id,
             topology=saved.topology,
             policy=saved.policy,
@@ -206,6 +209,7 @@ class Runner:
             fenced=fenced,
             under_way=under_way,
         )
+        return replace(plan, pressed_by=pressed_by)
 
     async def _observe(self, own: frozenset[str]) -> list[DeviceObservation]:
         """What each device shows now. What cannot be read or is too old is left out, so it is unknown.

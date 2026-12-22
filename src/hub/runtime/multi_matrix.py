@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
+import aiohttp
+
 from _file_io import atomic_write_json
 from orei_matrix import OreiMatrix, write_verdict
 
@@ -66,7 +68,7 @@ T = TypeVar("T")
 class ConflictError(Exception):
     """The saved state does not allow this change. ``reason`` and ``more`` say why in a form a program can use."""
 
-    def __init__(self, message: str, reason: Literal["changed", "in_use", "blocked"], **more: str) -> None:
+    def __init__(self, message: str, reason: Literal["changed", "in_use", "blocked", "time_zone"], **more: str) -> None:
         super().__init__(message)
         self.details = {"reason": reason, **more}
 
@@ -94,6 +96,10 @@ class _Target:
     login: Login | None
 
 
+#: The file with which a person says that the records are lost and that no old command can arrive any more.
+START_WITHOUT_RECORDS = "start_without_records"
+
+
 @dataclass(frozen=True)
 class _Saved:
     """One consistent state: the JSON as saved, and the same content as the engine's types."""
@@ -109,6 +115,24 @@ class _Driver(OreiMatrix):
 
     async def _connect_telnet(self) -> bool:
         return False
+
+    def _http_session(self, connector: aiohttp.TCPConnector) -> aiohttp.ClientSession:
+        """Everything from the login on goes through one network connection, and a second one is refused.
+
+        A connection leads to one unit until it ends. So the unit that said its hardware address is the one that
+        was read and that gets the command, whatever happens to the address meanwhile.
+        """
+        opened = False
+
+        async def only_once(*_: object) -> None:
+            nonlocal opened
+            if opened:
+                raise aiohttp.ClientConnectionError("the connection to the matrix has ended")
+            opened = True
+
+        trace = aiohttp.TraceConfig()
+        trace.on_connection_create_start.append(only_once)
+        return aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(), connector=connector, trace_configs=[trace])
 
 
 def open_driver(link: Link, login: Login | None) -> OreiMatrix:
@@ -144,11 +168,13 @@ class MultiMatrix:
         """Load everything and connect. Raises when a file is damaged: then nothing is connected or overwritten."""
         self._saved = await asyncio.to_thread(self._load)
         self._logins = await asyncio.to_thread(self._load_logins)
+        await asyncio.to_thread(self._check_records)
         self._journal = await FileSceneJournal.open(self._folder / "scene_journal.sqlite3", self._clock)
         for receipt in await self._journal.recover():
             _LOG.warning("Scene run %s was broken off by the last stop of the hub", receipt.run_id)
         self._occurrences = await asyncio.to_thread(OccurrenceStore, self._folder / "occurrences.sqlite3")
         await asyncio.to_thread(self._occurrences.recover)
+        await asyncio.to_thread(self._records_are_there)
         self._sessions = DeviceSessions(self._open, self._verify, timing=self._timing)
         self._runner = Runner(self._installation, self._sessions, self._journal, self._clock)
         self._start_sessions()
@@ -180,15 +206,28 @@ class MultiMatrix:
             document = {"schema_version": 1, "installation_id": f"hub-{uuid4().hex[:12]}", "generation": 0,
                         "setup": EMPTY_SETUP, "scenes": {}, "triggers": {}}
             self._folder.mkdir(parents=True, exist_ok=True)
-            atomic_write_json(path, document)
         else:
             document = _json_file(path)
-            if not (self._folder / "scene_journal.sqlite3").exists():
-                _LOG.warning("scene_journal.sqlite3 is missing beside %s, so blocked outputs and earlier runs are "
-                             "not known any more", path)
         if not isinstance(document, dict) or document.get("schema_version") != 1:
             raise DocumentError("installation", "is not a file of this version")
         return _read(document)
+
+    def _check_records(self) -> None:
+        """Without its records the hub would forget blocked outputs and could repeat a run. So a person decides."""
+        if not (self._folder / "installation.json").exists() or (self._folder / START_WITHOUT_RECORDS).exists():
+            return
+        for name in ("scene_journal.sqlite3", "occurrences.sqlite3"):
+            if not (self._folder / name).exists():
+                raise DocumentError(name, "is missing, so the hub does not know which outputs are blocked and what "
+                                          "already ran. Put back a backup of the whole folder. Without one, switch "
+                                          "every matrix off and on again, so that no old command can still arrive, "
+                                          f"and then create the empty file {START_WITHOUT_RECORDS} in the same folder")
+
+    def _records_are_there(self) -> None:
+        """From now on their absence means a loss. The setup is written last, so a broken first start is no loss."""
+        if not (self._folder / "installation.json").exists():
+            atomic_write_json(self._folder / "installation.json", self._saved.document)
+        (self._folder / START_WITHOUT_RECORDS).unlink(missing_ok=True)
 
     def _load_logins(self) -> dict[str, Login]:
         """Those of the setup that is in effect. After a crash the file may hold those of another one as well."""
@@ -458,11 +497,18 @@ class MultiMatrix:
                 due = next_occurrence(trigger.when, self._saved.setup.zone, self._clock())
         return {**item, "next_run_at": due.isoformat() if due else None}
 
-    async def save_trigger(self, document: object, revision: object, principal_id: str) -> dict[str, Any]:
-        """The trigger acts for the caller who saves it, with that caller's permissions when it runs."""
-        return await self._whole(self._save_trigger(document, revision, principal_id))
+    async def save_trigger(
+        self, document: object, revision: object, principal_id: str, time_zone: object = None
+    ) -> dict[str, Any]:
+        """The trigger acts for the caller who saves it, with that caller's permissions when it runs.
 
-    async def _save_trigger(self, document: object, revision: object, principal_id: str) -> dict[str, Any]:
+        ``time_zone`` is the one that the caller had in mind with the time. Another one now is a conflict.
+        """
+        return await self._whole(self._save_trigger(document, revision, principal_id, time_zone))
+
+    async def _save_trigger(
+        self, document: object, revision: object, principal_id: str, time_zone: object
+    ) -> dict[str, Any]:
         now = self._clock()
         parsed = parse_trigger({**document, "enabled": True} if isinstance(document, dict) and
                                type(document.get("enabled")) is bool else document, principal_id, now)
@@ -470,6 +516,9 @@ class MultiMatrix:
         async with self._saving:
             old = self._saved.document["triggers"].get(parsed.trigger_id)
             self._check_revision(revision, None if old is None else _public(old))
+            zone = self._saved.document["setup"]["time_zone"]
+            if time_zone not in (None, zone):
+                raise ConflictError(f"the time zone of the hub is {zone} now", "time_zone", time_zone=zone)
             if parsed.scene_id not in self._saved.scenes:
                 raise DocumentError("trigger.scene_id", "there is no such scene")
             await self._put_item("triggers", parsed.trigger_id,
@@ -484,16 +533,18 @@ class MultiMatrix:
             self._check_revision(revision, self._item("triggers", trigger_id)["trigger"])
             await self._put_item("triggers", trigger_id, None)
 
-    async def press(self, trigger_id: str, event_id: str, principal_id: str) -> dict[str, Any]:
+    async def press(
+        self, trigger_id: str, event_id: str, principal_id: str, preview_digest: str | None = None
+    ) -> dict[str, Any]:
         """Run the scene of a button or an event and wait for the end. The same event ID never runs twice.
 
         The scene acts for whoever saved the trigger. So a client may only press one whose scene stays on devices
-        that the client itself may use.
+        that the client itself may use. With ``preview_digest`` nothing but that preview runs.
         """
         scene_id = self._item("triggers", trigger_id)["trigger"]["scene_id"]
         if not self._saved.scenes[scene_id].device_ids <= self._saved.setup.principals[principal_id].device_ids:
             raise SceneRefusedError("policy_rejected", "the caller may not run this scene")
-        return _occurrence(await self._scheduler.deliver(trigger_id, event_id, principal_id))
+        return _occurrence(await self._scheduler.deliver(trigger_id, event_id, principal_id, preview_digest))
 
     async def history(self, trigger_id: str, principal_id: str) -> list[dict[str, Any]]:
         """A client sees that a trigger ran, but the run itself only if it is its own."""

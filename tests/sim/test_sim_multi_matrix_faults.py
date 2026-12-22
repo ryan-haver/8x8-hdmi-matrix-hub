@@ -17,20 +17,23 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hub.domain.scene_types import SceneRefusedError
+from hub.domain.scene_types import PortRef, Route, SceneRefusedError
 from hub.persistence.occurrences import OccurrenceStoreError
 from hub.persistence.scene_journal import SceneJournalError
 from hub.runtime import multi_matrix
+from hub.runtime.bk808_transport import Bk808Transport
 from hub.runtime.device_sessions import SessionTiming
 from hub.runtime.multi_matrix import MultiMatrix
+from telnet_client import register_simulator_loopback_port, unregister_simulator_loopback_port
 from tools.simulator import DeviceState, Simulator
 
 from .test_sim_multi_matrix_api import device, one_port, port
@@ -280,6 +283,34 @@ async def ready(service: MultiMatrix, *device_ids: str) -> None:
     await until(lambda: all(state(service, device_id) == "ready" for device_id in device_ids or UNITS))
 
 
+def wanted(scene: dict[str, Any]) -> list[tuple[str, int, int]]:
+    """The commands that the scene means, worked out from the cables alone and without the hub."""
+
+    def ways(start: str, sink: str) -> list[list[str]]:
+        """Every way over the cables from one output, as the names of the cables."""
+        found = []
+        for name, (output, end) in CABLES.items():
+            if output == start:
+                found += [[name]] if end == sink else [
+                    [name, *rest] for nearby, _ in CABLES.values() if nearby.split("/")[0] == end.split("/")[0]
+                    for rest in ways(nearby, sink)]
+        return found
+
+    commands = set()
+    for step in scene["steps"]:
+        if step["kind"] == "route":
+            commands.add((step["device_id"], int(step["destination_port_id"][3:]), int(step["source_port_id"][2:])))
+        elif step["kind"] == "show_source":
+            start, sink = (f"{step[end]['device_id']}/{step[end]['port_id']}" for end in ("source", "destination"))
+            [way] = [way for way in ways(start, sink) if set(step["via"]) <= set(way)]
+            for before, after in pairwise(way):
+                (device_id, input_), (_, output) = CABLES[before][1].split("/"), CABLES[after][0].split("/")
+                commands.add((device_id, int(output[3:]), int(input_[2:])))
+        else:
+            assert step["kind"] == "wait", "teach this function what the step means"
+    return sorted(commands)
+
+
 async def save_scenes(service: MultiMatrix, rig: Rig, scenes: Iterable[dict[str, Any]]) -> None:
     """Also notes which command each step means, for the comparison with what the matrices get."""
     for item in scenes:
@@ -289,6 +320,7 @@ async def save_scenes(service: MultiMatrix, rig: Rig, scenes: Iterable[dict[str,
             step["step_id"]: (command["device_id"], int(command["destination_port_id"][3:]), int(command["source_port_id"][2:]))
             for step in steps if (command := step["command"])
         }
+        assert sorted(rig.commands[item["scene_id"]].values()) == wanted(item), "the hub plans something else"
 
 
 async def set_up(service: MultiMatrix, rig: Rig, *scene_ids: str) -> None:
@@ -538,6 +570,93 @@ async def test_a_swap_between_two_readings_is_noticed_before_the_next_command(ri
         ended = await run(service, "desk-pc", "k")
     assert rig.sent(HALL) == [], "the hall matrix got the command for the desk matrix"
     assert outcomes(ended) != ["applied"]
+
+
+class Relay:
+    """Stands at the address of a matrix. Every new network connection goes to the matrix that it leads to then."""
+
+    def __init__(self, target: int) -> None:
+        self._target = target
+        self._open: set[asyncio.StreamWriter] = set()
+
+    async def __aenter__(self) -> Relay:
+        self._server = await asyncio.start_server(self._connection, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+        register_simulator_loopback_port(self.port)
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        unregister_simulator_loopback_port(self.port)
+        self._server.close()
+        await self.lead_to(self._target)
+
+    async def lead_to(self, target: int) -> None:
+        """What a new owner of the address does: the old connections end, and the next one reaches it."""
+        self._target = target
+        for writer in self._open:
+            writer.transport.abort()
+        await asyncio.sleep(0.05)  # the hub has noticed that its connection is gone and could open another one
+
+    async def _connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        there, back = await asyncio.open_connection("127.0.0.1", self._target)
+        self._open |= {writer, back}
+
+        async def pass_on(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+            with suppress(OSError):
+                while data := await source.read(65536):
+                    sink.write(data)
+            sink.close()
+
+        await asyncio.gather(pass_on(reader, back), pass_on(there, writer))
+
+
+@pytest.mark.parametrize("moment", ["between the check and the command", "only for the reading"])
+async def test_the_unit_that_was_checked_is_the_one_that_is_read_and_switched(rig, tmp_path, monkeypatch, moment):
+    unit, read = Bk808Transport.unit, Bk808Transport.read
+    armed = False
+    for output in rig[HALL].state.outputs:
+        output.source = 2
+    desk, hall = rig[DESK].https_port, rig[HALL].https_port
+    async with Relay(desk) as relay, hub(tmp_path) as service:
+        with monkeypatch.context() as patch:
+            patch.setattr(rig[DESK], "https_port", relay.port)
+            await set_up(service, rig, "desk-pc")
+
+        async def unit_then_swap(transport: Bk808Transport) -> str:
+            answer = await unit(transport)
+            if armed and transport._device_id == DESK:
+                await relay.lead_to(hall)
+            return answer
+
+        async def swap_and_read(transport: Bk808Transport) -> Any:
+            if not armed or transport._device_id != DESK:
+                return await read(transport)
+            await relay.lead_to(hall)
+            try:
+                return await read(transport)
+            finally:
+                await relay.lead_to(desk)
+
+        session = service._sessions.session(DESK)
+        before = session.status().observation.routes
+        if moment == "only for the reading":
+            monkeypatch.setattr(Bk808Transport, "read", swap_and_read)
+            armed = True
+            await until(lambda: session.status().state != "ready")
+            assert session.status().observation.routes == before
+        else:
+            monkeypatch.setattr(Bk808Transport, "unit", unit_then_swap)
+
+            async def permit() -> str | None:
+                return session.status().binding_id
+
+            command = Route(PortRef(DESK, "in1"), PortRef(DESK, "out1"))
+            async with session._busy:  # so that no reading comes first
+                sending = asyncio.create_task(session.send(command, permit))
+                await asyncio.sleep(0)
+                armed = True
+            assert await sending == "unknown"
+        assert rig.sent() == [], "the command went to the matrix that has the address now"
 
 
 # --------------------------------------------------------------- private pictures

@@ -1,16 +1,24 @@
 /** What a scene will do, and what a run of it did: the preview, the progress and the end. */
 const multiMatrixRuns = (() => {
     const { el } = MultiMatrix;
-    const { UNBLOCK, button, explain, fill, lost, newKey, pause, seconds, untilAnswered, why } = multiMatrixWords;
-
+    const { UNBLOCK, button, explain, fill, lost, newKey, note, pause, seconds, untilAnswered, why } = multiMatrixWords;
 
     const STATES = {
         pending: 'Waiting', attempting: 'Being sent', confirmed: 'Confirmed', failed: 'Failed',
         skipped: 'Skipped', cancelled: 'Cancelled', unknown: 'Unknown',
     };
 
-    /** The run started last from this page. It goes on while the user looks at another section. */
-    let going = null;
+    const saved = note('mm-run');
+    /**
+     * The run started last from this page. It goes on while the user looks at another section, and it is found again
+     * after a reload. Then it has no `wiring` yet.
+     */
+    let going = saved.read();
+
+    function keep(run) {
+        going = run;
+        saved.write(run && { scene: run.scene, plan: run.plan, states: run.states, key: run.key, receipt: run.receipt });
+    }
 
     // --------------------------------------------------------- preview
 
@@ -126,8 +134,9 @@ const multiMatrixRuns = (() => {
      * The screen of one scene from the preview to the end. `edit` and `back` lead to the other screens.
      * With `resume` it shows the run that is going on.
      */
-    function screen({ scene, wiring, stage, back, edit, resume = false }) {
+    function screen({ scene, wiring: known, stage, back, edit, resume = false }) {
         return async (body, { signal }) => {
+            let wiring = known;
             const heading = el('h2', { tabindex: '-1' }, `Run “${scene.name}”`);
             const area = el('div', { id: 'mm-run' });
             const backButton = () => button('Back to all scenes', back);
@@ -146,7 +155,11 @@ const multiMatrixRuns = (() => {
                 let about;
                 try {
                     const plan = await multiMatrixApi.preview(scene.scene_id);
-                    const states = await multiMatrixApi.devices(); // after the preview, which reads the matrices
+                    // All of it after the preview: `states` because that reads the matrices, and the cables because the
+                    // digest stands for those of the preview. If they change after it, the hub refuses the run.
+                    const [{ setup }, scenes, states] = await Promise.all(
+                        [multiMatrixApi.setup(), multiMatrixApi.scenes(), multiMatrixApi.devices()]);
+                    wiring = multiMatrixWiring(setup, MultiMatrix.models, scenes);
                     about = { wiring, plan, states };
                 } catch (error) {
                     if (!signal.aborted) refused(explain(error, wiring));
@@ -163,7 +176,7 @@ const multiMatrixRuns = (() => {
                         'Something changed after the preview, so nothing was sent. This is what the scene would do now. Do you still want to run it?'),
                     preview(about),
                     el('div', { class: 'mm-actions' },
-                        button('Run now', () => { going = { ...about, scene, key: newKey(), receipt: null }; send(going); },
+                        button('Run now', () => { keep({ ...about, scene, key: newKey(), receipt: null }); send(going); },
                             { kind: 'primary', single: true, id: 'mm-run-now' }),
                         backButton()));
             }
@@ -181,21 +194,22 @@ const multiMatrixRuns = (() => {
                         unanswered(run);
                         return;
                     }
-                    going = null;
+                    keep(null);
                     stage.say('');
                     if (error.status === 409) await prepare({ digest: run.plan.digest, reason: explain(error, wiring) });
                     else refused(explain(error, wiring));
                     return;
                 }
                 stage.say('');
+                keep(run);
                 if (!signal.aborted) await follow(run);
             }
 
-            function unanswered(run) {
+            function unanswered(run, reason = 'The hub does not answer.') {
                 stage.say('');
                 fill(area,
                     el('p', { class: 'mm-warning', role: 'alert' },
-                        'The hub does not answer. It is unknown whether the scene started. You can ask again: if it did start, you will see that run, and it will not start twice.'),
+                        `${reason} It is unknown whether the scene started. You can ask again: if it did start, you will see that run, and it will not start twice. Otherwise it starts then.`),
                     el('div', { class: 'mm-actions' },
                         button('Ask again', () => send(run), { kind: 'primary', single: true }), backButton()));
             }
@@ -235,7 +249,7 @@ const multiMatrixRuns = (() => {
             }
 
             function finish(run) {
-                going = null;
+                keep(null);
                 const text = headline(run.receipt);
                 const hadFocus = area.contains(document.activeElement);
                 stage.say(text);
@@ -249,7 +263,7 @@ const multiMatrixRuns = (() => {
 
             if (!resume) await prepare();
             else if (going.receipt) follow(going);
-            else unanswered(going);
+            else unanswered(going, 'You left before the hub had answered.');
         };
     }
 

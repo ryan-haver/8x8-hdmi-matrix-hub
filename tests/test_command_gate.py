@@ -331,6 +331,20 @@ def test_a_send_that_passes_reaches_the_device_once_and_is_proven():
     assert rig.device.readbacks == 1
 
 
+@pytest.mark.parametrize(("devices", "outcome"), [
+    ({"matrix-a"}, SendResult("applied")),
+    ({"matrix-b"}, SendResult("policy_rejected", "failed check: permission")),
+    (None, SendResult("policy_rejected", "failed check: permission")),
+])
+def test_whoever_pressed_the_button_needs_the_permission_too(devices: set[str] | None, outcome: SendResult):
+    rig = Rig()
+    if devices is not None:
+        rig.state.principals["tablet"] = Principal("install-a", "tablet", frozenset(devices))
+    request = replace(REQUEST, plan=replace(PLAN, pressed_by="tablet"))
+    assert asyncio.run(rig.gate.send(request)) == outcome
+    assert len(rig.device.sends) == (outcome.outcome == "applied")
+
+
 #: What another part of the hub can change, the outcome it must give, and the check that must notice.
 CHANGES: dict[str, tuple[Callable[[Rig], None], str, str]] = {
     "installation": (lambda r: setattr(r.state, "installation", "install-b"), "installation_mismatch", "installation"),

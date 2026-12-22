@@ -90,6 +90,26 @@ const multiMatrixWords = (() => {
     const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))]
         .map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
+    /**
+     * What this tab still has to know after a reload: a request whose answer is missing, with its key.
+     * Without the storage of the browser it is forgotten at a reload.
+     */
+    const note = (name) => ({
+        read() {
+            try {
+                return JSON.parse(sessionStorage.getItem(name));
+            } catch {
+                return null;
+            }
+        },
+        write(value) {
+            try {
+                if (value === null) sessionStorage.removeItem(name);
+                else sessionStorage.setItem(name, JSON.stringify(value));
+            } catch { /* it still lasts until the page is loaded again */ }
+        },
+    });
+
     const pause = (milliseconds, signal) => new Promise((resolve) => {
         const timer = setTimeout(resolve, milliseconds);
         signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -245,7 +265,7 @@ const multiMatrixWords = (() => {
     const seconds = (milliseconds) => `${milliseconds / 1000} ${milliseconds === 1000 ? 'second' : 'seconds'}`;
 
     return {
-        UNBLOCK, ask, button, conflict, explain, field, fill, keep, keepFocus, lost, newKey, pause, seconds, select, stage, untilAnswered, why,
+        UNBLOCK, ask, button, conflict, explain, field, fill, keep, keepFocus, lost, newKey, note, pause, seconds, select, stage, untilAnswered, why,
     };
 })();
 window.multiMatrixWords = multiMatrixWords;

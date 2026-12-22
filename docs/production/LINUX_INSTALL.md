@@ -97,7 +97,7 @@ cd /opt/hdmi-matrix
 sudo docker compose stop
 sudo mv /srv/hdmi-matrix /srv/hdmi-matrix.before-restore
 sudo tar -C /srv -xzpf /root/hdmi-matrix-2026-12-24-1930.tar.gz
-sudo docker compose start
+sudo docker compose up -d
 ```
 
 Use the name of your own backup. Delete `/srv/hdmi-matrix.before-restore` when everything works.
@@ -129,9 +129,9 @@ the ending `.bak`.
 
 1. In `compose.yml`, replace the text after `image:` with the line you wrote down before the upgrade. It
    looks like `ghcr.io/ryan-haver/8x8-hdmi-matrix-hub@sha256:...`.
-2. Restore the backup from before the upgrade. This is the safe way: old version, old files. You lose what was
-   changed since.
-3. `sudo docker compose up -d`
+   Do not start anything yet.
+2. Restore the backup from before the upgrade, with all its steps. The last one, `docker compose up -d`, starts the
+   old version. This is the safe way: the new version never sees the old files. You lose what was changed since.
 
 The published version of October 2026 also starts with the files of the new version. It has your profiles, but
 not the scenes made since the upgrade, and it does not know the scenes for several matrices. They stay in the folder.
@@ -164,9 +164,11 @@ When only the control of several matrices does not start, the rest of the hub wo
 | `the scene journal scene_journal.sqlite3 cannot be used` | The folder is on a disk without hard links, such as FAT or exFAT, or the disk is full | Move the folder to a local Linux disk; check the space with `df -h /srv/hdmi-matrix` |
 | `scene_journal.sqlite3 is damaged` or `is not a scene journal` | The file is damaged | Restore a backup of the whole folder |
 | `the occurrences are not available` | `occurrences.sqlite3` is damaged or cannot be read | Restore a backup of the whole folder |
-| `JSONDecodeError` | `installation.json` or `logins.json` in `multi_matrix` is damaged | Restore a backup of the whole folder |
+| `installation.json` or `logins.json` with `is damaged` | That file in `multi_matrix` is damaged | Restore a backup of the whole folder |
+| `logins.json: does not belong to this installation.json` | The two files come from different times | Restore a backup of the whole folder, or delete `logins.json` and type the logins again |
+| `scene_journal.sqlite3` or `occurrences.sqlite3` with `is missing` | The file is gone, and with it what is blocked and what already ran | Restore a backup of the whole folder. Without one, switch every matrix off and on again and create the empty file `multi_matrix/start_without_records` |
 
-The hub leaves a damaged file as it is. Do not delete a single one of the four files to get it going: without
+The hub leaves a damaged file as it is. Do not delete a database to get it going: without
 the journal, the hub forgets which outputs are blocked.
 
 If saving fails while the hub runs ("The hub could not read or write its records"), the disk is probably full
