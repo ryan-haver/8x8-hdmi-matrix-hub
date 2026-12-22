@@ -72,6 +72,11 @@ class HubRuntime:
         managers.macros.set_cec_sender(self.commands.send_cec)
         self.loader = build_integration_loader(self.environ)
         self.server = None
+        self.multi_matrix = None
+        if self.environ.get("MULTI_MATRIX_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
+            from .multi_matrix import MultiMatrix
+
+            self.multi_matrix = MultiMatrix(prepared.paths.data_dir / "multi_matrix")
         self.driver_metadata = driver_metadata_path()
         self._temporary_metadata = None
         self._process_lock = None
@@ -324,6 +329,11 @@ class HubRuntime:
                 port=self.settings.api_port,
                 integration_routes=self.loader.routes(),
             )
+            if self.multi_matrix:
+                try:
+                    await self.multi_matrix.start()
+                except Exception as error:  # the hub and its single matrix go on without it
+                    _LOG.error("Multi-matrix control did not start: %s: %s", type(error).__name__, error)
             await self.server.start()
             await self.loader.start(self.local)
             self._connect_task = asyncio.create_task(self._initial_connect(), name="hub_initial_connect")
@@ -440,6 +450,8 @@ class HubRuntime:
             await self._cancel(self._operations | {self._start_task, self._connect_task, self._refresh_task})
             if self.server:
                 await self._cleanup(self.server.stop)
+            if self.multi_matrix:
+                await self._cleanup(self.multi_matrix.stop)
             await self._cleanup(self.local.close)
             # Shutdown is an explicit lifecycle drain, not background retry.
             # Retry previously failed public disposals once under the stop fence;

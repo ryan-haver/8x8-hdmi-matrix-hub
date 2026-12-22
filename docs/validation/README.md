@@ -4,7 +4,7 @@ This directory implements [`VALIDATION_PLAN.md`](VALIDATION_PLAN.md). The short 
 
 | File | What it is |
 | --- | --- |
-| [`features.yaml`](features.yaml) | The registry: every user-facing feature (268), its interfaces, target level, **recorded** level with the reason (`basis`), linked findings and scenarios. Maintained by hand. |
+| [`features.yaml`](features.yaml) | The registry: every user-facing feature (272), its interfaces, target level, **recorded** level with the reason (`basis`), linked findings and scenarios. Maintained by hand. |
 | [`LEDGER.md`](LEDGER.md) | Generated report: level per feature from fresh evidence, freshness, open findings, summary per area. Never edit it by hand. |
 | [`evidence.schema.json`](evidence.schema.json) | JSON schema of an evidence record. |
 | [`evidence/`](evidence/README.md) | Committed evidence records (milestones, hardware sessions). CI evidence is an artifact. |

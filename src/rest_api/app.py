@@ -95,6 +95,7 @@ from .macros import (
     handle_toggle_macro_favorite,
     handle_update_macro,
 )
+from .multi_matrix import add_multi_matrix_routes
 from .outputs import (
     handle_cable_status,
     handle_edid_modes,
@@ -198,6 +199,7 @@ from .static import (
     handle_api_docs,
     handle_api_root,
     handle_kiosk_ui,
+    handle_multi_matrix_ui,
     handle_openapi_spec,
     handle_static_file,
     handle_web_ui,
@@ -317,6 +319,7 @@ def create_rest_app(data_dir: Path | None = None, *, runtime=None, integration_r
     # Web UI routes (serve before API routes)
     app.router.add_get("/ui", handle_web_ui)
     app.router.add_get("/ui/", handle_web_ui)
+    app.router.add_get("/ui/multi-matrix", handle_multi_matrix_ui)
     app.router.add_get("/kiosk", handle_kiosk_ui)
     app.router.add_get("/kiosk/", handle_kiosk_ui)
     app.router.add_get("/css/{path:.*}", handle_static_file)
@@ -385,6 +388,7 @@ def create_rest_app(data_dir: Path | None = None, *, runtime=None, integration_r
     app.router.add_post("/api/system/lcd", handle_set_lcd_timeout)
 
     # Persistent storage introspection (for verifying volume mounts)
+    add_multi_matrix_routes(app)
     app.router.add_get("/api/system/storage", handle_get_storage)
     app.router.add_get("/api/system/info", handle_get_info)
 

@@ -434,6 +434,7 @@ def test_a_broken_topology_never_becomes_a_plan():
         "into an output": lambda: replace(good, connections=(replace(first, destination=port("bk-a/out1")),)),
         "a cable ID with other characters": lambda: replace(first, connection_id="To TV"),
         "a device ID with other characters": lambda: replace(matrix, device_id="BK A"),
+        "a model ID with other characters": lambda: replace(matrix, model_id="Mod\u00e8le"),
         "a port ID with other characters": lambda: Port("In 9", "input", 9),
     }
     for what, build in impossible.items():
@@ -444,7 +445,6 @@ def test_a_broken_topology_never_becomes_a_plan():
         "two cables into one input": replace(
             good, connections=(first, *others, Connection("extra", port("bk-b/out1"), first.destination))
         ),
-        "a model that has no canonical form": replace(good, devices=(replace(matrix, model_id="Mod\u00e8le"), *rest)),
     }
     for what, topology in refused.items():
         outcome, _ = home.refusal(route("bk-a/in1", "bk-a/out1"), topology=topology)

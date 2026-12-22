@@ -10,7 +10,7 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import pytest
 
@@ -30,6 +30,7 @@ from hub.domain.scene_types import (
     Scene,
     SceneAction,
     SceneRefusedError,
+    SendPermit,
     SendReport,
     SessionStatus,
     ShowSource,
@@ -38,7 +39,7 @@ from hub.domain.scene_types import (
     Wait,
 )
 from hub.persistence.occurrences import OccurrenceStore
-from hub.persistence.scene_journal import FileSceneJournal
+from hub.persistence.scene_journal import FileSceneJournal, SceneJournalError
 
 pytestmark = pytest.mark.mock
 
@@ -105,8 +106,10 @@ class Matrix:
             self.seen = DeviceObservation(self.device_id, self.bench.now(), dict(self.routes))
         return self.status()
 
-    async def send(self, command: Command, binding_id: str) -> SendReport:
+    async def send(self, command: Command, permit: SendPermit) -> SendReport:
         assert isinstance(command, Route)
+        if await permit() != "binding":
+            return "not_sent"
         self.sent.append(command)
         if self.lands:
             self.routes[command.destination] = command.source
@@ -241,6 +244,53 @@ async def test_a_late_command_could_still_turn_the_capture_input_so_the_private_
     assert bench.matrices["bk-console"].sent == []
 
 
+async def test_the_same_holds_while_the_end_of_that_command_cannot_be_recorded(tmp_path, monkeypatch):
+    bench, hub = await private_bench(tmp_path)
+    pc = bench.matrices["bk-pc"]
+    pc.answer, pc.lands = "unknown", False
+
+    async def full(*_: Any) -> None:
+        raise SceneJournalError("the disk is full")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(bench.journal, "finish_step", full)
+        with pytest.raises(SceneJournalError):
+            await hub.run("stream", press("1"))
+    assert await bench.journal.fences() == frozenset()
+    for look in (hub.preview("play", "me"), hub.run("play", press("2"))):
+        with pytest.raises(SceneRefusedError):
+            await look
+    assert bench.matrices["bk-console"].sent == []
+
+
+async def test_a_send_that_is_under_way_counts_as_uncertain_too(tmp_path):
+    bench, hub = await private_bench(tmp_path)
+    pc = bench.matrices["bk-pc"]
+    pc.lands, pc.hold = False, asyncio.Event()
+    await hub.start("stream", press("1"))
+    await pc.reached.wait()
+    with pytest.raises(SceneRefusedError):
+        await hub.preview("play", "me")
+    pc.hold.set()
+    await hub.stop()
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_an_uncertain_run_is_found_again_although_it_blocks_its_own_scene(tmp_path, restarted):
+    bench, hub = await private_bench(tmp_path)
+    pc = bench.matrices["bk-pc"]
+    pc.answer, pc.lands = "unknown", False
+    first = await hub.run("stream", press("1"))
+    assert outcomes(first) == ["delivery_unknown"]
+    if restarted:
+        hub = await bench.start()
+    assert await hub.run("stream", press("1")) == first
+    assert await hub.start("stream", press("1")) == first
+    with pytest.raises(SceneRefusedError, match="idempotency_conflict"):
+        await hub.run("play", press("1"))
+    assert len(bench.sent) == 1
+
+
 @pytest.mark.parametrize("trouble", ["offline", "breaks", "fails"])
 async def test_a_private_picture_stays_away_from_a_matrix_that_cannot_be_read_now(tmp_path, trouble):
     bench, hub = await private_bench(tmp_path)
@@ -311,8 +361,9 @@ async def test_a_change_saved_after_the_preview_or_an_unknown_caller_sends_nothi
     assert (await hub.preview("pc", "me")).request_digest != before.request_digest
     with pytest.raises(SceneRefusedError):
         await hub.run("pc", replace(press("1"), principal_id="stranger"))
-    with pytest.raises(SceneRefusedError):
-        await hub.preview("pc", "stranger")
+    with pytest.raises(SceneRefusedError) as refused:
+        await hub.preview("pc", "hunter2 at 192.0.2.7")
+    assert "hunter2" not in f"{refused.value} {refused.value.subject}"
     assert bench.sent == []
 
 
@@ -330,7 +381,7 @@ async def test_a_button_and_a_schedule_run_the_real_engine_once_each(tmp_path):
     async def start() -> TriggerScheduler:
         store = OccurrenceStore(tmp_path / "occurrences.db")
         store.recover()
-        return TriggerScheduler("home", UTC, lambda: triggers, await bench.start(), store, bench.now, asyncio.sleep)
+        return TriggerScheduler("home", lambda: UTC, lambda: triggers, await bench.start(), store, bench.now, asyncio.sleep)
 
     scheduler = await start()
     pressed = await asyncio.gather(*(scheduler.deliver("desk-button", "press-1") for _ in range(3)))

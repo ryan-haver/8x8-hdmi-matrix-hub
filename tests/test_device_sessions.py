@@ -159,6 +159,15 @@ def route(device_id: str = A, source: int = 1) -> Route:
     return Route(PortRef(device_id, f"in-{source}"), PortRef(device_id, "out-1"))
 
 
+def allow(binding_id: str | None) -> Any:
+    """A permit from the gate for this binding."""
+
+    async def permit() -> str | None:
+        return binding_id
+
+    return permit
+
+
 async def ready(rig: Rig, device_id: str = A, endpoint: str = "old") -> Any:
     rig.device(device_id)
     session = rig.sessions.start(device_id, endpoint)
@@ -286,9 +295,9 @@ class CaseRun:
         if name == "directory_session":
             self.looked_up = sessions.session(device_id)
         elif name in ("send", "send_via_handle"):
-            self.reports.append(await handle.send(_command(action["command"]), action["binding_id"]))
+            self.reports.append(await handle.send(_command(action["command"]), allow(action["binding_id"])))
         elif name == "begin_send":
-            self.begun = asyncio.create_task(handle.send(_command(action["command"]), action["binding_id"]))
+            self.begun = asyncio.create_task(handle.send(_command(action["command"]), allow(action["binding_id"])))
         elif name in ("refresh", "refresh_via_handle"):
             assert await handle.refresh() == handle.status()
         elif name == "advance_clock":
@@ -400,11 +409,11 @@ async def test_a_hanging_device_never_delays_another(call):
         hanging = rig.sessions.start(B, "b")
         await settle()
         if call == "send":
-            asyncio.create_task(hanging.send(route(B), hanging.status().binding_id))
+            asyncio.create_task(hanging.send(route(B), allow(hanging.status().binding_id)))
         elif call == "close":
             rig.sessions.start(B, "b2")
     session = await ready(rig)
-    assert await session.send(route(), session.status().binding_id) == "acknowledged"
+    assert await session.send(route(), allow(session.status().binding_id)) == "acknowledged"
     assert (await session.refresh()).state == "ready"
     await rig.sessions.retire(A)
     assert clock() == 0
@@ -489,7 +498,7 @@ async def test_an_error_inside_the_transport_that_looks_like_a_cancel_does_not_e
     rig.device(A)["send"] = asyncio.CancelledError()
     rig.device(A)["read"] = observation(A)
     await asyncio.sleep(1.5)
-    assert await session.send(route(), session.status().binding_id) == "unknown"
+    assert await session.send(route(), allow(session.status().binding_id)) == "unknown"
     await asyncio.sleep(1.5)
     assert session.status().state == "ready"
     await rig.sessions.close()
@@ -529,7 +538,7 @@ async def test_without_a_verified_binding_nothing_is_ready_read_or_sent(answer):
         assert session.status().state in ("connecting", "offline")
         assert session.status().binding_id is None
         assert (await session.refresh()).observation is None
-        assert await session.send(route(), None) == "not_sent"
+        assert await session.send(route(), allow(None)) == "not_sent"
     assert session.status().last_error == "binding not verified"
     assert rig.times("read") == [] and rig.sent == []
     await rig.sessions.close()
@@ -553,13 +562,13 @@ async def test_a_reconnect_verifies_again_and_keeps_the_binding_only_when_it_hol
     await asyncio.sleep(1.5)
     status = session.status()
     assert (status.state, status.binding_id, status.observation) == ("offline", None, None)
-    assert await session.send(route(), "first") == "not_sent"
+    assert await session.send(route(), allow("first")) == "not_sent"
 
     rig.verified = True
     rig.device(A)["read"] = observation(A)
     await asyncio.sleep(8)
     assert (session.status().state, session.status().binding_id) == ("ready", "second")
-    assert await session.send(route(), "first") == "not_sent"
+    assert await session.send(route(), allow("first")) == "not_sent"
     assert rig.sent == []
     await rig.sessions.close()
 
@@ -575,12 +584,12 @@ async def test_changed_endpoint_must_be_verified_again():
     await settle()
     assert rig.times("close", "old") and rig.times("verify", "new")
     for session in (old, new):
-        assert await session.send(route(), binding) == "not_sent"
+        assert await session.send(route(), allow(binding)) == "not_sent"
     assert new.status().binding_id is None and new.status().observation is None
     rig.verified = True
     await asyncio.sleep(1.5)
     assert new.status().state == "ready" and new.status().binding_id not in (None, binding)
-    assert await new.send(route(), binding) == "not_sent"
+    assert await new.send(route(), allow(binding)) == "not_sent"
     assert rig.sent == []
     await rig.sessions.close()
 
@@ -618,17 +627,17 @@ async def test_a_send_that_runs_out_of_time_is_unknown_and_sending_works_again_l
     session = await ready(rig)
     binding = session.status().binding_id
     rig.device(A)["send"] = never()
-    assert await session.send(route(), binding) == "unknown"
+    assert await session.send(route(), allow(binding)) == "unknown"
     assert clock() == TIMING.send
     assert len(rig.sent) == 1
     # Its answer could still come, so that connection is not used for the next command.
     assert session.status().state == "offline"
-    assert await session.send(route(source=2), binding) == "not_sent"
+    assert await session.send(route(source=2), allow(binding)) == "not_sent"
 
     rig.device(A)["send"] = "acknowledged"
     await asyncio.sleep(1.5)
     assert len(rig.times("close")) == 1 and len(rig.times("connect")) == 2
-    assert await session.send(route(source=3), binding) == "acknowledged"
+    assert await session.send(route(source=3), allow(binding)) == "acknowledged"
     assert [command for _, _, command in rig.sent] == [route(), route(source=3)]
     await rig.sessions.close()
 
@@ -640,9 +649,51 @@ async def test_a_send_checks_again_after_waiting_behind_a_poll_that_fails():
     rig.device(A)["read"] = never()
     poll = asyncio.create_task(session.refresh())
     await settle()
-    assert await session.send(route(), session.status().binding_id) == "not_sent"
+    assert await session.send(route(), allow(session.status().binding_id)) == "not_sent"
     assert clock() == TIMING.read
     await poll
+    assert rig.sent == []
+    await rig.sessions.close()
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+@virtual_time
+async def test_a_send_asks_for_its_permit_only_when_the_device_is_free(allowed):
+    """A poll that succeeds can take seconds, and what the gate checked before it may no longer hold."""
+    rig = Rig()
+    session = await ready(rig)
+    binding = session.status().binding_id
+    answer = rig.device(A)["read"] = never()
+    poll = asyncio.create_task(session.refresh())
+    await settle()
+    asked: list[int] = []
+
+    async def permit() -> str | None:
+        asked.append(len(rig.sent))
+        return binding if allowed else None
+
+    send = asyncio.create_task(session.send(route(), permit))
+    await settle()
+    assert asked == []
+    answer.set_result(observation(A))
+    assert await send == ("acknowledged" if allowed else "not_sent")
+    assert asked == [0] and len(rig.sent) == allowed
+    assert session.status().state == "ready"
+    await poll
+    await rig.sessions.close()
+
+
+@virtual_time
+async def test_a_session_retired_while_the_permit_is_given_sends_nothing():
+    rig = Rig()
+    session = await ready(rig)
+    binding = session.status().binding_id
+
+    async def permit() -> str | None:
+        rig.sessions.retire_soon(A)
+        return binding
+
+    assert await session.send(route(), permit) == "not_sent"
     assert rig.sent == []
     await rig.sessions.close()
 
@@ -654,9 +705,9 @@ async def test_a_send_checks_again_after_waiting_for_another_send(change):
     session = await ready(rig)
     binding = session.status().binding_id
     first_answer = rig.device(A)["send"] = never()
-    first = asyncio.create_task(session.send(route(), binding))
+    first = asyncio.create_task(session.send(route(), allow(binding)))
     await settle()
-    second = asyncio.create_task(session.send(route(source=2), binding))
+    second = asyncio.create_task(session.send(route(source=2), allow(binding)))
     await settle()
     if change == "retire":
         ending = asyncio.create_task(rig.sessions.retire(A))
@@ -677,7 +728,7 @@ async def test_sends_and_reads_of_one_device_never_overlap():
     rig = Rig()
     session = await ready(rig)
     binding = session.status().binding_id
-    calls = [session.send(route(source=n), binding) for n in range(1, 6)] + [session.refresh() for _ in range(5)]
+    calls = [session.send(route(source=n), allow(binding)) for n in range(1, 6)] + [session.refresh() for _ in range(5)]
     await asyncio.gather(*calls)
     assert rig.overlaps == 0
     assert [command for _, _, command in rig.sent] == [route(source=n) for n in range(1, 6)]
@@ -688,7 +739,7 @@ async def test_sends_and_reads_of_one_device_never_overlap():
 async def test_a_command_for_another_device_is_not_sent():
     rig = Rig()
     session = await ready(rig)
-    assert await session.send(route(B), session.status().binding_id) == "not_sent"
+    assert await session.send(route(B), allow(session.status().binding_id)) == "not_sent"
     assert rig.sent == []
     await rig.sessions.close()
 
@@ -698,7 +749,7 @@ async def test_a_cancelled_send_does_not_leave_its_answer_for_the_next_one():
     rig = Rig()
     session = await ready(rig)
     rig.device(A)["send"] = never()
-    send = asyncio.create_task(session.send(route(), session.status().binding_id))
+    send = asyncio.create_task(session.send(route(), allow(session.status().binding_id)))
     await settle()
     send.cancel()
     await asyncio.wait({send})
@@ -714,7 +765,7 @@ async def test_an_unknown_report_of_the_transport_stays_unknown():
     rig = Rig()
     session = await ready(rig)
     rig.device(A)["send"] = "unknown"
-    assert await session.send(route(), session.status().binding_id) == "unknown"
+    assert await session.send(route(), allow(session.status().binding_id)) == "unknown"
     assert len(rig.sent) == 1
     await rig.sessions.close()
 
@@ -727,7 +778,7 @@ async def test_quick_replacements_connect_only_after_the_oldest_connection_is_cl
     rig = Rig()
     old = await ready(rig)
     rig.device(A)["send"] = never()
-    send = asyncio.create_task(old.send(route(), old.status().binding_id))
+    send = asyncio.create_task(old.send(route(), allow(old.status().binding_id)))
     await settle()
     rig.sessions.start(A, "skipped")
     await settle()
@@ -757,7 +808,7 @@ async def test_retiring_and_closing_end_in_bounded_time_when_a_transport_hangs(c
             rig.stubborn.add(device_id)
         await settle()
         if call == "send":
-            sends.append(asyncio.create_task(session.send(route(device_id), session.status().binding_id)))
+            sends.append(asyncio.create_task(session.send(route(device_id), allow(session.status().binding_id))))
             await settle()
     await rig.sessions.retire(A)
     await rig.sessions.close()

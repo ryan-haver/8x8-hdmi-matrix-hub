@@ -6150,6 +6150,63 @@ features:
   evidence: []
   findings: []
   scenarios: []
+- id: F-DOM-037
+  area: domain
+  title: Several matrices in one setup, off by default (MULTI_MATRIX_ENABLED)
+  claim: docs/api/MULTI_MATRIX_API_V1.md setup and devices
+  interfaces:
+    rest:
+    - 'GET /api/multi-matrix'
+    - 'GET /api/multi-matrix/setup'
+    - 'PUT /api/multi-matrix/setup'
+    - 'GET /api/multi-matrix/devices'
+    - 'POST /api/multi-matrix/devices/identify'
+    - 'POST /api/multi-matrix/devices/{device_id}/release'
+    env: [MULTI_MATRIX_ENABLED]
+  target: V3
+  current: V2
+  basis: 'tests/sim/test_sim_multi_matrix_api.py drives the REST API against three simulated matrices (V2); tests/test_multi_matrix_api.py (unit). Not used with a real matrix yet.'
+  evidence: []
+  findings: []
+  scenarios: []
+- id: F-DOM-038
+  area: domain
+  title: Scenes over several matrices with preview, protection rules and safe repeats
+  claim: docs/api/MULTI_MATRIX_API_V1.md scenes and runs
+  interfaces:
+    rest:
+    - 'GET /api/multi-matrix/scenes'
+    - 'GET /api/multi-matrix/scenes/{scene_id}'
+    - 'PUT /api/multi-matrix/scenes/{scene_id}'
+    - 'DELETE /api/multi-matrix/scenes/{scene_id}'
+    - 'POST /api/multi-matrix/preview'
+    - 'POST /api/multi-matrix/scenes/{scene_id}/preview'
+    - 'POST /api/multi-matrix/scenes/{scene_id}/run'
+    - 'GET /api/multi-matrix/runs/{run_id}'
+    - 'POST /api/multi-matrix/runs/{run_id}/cancel'
+  target: V3
+  current: V2
+  basis: 'tests/sim/test_sim_multi_matrix_api.py asserts the routes of the simulated matrices (V2); tests/sim/test_sim_scene_engine.py (driver level). Not used with a real matrix yet.'
+  evidence: []
+  findings: []
+  scenarios: []
+- id: F-DOM-039
+  area: domain
+  title: Buttons, events and schedules that start scenes over several matrices
+  claim: docs/api/MULTI_MATRIX_API_V1.md triggers
+  interfaces:
+    rest:
+    - 'GET /api/multi-matrix/triggers'
+    - 'PUT /api/multi-matrix/triggers/{trigger_id}'
+    - 'DELETE /api/multi-matrix/triggers/{trigger_id}'
+    - 'POST /api/multi-matrix/triggers/{trigger_id}/press'
+    - 'GET /api/multi-matrix/triggers/{trigger_id}/history'
+  target: V3
+  current: V2
+  basis: 'tests/sim/test_sim_multi_matrix_api.py button and schedule tests (V2); tests/test_scene_triggers.py (unit). Not used with a real matrix yet.'
+  evidence: []
+  findings: []
+  scenarios: []
 - id: F-UI-001
   area: ui
   title: Open the web UI; the header shows the matrix connection
@@ -6593,6 +6650,20 @@ features:
   basis: visual catalog dialog/setup-wizard/* (screenshot baseline only; no effect asserted).
   evidence: []
   findings: [UI-09]
+  scenarios: []
+- id: F-UI-037
+  area: ui
+  title: Page with the state of every matrix
+  claim: docs/api/MULTI_MATRIX_API_V1.md and the link All matrices in the menu
+  interfaces:
+    rest:
+    - 'GET /ui/multi-matrix'
+    ui: ['All matrices page']
+  target: V3
+  current: V2
+  basis: 'tests/e2e/multi-matrix/devices.spec.ts reads three simulated matrices in a browser; it changes nothing on them yet.'
+  evidence: []
+  findings: []
   scenarios: []
 - id: F-KIO-001
   area: kiosk

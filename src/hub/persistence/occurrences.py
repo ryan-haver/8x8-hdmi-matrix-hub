@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS occurrences (
     UNIQUE (trigger_id, source)
 );
 CREATE TABLE IF NOT EXISTS forgotten (trigger_id TEXT PRIMARY KEY, through TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS forgotten_events (
+    trigger_id TEXT NOT NULL, event_id TEXT NOT NULL, PRIMARY KEY (trigger_id, event_id)
+) WITHOUT ROWID;
 """
 _COLUMNS = "trigger_id, scene_id, state, recorded_at, event_id, due_at, outcome, detail, receipt"
 
@@ -81,7 +84,8 @@ class OccurrenceStore:
     """Occurrences in one SQLite file. Every method blocks for a moment, so call it from a thread.
 
     ``keep`` limits the scheduled times and, separately, the events kept per trigger, so a busy trigger
-    cannot push out the history of another. Unfinished runs are always kept.
+    cannot push out the history of another. Unfinished runs are always kept, and so are the IDs of dropped
+    events, without a time limit: an old event never runs again, whatever its trigger does by then.
     """
 
     def __init__(self, path: Path, keep: int = 200) -> None:
@@ -97,7 +101,7 @@ class OccurrenceStore:
         """Record a new occurrence and return it as stored, or the known one and False.
 
         A claim is stored as refused while another run of the same trigger is unfinished. False also comes back
-        for a scheduled time so old that its record may have been dropped.
+        for a scheduled time so old that its record may have been dropped, and for a dropped event, as refused.
         """
         with self._transaction() as db:
             known = _find(db, occurrence.trigger_id, occurrence.source)
@@ -108,6 +112,16 @@ class OccurrenceStore:
                 through = mark.fetchone()
                 if through and _text(occurrence.due_at) <= through[0]:
                     return occurrence, False
+            elif db.execute(
+                "SELECT 1 FROM forgotten_events WHERE trigger_id = ? AND event_id = ?",
+                (occurrence.trigger_id, occurrence.event_id),
+            ).fetchone():
+                return replace(
+                    occurrence,
+                    state="refused",
+                    outcome="idempotency_conflict",
+                    detail="this event was handled before, and its record is no longer kept",
+                ), False
             if occurrence.state == "claimed" and _is_running(db, occurrence.trigger_id):
                 occurrence = replace(
                     occurrence,
@@ -180,14 +194,14 @@ class OccurrenceStore:
         return tuple(_occurrence(row) for row in rows)
 
     def _drop_oldest(self, db: sqlite3.Connection, trigger_id: str) -> None:
-        """Keep the limit. The newest dropped time is remembered, so a clock set far back cannot repeat it."""
+        """Keep the limit. The newest dropped time and every dropped event are remembered, so none can repeat."""
         old_times = db.execute(
             "SELECT id, due_at FROM occurrences WHERE trigger_id = ? AND due_at IS NOT NULL AND state != 'claimed'"
             " ORDER BY due_at DESC LIMIT -1 OFFSET ?",
             (trigger_id, self._keep),
         ).fetchall()
         old_events = db.execute(
-            "SELECT id FROM occurrences WHERE trigger_id = ? AND due_at IS NULL AND state != 'claimed'"
+            "SELECT id, event_id FROM occurrences WHERE trigger_id = ? AND due_at IS NULL AND state != 'claimed'"
             " ORDER BY id DESC LIMIT -1 OFFSET ?",
             (trigger_id, self._keep),
         ).fetchall()
@@ -197,6 +211,7 @@ class OccurrenceStore:
                 " ON CONFLICT (trigger_id) DO UPDATE SET through = max(through, excluded.through)",
                 (trigger_id, old_times[0][1]),
             )
+        db.executemany("INSERT INTO forgotten_events VALUES (?, ?)", [(trigger_id, row[1]) for row in old_events])
         db.executemany("DELETE FROM occurrences WHERE id = ?", [(row[0],) for row in old_times + old_events])
 
     @contextmanager

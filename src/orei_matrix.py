@@ -288,6 +288,14 @@ def is_write_success(response: Any) -> bool:
     return _normalise_result(response.get("result")) in WRITE_SUCCESS_RESULTS
 
 
+def write_verdict(response: Any) -> bool | None:
+    """True for a reported success, False for a reported failure, None when the answer says neither."""
+    if is_write_success(response):
+        return True
+    failed = isinstance(response, dict) and _normalise_result(response.get("result")) in FAILURE_RESULTS
+    return False if failed else None
+
+
 def _copy_cables(cables: dict[str, Any]) -> dict[str, Any]:
     """Copy a cable-status dict including its per-side port dicts."""
     return {side: dict(ports) if isinstance(ports, dict) else ports for side, ports in cables.items()}

@@ -60,15 +60,17 @@ The gate checks these in order. The first one that fails decides, and nothing is
 | The device has a session, and it is ready. | `unreachable_before_send` |
 | The session has a verified binding. | `binding_unverified` |
 | The device's observation is fresh. | `unreachable_before_send` |
-| The step belongs to the plan, and `claim_send` uses up its open intent. It is the last check, directly before the send. | `policy_rejected` |
+| The step belongs to the plan, and `claim_send` uses up its open intent. | `policy_rejected` |
 
-A session is ready only while its binding is verified. Until then it is offline and its `last_error` says why, so the check of the binding is a second safeguard.
+The checks run before the claim, after it, and once more inside the session when nothing else uses the device any more. A poll can take seconds, and a permission, a plan or the caller's wish may end during it. Nothing is awaited between that last yes and the send.
 
-`refresh` does not raise when the device cannot be read. It returns the status with the older observation, so the gate compares times: only an observation from after the send is a readback. A fast device can answer within one step of the clock. An equal time therefore counts if the session did not have that observation when the send returned.
+A session is ready only while its binding is verified. A lost login ends the connection, and only a new one with a new verification makes the session ready again, because another unit may answer at the address by then. Until then it is offline and its `last_error` says why, so the check of the binding is a second safeguard.
+
+`refresh` does not raise when the device cannot be read. It returns the status with the older observation, so the gate compares times: only an observation from after the send is a readback, and it must be fresh by the same rule as before the send. A fast device can answer within one step of the clock. An equal time therefore counts if the session did not have that observation when the send returned.
 
 A step can be sent once. `claim_send` answers yes only once per step, and only for the plan that the journal accepted, so a second call or another command is refused.
 
-`acknowledged` means that the device itself answered that it carried out this command, and that the protocol ties the answer to it. That and the later readback together are the evidence for `applied`; neither is enough alone. When only the transport succeeded, or the device only received or queued the command, the report is `unknown`. Each adapter states what its device's answer proves.
+`acknowledged` means that the device itself answered that it carried out this command, and that the protocol ties the answer to it. That and the later readback together are the evidence for `applied`; neither is enough alone. When only the transport succeeded, or the device only received or queued the command, the report is `unknown`. The report is `refused` only for an answer that is known to mean a refusal; any other answer is `unknown`. Each adapter states what its device's answer proves.
 
 After the send:
 
@@ -93,13 +95,14 @@ After the send:
 - A step that ends `unknown` puts a fence on its output, also with `converged_unattributed`: the late send could still land after a later change. If the end of a begun step cannot be recorded, there is no fence yet. The executor then treats the output as fenced until the restart, when `recover` adds the fence. The fence outlives restarts. Only `release_fence` removes it.
 - After a restart, `recover` marks begun steps `unknown` and the others `cancelled`. Nothing is sent again by itself. It is called once, before the first run, and never while a run is going.
 - The state of a finished step follows `STATE_OF_OUTCOME`. A step that ends without the gate or a refusal, such as a skipped or cancelled one, has no outcome. A step that sends must begin before it can be confirmed or unknown. A begun step cannot be cancelled.
+- A repeated key finds its run also when its scene cannot be planned now, for example because that run left a fence.
 - A receipt that was dropped for its age keeps its key refused for a documented time, with `idempotency_conflict`.
 - The journal records who releases a fence and why. The caller must check the permission.
 - A `Wait` does not go to the gate. It ends `confirmed` without an outcome. A cancel ends a running wait at once as `cancelled`.
 
 ## Triggers
 
-- One press or one external event has one event ID. The same event ID again gives the same receipt and no new sends. A new press has a new ID.
+- One press or one external event has one event ID. The same event ID again gives the same receipt and no new sends. Once that record is no longer kept, the same ID is refused; it never runs again. A new press has a new ID.
 - A schedule is once, or weekly on chosen days at a local time, in the hub's time zone.
 - A local time that the clock change skips runs at the first valid minute after it. A local time that occurs twice runs the first time only.
 - A run missed by more than 60 seconds, for example while the hub was off, is recorded as missed and does not run late.

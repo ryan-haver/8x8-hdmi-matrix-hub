@@ -14,7 +14,9 @@ import os
 import struct
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
@@ -133,7 +135,7 @@ class Hub:
     def another_scheduler(self, **changes: Any) -> TriggerScheduler:
         parts: dict[str, Any] = {
             "installation_id": "install-a",
-            "zone": self.zone,
+            "zone": lambda: self.zone,
             "triggers": lambda: self.triggers,
             "runner": self.runner,
             "store": self.store,
@@ -569,6 +571,26 @@ async def test_the_record_is_limited_and_a_dropped_time_still_cannot_run_again(t
     assert len(hub.runner.sends) == sent
 
 
+async def test_a_dropped_event_never_runs_again_whatever_its_trigger_does_by_then(tmp_path):
+    hub = Hub(tmp_path, "2026-05-01T06:00Z", trigger(), keep=2)
+    gate = hub.runner.gates["scene-a"] = asyncio.Event()
+    first = asyncio.create_task(hub.scheduler.deliver("trig-a", "ran"))
+    await until(lambda: len(hub.runner.keys) == 1)
+    assert (await hub.scheduler.deliver("trig-a", "refused")).state == "refused"
+    gate.set()
+    await first
+    for number in range(4):
+        await hub.scheduler.deliver("trig-a", f"evt-{number}")
+    sent = len(hub.runner.sends)
+    later = Hub(tmp_path, "2031-05-01T06:00Z", replace(trigger(scene_id="scene-b"), principal_id="guest"), keep=2)
+    for event_id in ("ran", "refused", "evt-0"):
+        for one in (hub, later):
+            answer = await one.scheduler.deliver("trig-a", event_id)
+            assert (answer.state, answer.outcome) == ("refused", "idempotency_conflict")
+    assert len(hub.runner.sends) == sent and later.runner.keys == []
+    assert (await later.scheduler.deliver("trig-a", "new")).state == "finished"
+
+
 async def test_a_clock_that_was_far_ahead_for_a_moment_does_not_stop_the_schedule(tmp_path):
     hub = Hub(tmp_path, "2026-05-04T06:00Z", trigger(Weekly(DAILY, time(8)), saved="2026-05-04T00:00Z"))
     await hub.tick()
@@ -642,6 +664,23 @@ async def test_a_run_cut_off_by_a_restart_is_not_repeated_and_the_trigger_works_
     assert (await after.scheduler.deliver("trig-b", "evt-2")).state == "finished"
     await after.tick("2026-05-05T06:00Z")
     assert after.runner.sends == ["scene-b", "scene-a"]
+
+
+async def test_a_look_that_is_cancelled_during_the_claim_still_runs_what_it_claimed(tmp_path):
+    hub = Hub(tmp_path, "2026-05-04T06:00Z", trigger(Weekly(DAILY, time(8)), saved="2026-05-04T00:00Z"))
+    written, go_on = threading.Event(), threading.Event()
+    hub.store = SlowStore(hub.path)
+    hub.store.meanwhile = lambda: (written.set(), go_on.wait(20)) and None
+    hub.scheduler = hub.another_scheduler()
+    look = asyncio.create_task(hub.scheduler.tick())
+    await asyncio.to_thread(written.wait, 20)
+    look.cancel()
+    await asyncio.wait({look})
+    go_on.set()
+    await hub.scheduler.wait_for_runs()
+    assert look.cancelled() and hub.states() == [("2026-05-04 06:00", "finished")]
+    await hub.tick("2026-05-05T06:00Z")
+    assert hub.runner.sends == ["scene-a", "scene-a"]
 
 
 async def test_two_schedulers_at_the_same_moment_run_everything_once(tmp_path):
@@ -727,6 +766,40 @@ async def test_a_run_whose_end_cannot_be_recorded_still_answers_with_its_receipt
     hub.runner.check = lambda scene_id, key: hub.path.write_bytes(b"not a database" * 100) and None
     result = await hub.scheduler.deliver("trig-a", "evt-1")
     assert (result.state, result.receipt.run_id) == ("finished", "run-1")
+
+
+@pytest.mark.parametrize("next_one", ["event", "schedule"])
+async def test_an_end_that_could_not_be_recorded_is_recorded_before_the_next_run(tmp_path, monkeypatch, next_one):
+    hub = Hub(tmp_path, "2026-05-04T06:00Z", trigger("event"))
+    if next_one == "schedule":
+        hub.triggers = [trigger(Weekly(DAILY, time(8)), saved="2026-05-04T00:00Z")]
+
+    def locked(occurrence: Occurrence) -> None:
+        raise OccurrenceStoreError("locked")
+
+    async def another(event_id: str, now: str) -> None:
+        await (hub.tick(now) if next_one == "schedule" else hub.scheduler.deliver("trig-a", event_id))
+
+    with monkeypatch.context() as broken:
+        broken.setattr(hub.store, "finish", locked)
+        await another("evt-1", "2026-05-04T06:00Z")
+        assert [state for _, state in hub.states()] == ["claimed"]
+        with pytest.raises(OccurrenceStoreError):  # still broken, so nothing new begins
+            await another("evt-2", "2026-05-05T06:00Z")
+    await another("evt-2", "2026-05-05T06:00Z")
+    assert [state for _, state in hub.states()] == ["finished", "finished"]
+    assert hub.store.history()[1].receipt.run_id == "run-1"
+    assert hub.runner.sends == ["scene-a", "scene-a"]
+
+
+async def test_a_new_time_zone_counts_at_once(tmp_path):
+    hub = Hub(tmp_path, "2026-05-04T05:00Z", trigger(Weekly(DAILY, time(8)), saved="2026-05-04T00:00Z"))
+    await hub.tick()
+    hub.zone = DENVER
+    await hub.tick("2026-05-04T06:00Z")  # 08:00 in Berlin
+    assert hub.runner.sends == []
+    await hub.tick("2026-05-04T14:00Z")  # 08:00 in Denver
+    assert hub.runner.sends == ["scene-a"]
 
 
 # ---------------------------------------------------------------- the main loop

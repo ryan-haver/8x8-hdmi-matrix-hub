@@ -204,6 +204,9 @@ def test_a_text_that_is_no_id_never_gets_into_a_topology(wrong: str):
         lambda: PortRef("matrix-a", wrong),
         lambda: Port(wrong, "input", 1),
         lambda: replace(good.devices[0], device_id=wrong),
+        lambda: replace(good.devices[0], model_id=wrong),
+        lambda: TopologyDevice("matrix-a", "model", frozenset({wrong}), ()),
+        lambda: ShowSource(OUT, IN, (wrong,)),
         lambda: replace(good.connections[0], connection_id=wrong),
         lambda: replace(good, installation_id=wrong),
         lambda: replace(good, policy_revision=wrong),
@@ -221,6 +224,8 @@ def test_a_text_that_is_no_id_never_gets_into_a_topology(wrong: str):
         {"scope": "global", "device_ids": frozenset()},
         {"scope": "everywhere"},
         {"device_ids": frozenset({"Matrix A"})},
+        {"dependency_ids": frozenset({"bad id"})},
+        {"steps": (RunScene("bad id"),)},
         {"installation_id": ""},
     ],
 )

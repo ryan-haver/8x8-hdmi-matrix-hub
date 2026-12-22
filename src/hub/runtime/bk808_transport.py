@@ -1,7 +1,8 @@
 """Connects a device session to a BK-808 through the existing driver.
 
-It adds no protocol of its own. It only keeps the driver from repeating a send and
-says exactly as much about a send as the matrix answered. It takes ``result`` 1 to a switch
+It adds no protocol of its own. It only keeps the driver from repeating a send and from logging in again by
+itself: after a lost login another unit may answer at the address, so only the session connects, and it verifies
+the unit each time. It says exactly as much about a send as the matrix answered. It takes ``result`` 1 to a switch
 command as "carried out". The capture of firmware V1.10.01 in ``tests/fixtures/device`` fits that: 1 for the one
 switch it holds, with the new route afterwards, and 0 for impossible ports. That the answer never comes before the
 switch is still to be confirmed on a real matrix, before this is used with one. The rules are in
@@ -39,10 +40,6 @@ class Bk808Driver(Protocol):
 
     async def disconnect(self) -> None: ...
 
-    async def get_video_status(self) -> dict[str, Any] | None: ...
-
-    async def get_device_info(self) -> dict[str, Any] | None: ...
-
     async def _send_command(
         self, command: dict[str, Any], retry_on_failure: bool = True
     ) -> tuple[bool, dict[str, Any] | None]: ...
@@ -56,13 +53,13 @@ class Bk808Transport:
         device: TopologyDevice,
         driver: Bk808Driver,
         clock: Callable[[], datetime],
-        accepts: Callable[[object], bool],
+        verdict: Callable[[object], bool | None],
     ) -> None:
-        """``accepts`` is the driver's own reading of a result that means success."""
+        """``verdict`` is the driver's own reading of an answer to a write: done, refused or neither."""
         self._device_id = device.device_id
         self._driver = driver
         self._clock = clock
-        self._accepts = accepts
+        self._verdict = verdict
         self._numbers = {PortRef(device.device_id, port.port_id): port.number for port in device.ports}
         self._inputs = {port.number: PortRef(device.device_id, port.port_id) for port in device.ports
                         if port.direction == "input"}
@@ -79,12 +76,10 @@ class Bk808Transport:
 
     async def unit(self) -> str:
         """The hardware address of the matrix that answers, in lower case without separators."""
-        info = await self._driver.get_device_info()
-        return _bare(str((info or {}).get("macaddress", "")))
+        return _bare(str((await self._ask("get status")).get("macaddress", "")))
 
     async def read(self) -> DeviceObservation:
-        status = await self._driver.get_video_status()
-        sources = status.get("allsource") if status else None
+        sources = (await self._ask("get video status")).get("allsource")
         if not isinstance(sources, list) or len(sources) < max(self._outputs, default=0):
             raise ConnectionError("the matrix did not report its routes")
         # The request began after everything that was sent before it, so the time of the answer is safe to use.
@@ -94,6 +89,14 @@ class Bk808Transport:
             for number, output in self._outputs.items()
             if type(sources[number - 1]) is int and sources[number - 1] in self._inputs
         })
+
+    async def _ask(self, what: str) -> dict[str, Any]:
+        """One read on this connection. A lost login ends it instead of starting another one."""
+        if self._driver.connected:
+            _, answer = await self._driver._send_command({"comhead": what, "language": 0}, retry_on_failure=False)
+            if isinstance(answer, dict):
+                return answer
+        raise ConnectionError("the matrix did not answer")
 
     async def send(self, command: Command) -> SendReport:
         """One request and no repeat. Only an answer that names the command counts as one."""
@@ -106,7 +109,8 @@ class Bk808Transport:
         _, answer = await self._driver._send_command(request, retry_on_failure=False)
         if not isinstance(answer, dict) or answer.get("comhead") != _SWITCH or "result" not in answer:
             return "unknown"
-        return "acknowledged" if self._accepts(answer) else "refused"
+        done = self._verdict(answer)
+        return "unknown" if done is None else "acknowledged" if done else "refused"
 
 
 def bound_to(units: Mapping[str, str]) -> Callable[[str, str, DeviceTransport], Any]:

@@ -94,17 +94,47 @@ class Runner:
         gate = Gate(_Current(installation), sessions, journal, clock, max_observation_age)
         self._executor = Executor(journal, gate, sleep, self._plan_again)
 
-    async def preview(self, scene_id: str, principal_id: str) -> ScenePlan:
-        """The steps the scene would take now. Sends nothing."""
-        return await self._plan(scene_id, principal_id)
+    async def preview(self, scene_id: str, principal_id: str, *, draft: Scene | None = None) -> ScenePlan:
+        """The steps the scene would take now. Sends nothing. ``draft`` stands in for the saved scene."""
+        return await self._plan(scene_id, principal_id, draft)
 
     async def run(self, scene_id: str, key: ReceiptKey) -> Receipt:
-        """Run the scene and return the finished receipt."""
-        return await self._executor.execute(await self._plan(scene_id, key.principal_id), key)
+        """Run the scene and return the finished receipt. A repeated call finds its run, as with ``start``."""
+        plan = await self._plan_or_known(scene_id, key, None)
+        if isinstance(plan, Receipt):
+            return await self._executor.follow(plan)
+        return await self._executor.execute(plan, key)
 
-    async def start(self, scene_id: str, key: ReceiptKey) -> Receipt:
-        """Start the scene and return its receipt at once, to follow or cancel it by its ``run_id``."""
-        return await self._executor.start(await self._plan(scene_id, key.principal_id), key)
+    async def start(self, scene_id: str, key: ReceiptKey, *, expected_digest: str | None = None) -> Receipt:
+        """Start the scene and return its receipt at once, to follow or cancel it by its ``run_id``.
+
+        ``expected_digest`` is that of the preview the caller agreed to. Another plan is refused.
+        A repeated call finds its run even when the scene could not be planned now.
+        """
+        plan = await self._plan_or_known(scene_id, key, expected_digest)
+        return plan if isinstance(plan, Receipt) else await self._executor.start(plan, key)
+
+    async def _plan_or_known(self, scene_id: str, key: ReceiptKey, expected_digest: str | None) -> ScenePlan | Receipt:
+        """The plan, or when there is none now, the receipt of the run that this key already started.
+
+        An uncertain run can itself be the reason why its scene cannot be planned again.
+        """
+        try:
+            plan = await self._plan(scene_id, key.principal_id)
+            if expected_digest not in (None, plan.request_digest):
+                raise SceneRefusedError("policy_rejected", "the preview is out of date", scene_id)
+        except SceneRefusedError:
+            known = await self._journal.find(key)
+            if known is None:
+                raise
+            if known.scene_id != scene_id or expected_digest not in (None, known.request_digest):
+                raise SceneRefusedError("idempotency_conflict", "the key belongs to another request") from None
+            return known
+        return plan
+
+    async def stop(self) -> None:
+        """Cancel every run and return when they are over. A begun send still finishes."""
+        await self._executor.stop()
 
     async def cancel(self, run_id: str) -> Receipt:
         return await self._executor.cancel(run_id)
@@ -112,18 +142,18 @@ class Runner:
     async def _plan_again(self, plan: ScenePlan) -> ScenePlan:
         return await self._plan(plan.scene_id, plan.principal_id)
 
-    async def _plan(self, scene_id: str, principal_id: str) -> ScenePlan:
+    async def _plan(self, scene_id: str, principal_id: str, draft: Scene | None = None) -> ScenePlan:
         observations = await self._observe()
         # Read after the devices, so that a change saved meanwhile is part of the plan.
         saved = self._installation()
         principal = saved.principals.get(principal_id)
         if principal is None:
-            raise SceneRefusedError("policy_rejected", "the caller is unknown", principal_id)
+            raise SceneRefusedError("policy_rejected", "the caller is unknown")  # the name could be a password
         return plan_scene(
             scene_id,
             topology=saved.topology,
             policy=saved.policy,
-            scenes=saved.scenes.values(),
+            scenes=({**saved.scenes, draft.scene_id: draft} if draft else saved.scenes).values(),
             observations=observations,
             authority=saved.authority,
             principal=principal,
@@ -132,11 +162,11 @@ class Runner:
         )
 
     async def _observe(self) -> list[DeviceObservation]:
-        """What each device shows now. What cannot be read, is too old or is fenced is left out, so it is unknown."""
+        """What each device shows now. What cannot be read, is too old or may still change is left out, so it is unknown."""
         devices = self._installation().topology.devices
         read = await asyncio.gather(*(self._read(device.device_id) for device in devices if device.capabilities))
-        fenced = {fence.output for fence in await self._journal.fences()}
-        return [_without(observation, fenced) for observation in read if observation is not None]
+        uncertain = await self._executor.uncertain_outputs()
+        return [_without(observation, uncertain) for observation in read if observation is not None]
 
     async def _read(self, device_id: str) -> DeviceObservation | None:
         session = self._sessions.session(device_id)
@@ -149,9 +179,9 @@ class Runner:
         return status.observation if timedelta(0) <= age <= self._max_observation_age else None
 
 
-def _without(observation: DeviceObservation, fenced: set[PortRef]) -> DeviceObservation:
+def _without(observation: DeviceObservation, uncertain: frozenset[PortRef]) -> DeviceObservation:
     return replace(
         observation,
-        routes={output: shown for output, shown in observation.routes.items() if output not in fenced},
-        layouts={output: layout for output, layout in observation.layouts.items() if output not in fenced},
+        routes={output: shown for output, shown in observation.routes.items() if output not in uncertain},
+        layouts={output: layout for output, layout in observation.layouts.items() if output not in uncertain},
     )

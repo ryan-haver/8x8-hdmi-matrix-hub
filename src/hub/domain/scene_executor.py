@@ -125,6 +125,7 @@ class Executor:
         self._locks = _Locks()
         self._runs: dict[str, _Run] = {}
         self._accepting = asyncio.Lock()
+        self._stopping = False
         #: Outputs of begun steps whose end is not in the journal. They count as fenced until the restart,
         #: when ``recover`` writes the fence.
         self._unrecorded: set[PortRef] = set()
@@ -134,6 +135,13 @@ class Executor:
     async def execute(self, plan: ScenePlan, key: ReceiptKey) -> Receipt:
         """Run the plan and return the finished receipt. A known key returns its receipt and sends nothing."""
         receipt, run = await self._accept(plan, key)
+        return await self._ended(receipt, run)
+
+    async def follow(self, receipt: Receipt) -> Receipt:
+        """The finished receipt of a run that the journal knows. Starts nothing."""
+        return await self._ended(receipt, self._runs.get(receipt.run_id))
+
+    async def _ended(self, receipt: Receipt, run: _Run | None) -> Receipt:
         if run is not None:
             waiter = asyncio.shield(run.receipt)
             run.waiters.append(waiter)
@@ -149,6 +157,16 @@ class Executor:
         receipt, _ = await self._accept(plan, key)
         return receipt
 
+    async def uncertain_outputs(self) -> frozenset[PortRef]:
+        """Outputs that an earlier or a running send may still change, whatever the device reports.
+
+        These are the fences and the begun steps without a recorded end. The latter are taken before and after
+        the journal answers, so that a step whose end is recorded meanwhile is in one of them.
+        """
+        before = frozenset(self._unrecorded)
+        fenced = frozenset(fence.output for fence in await self._journal.fences())
+        return before | fenced | self._unrecorded
+
     async def cancel(self, run_id: str) -> Receipt:
         """Stop before the next step. Returns the receipt as it is now; a begun send still finishes."""
         run = self._runs.get(run_id)
@@ -159,8 +177,20 @@ class Executor:
             run.cancel_write = asyncio.create_task(self._journal.request_cancel(run_id))
         return await asyncio.shield(run.cancel_write)
 
+    async def stop(self) -> None:
+        """For the end of the hub: accept nothing more, cancel every run and wait until they are over."""
+        self._stopping = True
+        while self._calls:  # a run that is being accepted would be missed below
+            await asyncio.wait(set(self._calls))
+        runs = list(self._runs.values())
+        await asyncio.gather(*(self.cancel(run.run_id) for run in runs), return_exceptions=True)
+        if runs:
+            await asyncio.wait([run.receipt for run in runs])
+
     async def _accept(self, plan: ScenePlan, key: ReceiptKey) -> tuple[Receipt, _Run | None]:
         """The receipt, and its run while that is going. A caller that is cancelled does not stop this half way."""
+        if self._stopping:
+            raise SceneRefusedError("policy_rejected", "the hub is stopping")
         _check_plan(plan)
         call = asyncio.create_task(self._accept_and_run(plan, key))
         self._calls.add(call)
@@ -209,8 +239,7 @@ class Executor:
     async def _check_again(self, plan: ScenePlan) -> None:
         """With the locks held: is this still the plan that was accepted, on outputs that nothing else can change?"""
         try:
-            fenced = {fence.output for fence in await self._journal.fences()} | self._unrecorded
-            if fenced & (plan.exclusive | plan.shared):
+            if await self.uncertain_outputs() & (plan.exclusive | plan.shared):
                 raise SceneRefusedError("policy_rejected", "an earlier send to an output of this scene may still land")
             fresh = await self._replan(plan)
             if (fresh.request_digest, fresh.exclusive, fresh.shared) != (

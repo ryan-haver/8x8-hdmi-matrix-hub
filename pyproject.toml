@@ -26,6 +26,8 @@ dependencies = [
     "pyee>=11.0.0",
     "aiohttp>=3.9.0",
     "psutil>=5.9.0",
+    # Time zones of the schedules; Windows and slim containers have no database of their own
+    "tzdata>=2025.1",
 ]
 
 [project.optional-dependencies]

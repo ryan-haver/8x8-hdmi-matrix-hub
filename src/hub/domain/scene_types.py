@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
@@ -164,7 +164,7 @@ class TopologyDevice:
     absent_capabilities: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
-        _require_id(self.device_id)
+        _require_id(self.device_id, self.model_id, *self.capabilities, *self.absent_capabilities)
         _require(not self.capabilities & self.absent_capabilities, "a capability is present or absent, not both")
         _require(_unique(port.port_id for port in self.ports), "a port ID occurs twice on one device")
         _require(_unique((port.direction, port.number) for port in self.ports), "one physical port has two IDs")
@@ -336,6 +336,9 @@ class ShowSource:
     destination: PortRef
     via: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        _require_id(*self.via)
+
     def projection(self) -> dict[str, Any]:
         return {
             "kind": "show_source",
@@ -384,7 +387,8 @@ class Scene:
     @property
     def revision(self) -> str:
         """Covers what the scene does. Its ID and name are not part of it. An invalid scene has none."""
-        _require_id(self.installation_id, *self.device_ids)
+        _require_id(self.installation_id, *self.device_ids, *self.dependency_ids)
+        _require_id(*(step.scene_id for step in self.steps if isinstance(step, RunScene)))
         _require(self.scope in ("local", "global"), "a scene is local or global")
         _require(len(self.device_ids) == 1 or self.scope == "global", "a local scene names one device")
         _require(bool(self.device_ids), "a scene names its devices")
@@ -539,6 +543,9 @@ class SceneJournal(Protocol):
 
     async def receipt(self, run_id: str) -> Receipt | None: ...
 
+    async def find(self, key: ReceiptKey) -> Receipt | None:
+        """The receipt that was accepted under this key."""
+
     async def is_attempting(self, run_id: str, step_id: str) -> bool:
         """Whether a durable intent exists for this step and it has not finished."""
 
@@ -587,6 +594,10 @@ class DeviceTransport(Protocol):
     async def send(self, command: Command) -> SendReport: ...
 
 
+#: The last look before a send: the binding ID that was checked, or None when the send is no longer allowed.
+SendPermit = Callable[[], Awaitable[str | None]]
+
+
 class DeviceSession(Protocol):
     device_id: str
 
@@ -595,8 +606,12 @@ class DeviceSession(Protocol):
     async def refresh(self) -> SessionStatus:
         """Read the device now and return the new status."""
 
-    async def send(self, command: Command, binding_id: str) -> SendReport:
-        """Only the command gate calls this. Another binding or a session that is not ready gives "not_sent"."""
+    async def send(self, command: Command, permit: SendPermit) -> SendReport:
+        """Only the command gate calls this. Send once, if ``permit`` still allows it.
+
+        ``permit`` is asked when nothing else uses the device any more, and nothing is awaited between its yes and
+        the send. No permit, another binding or a session that is not ready gives "not_sent".
+        """
 
 
 class SessionDirectory(Protocol):

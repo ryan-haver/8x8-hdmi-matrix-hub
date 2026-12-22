@@ -41,7 +41,7 @@ class _Attempt:
     request: SendRequest
     #: The caller was cancelled. If nothing was sent yet, nothing will be.
     withdrawn: bool = False
-    #: The session was told to send; from here on something may have been sent.
+    #: The session got its permit to send; from here on something may have been sent.
     begun: bool = False
 
 
@@ -81,14 +81,16 @@ class Gate:
         except asyncio.CancelledError:
             attempt.withdrawn = True
             if attempt.begun:  # the caller holds the output's lock, so keep it until the send has ended
-                await asyncio.wait({task})
+                while not task.done():  # however often the caller is cancelled
+                    with suppress(asyncio.CancelledError):
+                        await asyncio.wait({task})
             raise
 
     async def _attempt(self, attempt: _Attempt) -> SendResult:
         command = attempt.request.step.command
         if command is None:
             return _refused("policy_rejected", "command, a wait is not sent")
-        # Otherwise this send could wait in the session behind another one while its checks go stale.
+        # One send at a time per device, each with its own readback.
         async with self._device_locks[command.device_id]:
             refusal = await self._refusal(attempt, command)
             if refusal is None:
@@ -98,13 +100,10 @@ class Gate:
                 refusal = await self._refusal(attempt, command)
             if refusal is not None:
                 return refusal
-            # No await between those checks and this call, which names the binding they saw.
             session = self._sessions.session(command.device_id)
-            binding_id = session.status().binding_id if session else None
-            if session is None or binding_id is None:
-                return _refused("binding_unverified", "verified binding")
-            attempt.begun = True
-            return await self._deliver(session, command, binding_id)
+            if session is None:
+                return _refused("unreachable_before_send", "ready session")
+            return await self._deliver(session, attempt, command)
 
     async def _claim(self, request: SendRequest) -> bool:
         """Use up the step's intent. Without a clear yes from the journal, nothing is sent."""
@@ -191,20 +190,37 @@ class Gate:
                 return _refused(outcome, name)
         return None
 
-    async def _deliver(self, session: DeviceSession, command: Command, binding_id: str) -> SendResult:
-        """Send once. From here on, whatever goes wrong may only make the claim weaker."""
+    async def _deliver(self, session: DeviceSession, attempt: _Attempt, command: Command) -> SendResult:
+        """Send once. Once the permit was given, whatever goes wrong may only make the claim weaker."""
+        refusal: SendResult | None = None
+        binding_id: str | None = None
+
+        async def permit() -> str | None:
+            """The session may have been busy with a poll, so everything is checked again when it is free."""
+            nonlocal refusal, binding_id
+            refusal = await self._refusal(attempt, command)
+            status = self._status(command.device_id)
+            if refusal is None and status is not None:
+                binding_id = status.binding_id
+                attempt.begun = binding_id is not None
+            return binding_id
+
         try:
             report: SendReport
             try:
-                report = await session.send(command, binding_id)
+                report = await session.send(command, permit)
             except Exception:  # the command may have left before the error
-                report = "unknown"
-            if report == "not_sent":
+                report = "unknown" if attempt.begun else "not_sent"
+            if refusal is not None:
+                return refusal
+            if report == "not_sent" or binding_id is None:
                 return SendResult("unreachable_before_send", "the session did not send the command")
             if report == "refused":
                 return SendResult("policy_rejected", "the device refused the command")
             shown = await self._reads_back(session, command, binding_id)
         except asyncio.CancelledError:  # the hub or the session is stopping, not the caller
+            if not attempt.begun:
+                raise
             return SendResult("delivery_unknown", "interrupted after the send")
         if not shown:
             return SendResult("delivery_unknown", "no readback after the send shows the wanted state")
@@ -220,12 +236,15 @@ class Gate:
             sent_at, known = self._clock(), session.status().observation
             status = await session.refresh()
             current = self._status(command.device_id)  # the session may have been replaced meanwhile
+            age = self._clock() - status.observation.observed_at if status.observation else None
             return (
                 current is not None
                 and status.binding_id == current.binding_id == binding_id
                 and status.observation is not None
                 and status.observation is not known
                 and status.observation.observed_at >= sent_at
+                and age is not None
+                and timedelta(0) <= age <= self._max_observation_age
                 and _shows(status.observation, command)
             )
         except Exception:  # a failed readback proves nothing

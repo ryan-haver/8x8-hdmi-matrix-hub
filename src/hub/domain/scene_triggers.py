@@ -16,7 +16,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 from hub.persistence.multi_matrix_registry import is_identifier
 from hub.persistence.occurrences import Occurrence, OccurrenceStore, OccurrenceStoreError
@@ -24,6 +24,7 @@ from hub.persistence.occurrences import Occurrence, OccurrenceStore, OccurrenceS
 from .scene_types import ReceiptKey, SceneRefusedError, SceneRunner
 
 _LOG = logging.getLogger(__name__)
+T = TypeVar("T")
 
 #: A run that is later than this is recorded as missed.
 LATEST_START = timedelta(seconds=60)
@@ -123,14 +124,14 @@ def _times_between(when: Once | Weekly, zone: tzinfo, after: datetime, until: da
 class TriggerScheduler:
     """Runs scenes for buttons, events and schedules.
 
-    ``triggers`` returns the saved triggers as they are now, and is asked again before every run. Call
+    ``triggers`` and ``zone`` return what is saved now, and are asked again every time. Call
     ``OccurrenceStore.recover`` once before the first use.
     """
 
     def __init__(
         self,
         installation_id: str,
-        zone: tzinfo,
+        zone: Callable[[], tzinfo],
         triggers: Callable[[], Iterable[Trigger]],
         runner: SceneRunner,
         store: OccurrenceStore,
@@ -144,7 +145,9 @@ class TriggerScheduler:
         self._store = store
         self._now = now
         self._sleep = sleep
-        self._tasks: set[asyncio.Task[Occurrence]] = set()
+        self._tasks: set[asyncio.Task[Any]] = set()
+        #: Runs that are over, but whose end the store did not take. Until it does, it takes them for running.
+        self._unrecorded: dict[tuple[str, str], Occurrence] = {}
         self._deliveries: dict[tuple[str, str], asyncio.Task[Occurrence]] = {}
 
     async def deliver(self, trigger_id: str, event_id: str) -> Occurrence:
@@ -163,29 +166,34 @@ class TriggerScheduler:
 
     async def tick(self) -> tuple[Occurrence, ...]:
         """Claim and start what is due now, note what was missed, and return both. Runs go on by themselves."""
+        await self._record_ends()
         now = self._now()
+        zone = self._zone()
         recorded = []
         for trigger in tuple(self._triggers()):
             if not isinstance(trigger.when, Once | Weekly):
                 continue
             latest = await asyncio.to_thread(self._store.latest_due, trigger.trigger_id, now)
             after = max(trigger.saved_at, latest) if latest else trigger.saved_at
-            for due_at in deque(_times_between(trigger.when, self._zone, after, now), maxlen=MISSED_AT_ONCE):
-                occurrence, new = await asyncio.to_thread(
-                    self._store.add,
-                    Occurrence(
-                        trigger_id=trigger.trigger_id,
-                        scene_id=trigger.scene_id,
-                        state="missed" if now - due_at > LATEST_START else "claimed",
-                        recorded_at=now,
-                        due_at=due_at,
-                    ),
+            for due_at in deque(_times_between(trigger.when, zone, after, now), maxlen=MISSED_AT_ONCE):
+                occurrence = Occurrence(
+                    trigger_id=trigger.trigger_id,
+                    scene_id=trigger.scene_id,
+                    state="missed" if now - due_at > LATEST_START else "claimed",
+                    recorded_at=now,
+                    due_at=due_at,
                 )
+                # On its own, so that a claim gets its run even when this look is cancelled meanwhile.
+                occurrence, new = await asyncio.shield(self._start(self._claim(trigger, occurrence)))
                 if new:
                     recorded.append(occurrence)
-                    if occurrence.state == "claimed":
-                        self._start(self._run(trigger, occurrence))
         return tuple(recorded)
+
+    async def _claim(self, trigger: Trigger, occurrence: Occurrence) -> tuple[Occurrence, bool]:
+        occurrence, new = await asyncio.to_thread(self._store.add, occurrence)
+        if new and occurrence.state == "claimed":
+            self._start(self._run(trigger, occurrence))
+        return occurrence, new
 
     async def serve(self) -> None:
         """Watch the schedules until it is cancelled. A failure is logged and the next look tries again."""
@@ -196,7 +204,7 @@ class TriggerScheduler:
                 await self.tick()
                 for trigger in self._triggers():
                     if isinstance(trigger.when, Once | Weekly):
-                        due_at = next_occurrence(trigger.when, self._zone, now)
+                        due_at = next_occurrence(trigger.when, self._zone(), now)
                         if due_at:
                             pause = min(pause, max(0.0, (due_at - self._now()).total_seconds()))
             except Exception as error:
@@ -208,7 +216,7 @@ class TriggerScheduler:
         while self._tasks:
             await asyncio.wait(self._tasks)
 
-    def _start(self, work: Coroutine[Any, Any, Occurrence]) -> asyncio.Task[Occurrence]:
+    def _start(self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.create_task(work)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -217,6 +225,7 @@ class TriggerScheduler:
     async def _deliver(self, trigger_id: str, event_id: str) -> Occurrence:
         if not is_identifier(trigger_id) or not 1 <= len(event_id) <= 200 or not event_id.isprintable():
             raise SceneRefusedError("policy_rejected", "not a valid trigger ID and event ID")
+        await self._record_ends()
         trigger = next((trigger for trigger in self._triggers() if trigger.trigger_id == trigger_id), None)
         if trigger is None or isinstance(trigger.when, Once | Weekly):
             known = await asyncio.to_thread(self._store.event, trigger_id, event_id)
@@ -241,8 +250,15 @@ class TriggerScheduler:
         try:
             await asyncio.to_thread(self._store.finish, ended)
         except OccurrenceStoreError as error:  # the run is over all the same, so its caller gets the receipt
+            self._unrecorded[ended.trigger_id, ended.source] = ended
             _LOG.error("The end of a run of trigger %s was not recorded: %s", trigger.trigger_id, error)
         return ended
+
+    async def _record_ends(self) -> None:
+        """Before the next claim: write the ends that could not be written. Nothing runs again."""
+        for key, ended in tuple(self._unrecorded.items()):
+            await asyncio.to_thread(self._store.finish, ended)
+            self._unrecorded.pop(key, None)
 
     async def _outcome_of(self, trigger: Trigger, claimed: Occurrence) -> Occurrence:
         try:

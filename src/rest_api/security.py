@@ -106,6 +106,10 @@ def route_level(method: str, path: str) -> str | None:
         return None
     section = parts[1]
     suffix = parts[-1]
+    if section == "multi-matrix":
+        from .multi_matrix import access_level
+
+        return access_level(method, path)
     if section in ("settings", "themes", "dashboard", "device-settings") or path == "/api/ui/preferences":
         return "admin"
     if section == "integrations" and path == "/api/integrations/flic/register":
@@ -272,6 +276,14 @@ class SecurityManager:
         if any(hmac.compare_digest(item.get("hash", ""), _digest(token)) for item in self.state["api_keys"].values()):
             return True
         return any(hmac.compare_digest(token, os.environ.get(name, "")) for name in ("API_KEY", "CONTROL_API_KEY") if os.environ.get(name))
+
+    def api_key_id(self, request: web.Request) -> str | None:
+        """Which of the keys made in the hub this request carries."""
+        token = request.headers.get("X-API-Key") or request.query.get("key", "")
+        for key_id, item in self.state["api_keys"].items():
+            if token and hmac.compare_digest(item.get("hash", ""), _digest(token)):
+                return key_id
+        return None
 
     def access_level(self, request: web.Request) -> str:
         session = self.session_level(request)

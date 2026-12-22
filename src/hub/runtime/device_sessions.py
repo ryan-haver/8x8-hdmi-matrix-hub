@@ -11,11 +11,20 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 from uuid import uuid4
 
-from ..domain.scene_types import Command, DeviceObservation, DeviceTransport, SendReport, SessionState, SessionStatus
+from ..domain.scene_types import (
+    Command,
+    DeviceObservation,
+    DeviceTransport,
+    SendPermit,
+    SendReport,
+    SessionState,
+    SessionStatus,
+)
 
 T = TypeVar("T")
 
@@ -83,11 +92,14 @@ class _Session:
                     self._delay = self._timing.first_delay
             return self.status()
 
-    async def send(self, command: Command, binding_id: str) -> SendReport:
+    async def send(self, command: Command, permit: SendPermit) -> SendReport:
         """Send once. After the transport was called, everything but its own report is "unknown"."""
-        async with self._busy:
-            transport = self._ready_transport()  # checked with the lock held: waiting may have changed it
-            if transport is None or binding_id != self._binding_id or command.device_id != self.device_id:
+        async with self._busy:  # waiting for it may have changed anything, so the permit is asked only now
+            if self._ready_transport() is None or command.device_id != self.device_id:
+                return "not_sent"
+            binding_id = await permit()
+            transport = self._ready_transport()
+            if transport is None or binding_id is None or binding_id != self._binding_id:
                 return "not_sent"
             try:
                 return await self._use("send", transport.send(command), self._timing.send)
@@ -207,7 +219,9 @@ async def _to_the_end(work: Coroutine[Any, Any, None]) -> None:
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
-        await asyncio.wait({task})
+        while not task.done():  # however often it is cancelled
+            with suppress(asyncio.CancelledError):
+                await asyncio.wait({task})
         raise
 
 
@@ -270,6 +284,12 @@ class DeviceSessions:
         if device is not None:
             device.retire()
             await _ended(device.tasks)
+
+    def retire_soon(self, device_id: str) -> None:
+        """The same without waiting: nothing can be sent from now on, and the connection closes by itself."""
+        device = self._devices.get(device_id)
+        if device is not None:
+            device.retire()
 
     async def close(self) -> None:
         """Retire every device at the same time. No session can be started afterwards."""

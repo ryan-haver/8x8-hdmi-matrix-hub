@@ -28,6 +28,7 @@ from hub.domain.scene_types import (
     PortRef,
     Route,
     ScenePlan,
+    SendPermit,
     SendRequest,
     SendResult,
     SessionStatus,
@@ -126,6 +127,9 @@ class Session:
         self.refresh_error: Exception | None = None
         self.sends: list[tuple[Command, str]] = []
         self.readbacks = 0
+        self.waiting = asyncio.Event()
+        self.free = asyncio.Event()  # not set while a poll uses the device
+        self.free.set()
         self.sending = asyncio.Event()
         self.answer = asyncio.Event()
         self.answer.set()
@@ -134,7 +138,12 @@ class Session:
     def status(self) -> SessionStatus:
         return self.now
 
-    async def send(self, command: Command, binding_id: str) -> Any:
+    async def send(self, command: Command, permit: SendPermit) -> Any:
+        self.waiting.set()
+        await self.free.wait()
+        binding_id = await permit()
+        if binding_id is None:
+            return "not_sent"
         self.sends.append((command, binding_id))
         self.sending.set()
         await self.answer.wait()
@@ -392,7 +401,7 @@ def test_nothing_can_run_between_the_last_check_and_the_send():
 
     rig.journal.during_fences = queue_another_task
     assert asyncio.run(rig.gate.send(REQUEST)).outcome == "applied"
-    assert sends_at_next_turn == [1]
+    assert sends_at_next_turn[-1] == 1
 
 
 def test_a_device_rebound_during_the_checks_is_addressed_by_its_new_binding():
@@ -527,6 +536,41 @@ def test_a_send_that_waits_for_its_device_is_checked_after_the_wait():
     assert [command for command, _ in rig.device.sends] == [ROUTE]
 
 
+@pytest.mark.parametrize("name", CHANGES)
+def test_a_change_while_a_poll_uses_the_device_stops_the_send(name):
+    """The poll itself succeeds, so only the gate can know that the send is no longer allowed."""
+    rig = Rig()
+    change, outcome, check = CHANGES[name]
+    rig.device.free.clear()
+
+    async def scenario() -> SendResult:
+        call = asyncio.create_task(rig.gate.send(REQUEST))
+        await rig.device.waiting.wait()
+        change(rig)
+        rig.device.free.set()
+        return await call
+
+    assert asyncio.run(scenario()) == SendResult(outcome, f"failed check: {check}")
+    assert rig.device.sends == []
+
+
+def test_a_call_cancelled_while_a_poll_uses_the_device_sends_nothing():
+    rig = Rig()
+    rig.device.free.clear()
+
+    async def scenario() -> None:
+        call = asyncio.create_task(rig.gate.send(REQUEST))
+        await rig.device.waiting.wait()
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        rig.device.free.set()
+        await settle()
+
+    asyncio.run(scenario())
+    assert rig.device.sends == []
+
+
 def test_a_slow_device_does_not_hold_up_another_one():
     rig = Rig()
     other = Session(rig.clock, SessionStatus("matrix-b", "ready", "bind-b", DeviceObservation("matrix-b", NOW)))
@@ -574,7 +618,8 @@ def test_a_call_cancelled_during_the_checks_sends_nothing():
     assert rig.device.sends == []
 
 
-def test_a_call_cancelled_after_the_send_ends_only_with_the_send_and_is_not_repeated():
+@pytest.mark.parametrize("cancels", [1, 3])
+def test_a_call_cancelled_after_the_send_ends_only_with_the_send_and_is_not_repeated(cancels):
     """The caller holds the output's lock. Were it freed early, the late send could land on a newer picture."""
     rig = Rig()
     rig.device.answer.clear()
@@ -582,8 +627,9 @@ def test_a_call_cancelled_after_the_send_ends_only_with_the_send_and_is_not_repe
     async def scenario() -> SendResult:
         call = asyncio.create_task(rig.gate.send(REQUEST))
         await rig.device.sending.wait()
-        call.cancel()
-        await settle()
+        for _ in range(cancels):
+            call.cancel()
+            await settle()
         assert not call.done()
         rig.device.answer.set()
         with pytest.raises(asyncio.CancelledError):  # no result, so no claim that nothing was sent
@@ -638,6 +684,26 @@ def test_at_the_same_clock_time_only_a_new_observation_is_a_readback(fresh):
     rig.device.now = replace(rig.device.now, observation=known)
     rig.device.after_send = replace(rig.device.now, observation=replace(known) if fresh else known)
     assert asyncio.run(rig.gate.send(REQUEST)).outcome == ("applied" if fresh else "delivery_unknown")
+
+
+@pytest.mark.parametrize(
+    ("age", "outcome"),
+    [(timedelta(seconds=-1), "delivery_unknown"), (timedelta(seconds=30), "applied"),
+     (timedelta(seconds=30, microseconds=1), "delivery_unknown")],
+)
+def test_a_readback_must_be_fresh_as_well(age, outcome):
+    """By the same rule as before the send: not from the future and not older than the limit."""
+    rig = Rig()
+    read = NOW + timedelta(seconds=1)
+
+    async def refresh() -> SessionStatus:
+        rig.clock.now = read + age
+        routes = {ROUTE.destination: ROUTE.source}
+        rig.device.now = replace(rig.device.now, observation=DeviceObservation("matrix-a", read, routes))
+        return rig.device.now
+
+    rig.device.refresh = refresh
+    assert asyncio.run(rig.gate.send(REQUEST)).outcome == outcome
 
 
 def test_an_observation_from_while_the_send_was_under_way_is_no_readback():

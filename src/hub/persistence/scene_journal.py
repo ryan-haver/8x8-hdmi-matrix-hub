@@ -150,6 +150,9 @@ class FileSceneJournal(SceneJournal):
     async def receipt(self, run_id: str) -> Receipt | None:
         return await self._change(lambda db: _load(db, run_id))
 
+    async def find(self, key: ReceiptKey) -> Receipt | None:
+        return await self._change(lambda db: _find(db, key))
+
     async def is_attempting(self, run_id: str, step_id: str) -> bool:
         query = "SELECT 1 FROM steps WHERE run_id = ? AND step_id = ? AND state = 'attempting'"
         return await self._change(lambda db: db.execute(query, (run_id, step_id)).fetchone() is not None)
@@ -441,6 +444,14 @@ def _load(db: sqlite3.Connection, run_id: str) -> Receipt | None:
         steps=tuple(StepRecord(*step) for step in steps),
         cancel_requested=bool(run[5]),
     )
+
+
+def _find(db: sqlite3.Connection, key: ReceiptKey) -> Receipt | None:
+    run = db.execute(
+        "SELECT run_id FROM runs WHERE installation_id = ? AND principal_id = ? AND idempotency_key = ?",
+        (key.installation_id, key.principal_id, key.idempotency_key),
+    ).fetchone()
+    return _load(db, run[0]) if run else None
 
 
 def _existing(db: sqlite3.Connection, run_id: str) -> Receipt:
