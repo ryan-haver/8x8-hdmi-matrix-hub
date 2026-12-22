@@ -90,25 +90,30 @@ const multiMatrixWords = (() => {
     const newKey = () => [...crypto.getRandomValues(new Uint8Array(16))]
         .map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
+    const notes = new Map();
     /**
      * What this tab still has to know after a reload: a request whose answer is missing, with its key.
      * Without the storage of the browser it is forgotten at a reload.
      */
-    const note = (name) => ({
-        read() {
-            try {
-                return JSON.parse(sessionStorage.getItem(name));
-            } catch {
-                return null;
-            }
-        },
-        write(value) {
-            try {
-                if (value === null) sessionStorage.removeItem(name);
-                else sessionStorage.setItem(name, JSON.stringify(value));
-            } catch { /* it still lasts until the page is loaded again */ }
-        },
-    });
+    function note(name) {
+        if (notes.has(name)) return notes.get(name); // a page that was left and the one after it must see the same
+        let value = null;
+        try {
+            value = JSON.parse(sessionStorage.getItem(name));
+        } catch { /* nothing is known from before */ }
+        const made = {
+            read: () => value,
+            write(next) {
+                value = next;
+                try {
+                    if (next === null) sessionStorage.removeItem(name);
+                    else sessionStorage.setItem(name, JSON.stringify(next));
+                } catch { /* it still lasts until the page is loaded again */ }
+            },
+        };
+        notes.set(name, made);
+        return made;
+    }
 
     const pause = (milliseconds, signal) => new Promise((resolve) => {
         const timer = setTimeout(resolve, milliseconds);

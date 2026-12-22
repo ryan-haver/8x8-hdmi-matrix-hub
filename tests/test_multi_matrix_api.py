@@ -443,16 +443,22 @@ async def test_an_unknown_key_is_nobody_and_a_limited_key_changes_nothing(hub: H
     await hub("PUT", "/scenes/movie", new, headers=limited)
 
 
-async def test_a_press_with_a_preview_runs_nothing_else(hub: Hub):
+@pytest.mark.parametrize("limited", [False, True], ids=["the operator", "a client with limits"])
+async def test_a_press_with_a_preview_runs_nothing_else(hub: Hub, limited: bool):
+    headers = {}
+    if limited:  # the trigger belongs to the operator all the same
+        key = await (await hub.client.post("/api/auth/api-keys", json={"name": "Tablet"})).json()
+        await hub.save_setup({**_setup(), "clients": [{"client_id": key["id"], "device_ids": ["bk"]}]})
+        headers = {"X-API-Key": key["key"]}
     other = {**SCENE, "scene_id": "other", "name": "Other", "steps": [
         {"kind": "route", "device_id": "bk", "source_port_id": "in1", "destination_port_id": "out2"}]}
     for scene in (SCENE, other):
         await hub.save("scene", scene)
     saved = await hub.save("trigger", TRIGGER)
-    digest = (await hub("POST", "/scenes/movie/preview"))["digest"]
+    digest = (await hub("POST", "/scenes/movie/preview", headers=headers))["digest"]
 
     async def press(event_id: str) -> dict[str, Any]:
-        return await hub("POST", "/triggers/t/press", {"event_id": event_id, "preview_digest": digest})
+        return await hub("POST", "/triggers/t/press", {"event_id": event_id, "preview_digest": digest}, headers=headers)
 
     first = await press("1")
     assert first["run"]["scene_id"] == "movie"

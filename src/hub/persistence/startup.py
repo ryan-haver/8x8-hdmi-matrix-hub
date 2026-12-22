@@ -9,10 +9,12 @@ from __future__ import annotations
 import hashlib
 import logging
 from dataclasses import dataclass, field
+from operator import eq
 from pathlib import Path
 from typing import Any
 
 from _file_io import atomic_read_json, atomic_write_json
+from password import is_passcode_hash, is_valid_passcode, verify_passcode
 
 from . import migrations as migration
 from .migrations import (
@@ -149,7 +151,22 @@ def _imports(path: Path, payload: dict) -> dict:
 
 
 def _saved_part(scene: dict) -> dict:
-    return {key: value for key, value in scene.items() if key not in _RUN_FIELDS}
+    """The scene as this version writes it. A save of any scene writes all of them and fills in what an older version left out."""
+    from scene_manager import Scene  # it needs this package itself
+
+    written = {**scene, **Scene.from_dict(scene).to_dict(), "passcode_hash": scene.get("passcode_hash") or ""}
+    return {key: value for key, value in written.items() if key not in _RUN_FIELDS}
+
+
+def _same(older: Any, current: Any) -> bool:
+    """Also when ``older`` has a PIN in clear text, which this version turned into a hash."""
+    if older == current:
+        return True
+    return is_valid_passcode(older) and is_passcode_hash(current) and verify_passcode(older, current)
+
+
+def _has_all_of(older: dict, current: dict) -> bool:
+    return all(key in current and (_same if key == "passcode_hash" else eq)(value, current[key]) for key, value in older.items())
 
 
 def _compare_scenes(current: list, older: list, last_import: list) -> tuple[list, list, list]:
@@ -170,8 +187,9 @@ def _compare_scenes(current: list, older: list, last_import: list) -> tuple[list
             continue  # untouched by the older release: edited or deleted here at most
         if scene["id"] not in by_id:
             added.append(scene)
-        elif any(key not in by_id[scene["id"]] or by_id[scene["id"]][key] != value for key, value in saved.items()):
-            untouched_here = before.get(scene["id"]) == _saved_part(by_id[scene["id"]])
+        elif not _has_all_of(saved, current_part := _saved_part(by_id[scene["id"]])):
+            base = before.get(scene["id"])
+            untouched_here = base is not None and base.keys() == current_part.keys() and _has_all_of(base, current_part)
             (updated if untouched_here else differing).append(scene)
     return added, updated, differing
 

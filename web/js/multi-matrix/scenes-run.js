@@ -11,13 +11,30 @@ const multiMatrixRuns = (() => {
     const saved = note('mm-run');
     /**
      * The run started last from this page. It goes on while the user looks at another section, and it is found again
-     * after a reload. Then it has no `wiring` yet.
+     * after a reload. `basis` has the cables and scenes of its preview, because they may be different by then.
      */
     let going = saved.read();
 
     function keep(run) {
         going = run;
-        saved.write(run && { scene: run.scene, plan: run.plan, states: run.states, key: run.key, receipt: run.receipt });
+        const { scene, basis, plan, states, key, receipt } = run;
+        saved.write({ scene, basis, plan, states, key, receipt });
+    }
+
+    /** The answer may come late, when another run was started from this page. That one stays. */
+    const isGoing = (run) => going?.key === run.key;
+
+    function forget(run) {
+        if (!isGoing(run)) return;
+        going = null;
+        saved.write(null);
+    }
+
+    const wiringOf = ({ setup, scenes }) => multiMatrixWiring(setup, MultiMatrix.models, scenes);
+
+    function lastRun() {
+        if (going) going.wiring ??= wiringOf(going.basis);
+        return going;
     }
 
     // --------------------------------------------------------- preview
@@ -159,8 +176,9 @@ const multiMatrixRuns = (() => {
                     // digest stands for those of the preview. If they change after it, the hub refuses the run.
                     const [{ setup }, scenes, states] = await Promise.all(
                         [multiMatrixApi.setup(), multiMatrixApi.scenes(), multiMatrixApi.devices()]);
-                    wiring = multiMatrixWiring(setup, MultiMatrix.models, scenes);
-                    about = { wiring, plan, states };
+                    const basis = { setup, scenes };
+                    wiring = wiringOf(basis);
+                    about = { basis, wiring, plan, states };
                 } catch (error) {
                     if (!signal.aborted) refused(explain(error, wiring));
                     return;
@@ -194,15 +212,16 @@ const multiMatrixRuns = (() => {
                         unanswered(run);
                         return;
                     }
-                    keep(null);
+                    forget(run);
                     stage.say('');
                     if (error.status === 409) await prepare({ digest: run.plan.digest, reason: explain(error, wiring) });
                     else refused(explain(error, wiring));
                     return;
                 }
+                if (isGoing(run)) keep(run);
+                if (signal.aborted) return;
                 stage.say('');
-                keep(run);
-                if (!signal.aborted) await follow(run);
+                await follow(run);
             }
 
             function unanswered(run, reason = 'The hub does not answer.') {
@@ -249,7 +268,7 @@ const multiMatrixRuns = (() => {
             }
 
             function finish(run) {
-                keep(null);
+                forget(run);
                 const text = headline(run.receipt);
                 const hadFocus = area.contains(document.activeElement);
                 stage.say(text);
@@ -262,11 +281,11 @@ const multiMatrixRuns = (() => {
             }
 
             if (!resume) await prepare();
-            else if (going.receipt) follow(going);
+            else if (lastRun().receipt) follow(going);
             else unanswered(going, 'You left before the hub had answered.');
         };
     }
 
-    return { preview, screen, going: () => going };
+    return { preview, screen, going: lastRun };
 })();
 window.multiMatrixRuns = multiMatrixRuns;

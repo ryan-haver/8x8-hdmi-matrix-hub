@@ -87,6 +87,38 @@ test('a press without any answer is asked about, also after a reload, and not pr
   await expect.poll(async () => (await bench.api('get', '/triggers/lost/history')).length).toBe(2);
 });
 
+test('a late answer to an old press does not hide the press after it', async ({ page, bench }) => {
+  await save(bench, 'late', 'Late');
+  let answerOld = () => {};
+  const old = new Promise<void>((resolve) => { answerOld = resolve; });
+  const events: string[] = [];
+  let losing = false;
+  await page.route('**/press', async (route) => {
+    events.push(route.request().postDataJSON().event_id);
+    if (losing) return route.abort();
+    if (events.length > 1) return route.continue();
+    const response = await route.fetch();
+    await old;
+    return route.fulfill({ response });
+  });
+  await open(page);
+  await button(page, 'Press now Late').click();
+  await expect.poll(() => events.length).toBe(1);
+  await page.getByRole('link', { name: 'Matrices', exact: true }).click();
+  await page.getByRole('link', { name: 'Buttons and schedules', exact: true }).click();
+  await button(page, 'Ask again about the last press Late').click();
+  await expect(page.locator('.mm-status')).toHaveText('“Late”: Done. Every step is confirmed.');
+  losing = true;
+  await button(page, 'Press now Late').click();
+  await expect.poll(() => new Set(events).size).toBe(2);
+  const late = page.waitForEvent('requestfinished', (request) => request.url().endsWith('/press'));
+  answerOld();
+  await late;
+  await page.waitForTimeout(200);
+  await page.reload();
+  await expect(button(page, 'Ask again about the last press Late')).toBeVisible();
+});
+
 test('the second click of a slow double click does not press again', async ({ page, bench }) => {
   await save(bench, 'quick', 'Quick');
   await open(page);

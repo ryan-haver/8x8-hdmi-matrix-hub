@@ -145,6 +145,18 @@ def test_a_scene_changed_only_there_is_taken_over_each_time(data: Path, caplog) 
     assert "was also changed" not in caplog.text
 
 
+@pytest.mark.parametrize("pin", ["", "2468"], ids=["no PIN", "a PIN in clear text"])
+def test_saving_another_scene_here_is_no_change_of_this_one(data: Path, caplog, pin: str) -> None:
+    save_in_published(data, passcode_hash=pin)
+    hub = start(data)
+    hub.scenes.create_scene("Unrelated")  # writes every scene, with all that this version knows about it
+    save_in_published(data, name="Changed there")
+    hub = start(data)
+    assert scenes(hub) == ["Changed there", "Unrelated"]
+    assert by_name(hub, "Changed there").is_password_protected() == bool(pin)
+    assert "was also changed" not in caplog.text
+
+
 def test_removing_an_exclusion_in_the_older_version_is_a_difference(data: Path, caplog) -> None:
     exclusion = {"p-evening": {"1": {"scaler": True}}}
     save_in_published(data, overrides=exclusion)

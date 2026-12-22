@@ -182,8 +182,9 @@ MultiMatrix.section('schedules', 'Buttons and schedules', async (view, page) => 
                 : 'The hub does not answer. It is unknown whether the scene started. Ask again: if it did start, you will see how it ended, and it will not start twice. Otherwise it starts then.';
         }
         pressing.delete(id);
-        if (answered) {
-            const others = unanswered.read() ?? {};
+        // The answer may come late, when the button was already pressed again. That press stays.
+        if (answered && unanswered.read()?.[id] === event) {
+            const others = { ...unanswered.read() };
             delete others[id];
             unanswered.write(others);
         }

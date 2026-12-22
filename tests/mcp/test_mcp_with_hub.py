@@ -361,6 +361,9 @@ async def test_a_key_for_one_matrix_cannot_reach_the_others(connect: Connect) ->
         assert "not_found" in await mcp.refused("get_run", run_id=foreign["run_id"])
         own = await mcp.call("run_scene", **await agreed(mcp, "room-two"))
         assert (await mcp.call("get_run", run_id=own["run_id"], wait_seconds=10))["result"] == "done"
+        digest = (await agreed(mcp, "room-two"))["preview_digest"]
+        pressed = await mcp.call("press_button", trigger_id="tv-button", preview_digest=digest)  # the button of somebody else
+        assert (pressed["state"], pressed["run"]["result"]) == ("finished", "done")
 
 
 async def test_a_hub_that_asks_for_a_pin_says_what_a_person_has_to_do(connect: Connect) -> None:

@@ -128,7 +128,6 @@ MultiMatrix.section('scenes', 'Scenes', async (view, page) => {
     }
 
     const left = multiMatrixRuns.going();
-    if (left) left.wiring ??= (await load()).wiring;
     await (left ? run(left.scene, left.wiring, true) : showList());
     return stage.mayLeave;
 });

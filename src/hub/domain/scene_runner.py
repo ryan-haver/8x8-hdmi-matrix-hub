@@ -115,7 +115,8 @@ class Runner:
         """Run the scene and return the finished receipt. A repeated call finds its run, as with ``start``.
 
         Whoever pressed a button, if named, must be allowed to use every device of the scene when its turn comes, and
-        the device of each command when that is sent. ``expected_digest`` is as with ``start``.
+        the device of each command when that is sent. ``expected_digest`` is as with ``start``, from a preview for whoever
+        pressed.
         """
         plan = await self._plan_or_known(scene_id, key, expected_digest, pressed_by)
         if isinstance(plan, Receipt):
@@ -144,7 +145,9 @@ class Runner:
                 raise SceneRefusedError("idempotency_conflict", "the key belongs to another request")
             return known
         plan = await self._plan(scene_id, key.principal_id, pressed_by=pressed_by)
-        if expected_digest not in (None, plan.request_digest):
+        # Whoever pressed a button got the preview for themselves, not for the owner of the trigger.
+        previewed = plan if pressed_by is None else replace(plan, principal_id=pressed_by)
+        if expected_digest not in (None, previewed.request_digest):
             raise SceneRefusedError("policy_rejected", "the preview is out of date", scene_id)
         return plan
 

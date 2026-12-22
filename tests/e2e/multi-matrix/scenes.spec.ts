@@ -264,16 +264,21 @@ test('after a lost answer the same request goes out again and nothing is sent tw
   expect(await switches(request)).toBe(1);
 });
 
-test('the preview shows the cables that it was made with, not those of the open list', async ({ page, bench, request }) => {
-  await allShow(request, 8);
-  await save(bench, 'plain', 'Plain', [
-    { kind: 'route', device_id: 'bk-console', source_port_id: 'in1', destination_port_id: 'out1' }], ['bk-console']);
-  await open(page);
+/** The first two consoles change places at the console matrix. */
+async function swapConsoles(bench: Bench) {
   const { revision, setup } = await bench.api('get', '/setup');
   const [one, two] = ['in1', 'in2'].map((name) =>
     setup.connections.find((cable: any) => cable.to.device_id === 'bk-console' && cable.to.port_id === name));
   [one.from, two.from] = [two.from, one.from];
   await bench.api('put', '/setup', { revision, setup });
+}
+
+test('the preview shows the cables that it was made with, not those of the open list', async ({ page, bench, request }) => {
+  await allShow(request, 8);
+  await save(bench, 'plain', 'Plain', [
+    { kind: 'route', device_id: 'bk-console', source_port_id: 'in1', destination_port_id: 'out1' }], ['bk-console']);
+  await open(page);
+  await swapConsoles(bench);
   await button(page, 'Run Plain').click();
   await expect(page.locator('.mm-plan li').first()).toContainText('Console 2 from Input 1 on Output 1');
   await button(page, 'Run now').click();
@@ -305,6 +310,53 @@ test('a run is found again after a reload, also when its answer never came', asy
   expect(await switches(request)).toBe(1);
   await page.reload();
   await expect(card(page, 'Slow')).toBeVisible();
+});
+
+test('a run that is found again shows the cables of that run, not those of now', async ({ page, bench, request }) => {
+  await allShow(request, 8);
+  await save(bench, 'before', 'Before', [
+    { kind: 'route', device_id: 'bk-console', source_port_id: 'in1', destination_port_id: 'out1' }, wait(1500)], ['bk-console']);
+  await open(page);
+  await run(page, 'Before');
+  await expect(button(page, 'Cancel the run')).toBeVisible();
+  await page.getByRole('link', { name: 'Matrices', exact: true }).click();
+  await page.waitForTimeout(2500); // the run ends meanwhile
+  await swapConsoles(bench);
+  await page.reload();
+  await page.getByRole('link', { name: 'Scenes', exact: true }).click();
+  await expect(headline(page)).toHaveText('Done. Every step is confirmed.');
+  await expect(page.locator('[data-result=confirmed] li').first()).toContainText('Console 1 from Input 1 on Output 1');
+});
+
+test('a late answer to an old run does not hide the run after it', async ({ page, bench, request }) => {
+  await allShow(request, 8);
+  await save(bench, 'old', 'Old', [show('pc', 'monitor')]);
+  await save(bench, 'newer', 'Newer', [show('pc', 'monitor')]);
+  let answerOld = () => {};
+  const old = new Promise<void>((resolve) => { answerOld = resolve; });
+  const asked: string[] = [];
+  await page.route('**/run', async (route) => {
+    asked.push(route.request().url());
+    if (asked.length > 1) return route.abort();
+    const response = await route.fetch();
+    await old;
+    return route.fulfill({ response });
+  });
+  await open(page);
+  await run(page, 'Old');
+  await expect.poll(() => asked.length).toBe(1);
+  await page.getByRole('link', { name: 'Matrices', exact: true }).click();
+  await page.getByRole('link', { name: 'Scenes', exact: true }).click();
+  await button(page, 'Back to all scenes').click();
+  await run(page, 'Newer');
+  await expect.poll(() => asked.length).toBeGreaterThan(1);
+  const late = page.waitForEvent('requestfinished', (item) => item.url().endsWith('/old/run'));
+  answerOld();
+  await late;
+  await page.waitForTimeout(200);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Run “Newer”' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'It is unknown whether the scene started.' })).toBeVisible();
 });
 
 test('somebody else saved it meanwhile: the draft stays, and the user decides', async ({ page, bench }) => {
