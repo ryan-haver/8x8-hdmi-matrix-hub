@@ -316,16 +316,29 @@ class Executor:
         return await self._send(run, step, step.command)
 
     async def _send(self, run: _Run, step: PlannedStep, command: Command) -> StepState | None:
-        while not self._may_begin.is_set():
-            await self._unless_cancelled(run, self._may_begin.wait())
-        self._begun += 1
-        self._none_begun.clear()
+        async with self._turn(run, command.device_id):
+            while not self._may_begin.is_set():
+                await self._unless_cancelled(run, self._may_begin.wait())
+            self._begun += 1
+            self._none_begun.clear()
+            try:
+                return await self._begin_and_send(run, step, command)
+            finally:
+                self._begun -= 1
+                if not self._begun:
+                    self._none_begun.set()
+
+    @asynccontextmanager
+    async def _turn(self, run: _Run, device_id: str) -> AsyncIterator[None]:
+        """A step begins only when the gate can take it, so that one that waits for others can still be cancelled."""
+        turn = self._gate.turn(device_id)
+        entered = asyncio.ensure_future(turn.__aenter__())
         try:
-            return await self._begin_and_send(run, step, command)
+            await self._unless_cancelled(run, entered)
+            yield
         finally:
-            self._begun -= 1
-            if not self._begun:
-                self._none_begun.set()
+            if entered.done() and not entered.cancelled():  # also when the cancel came at the same moment
+                await turn.__aexit__(None, None, None)
 
     async def _begin_and_send(self, run: _Run, step: PlannedStep, command: Command) -> StepState | None:
         try:

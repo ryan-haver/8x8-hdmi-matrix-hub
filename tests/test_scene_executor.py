@@ -189,7 +189,11 @@ class Gate:
         self.held: dict[PortRef, asyncio.Event] = {}
         self.sent: list[PortRef] = []
         self.on_send: Callable[[SendRequest], None] = lambda request: None
+        self.turns: dict[str, asyncio.Lock] = {}  # a device without one takes several commands at a time
         self.on_done: Callable[[SendRequest], None] = lambda request: None
+
+    def turn(self, device_id: str) -> asyncio.Lock:
+        return self.turns.get(device_id) or asyncio.Lock()
 
     def hold(self, *outputs: PortRef) -> None:
         self.held |= {output: asyncio.Event() for output in outputs}
@@ -380,6 +384,9 @@ class VectorRig:
         if answer["result"] == "different":
             return replace(plan, **{name: frozenset(map(_port, answer[name])) for name in ("exclusive", "shared")})
         return replace(plan)
+
+    def turn(self, device_id: str) -> asyncio.Lock:
+        return asyncio.Lock()  # as many at a time as the vector wants
 
     async def send(self, request: SendRequest) -> SendResult:
         command = request.step.command
@@ -818,6 +825,22 @@ async def test_cancel_ends_a_wait_at_once_and_lets_a_begun_send_finish():
     receipt = await ended(task)
     assert states(receipt)["step-1"] == "confirmed"
     assert rig.gate.sent == [out("a1")]
+
+
+async def test_a_step_begins_only_when_it_is_its_turn_at_the_device():
+    rig = Rig()
+    rig.gate.turns["matrix-a"] = asyncio.Lock()
+    rig.gate.hold(out("a1"))
+    task = rig.start(plan_of(step("step-1", "a1"), step("step-2", "a2"), step("step-3", "b1")))
+    await settle()
+    assert states(rig.journal.receipts["run-1"]) == {"step-1": "attempting", "step-2": "pending", "step-3": "confirmed"}
+    await rig.executor.cancel("run-1")
+    await settle()
+    assert states(rig.journal.receipts["run-1"])["step-2"] == "cancelled"
+    rig.gate.held[out("a1")].set()
+    assert states(await ended(task))["step-1"] == "confirmed"
+    again = await ended(rig.start(plan_of(step("step-1", "a2")), "key-2"))  # the turn was given back
+    assert states(again) == {"step-1": "confirmed"}
 
 
 async def test_a_step_that_waits_for_a_failed_and_a_running_step_is_cancelled_and_not_skipped():

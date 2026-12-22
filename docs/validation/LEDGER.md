@@ -1,7 +1,7 @@
 # Feature ledger
 
 > **Generated** by `python -m tools.validate ledger` — do not edit by hand. Registry: [`features.yaml`](features.yaml) · Plan: [`VALIDATION_PLAN.md`](VALIDATION_PLAN.md) · How to add evidence: [`README.md`](README.md).
-> Commit `4a4e1508`
+> Commit `3e149abe`
 
 **Level** = highest level with fresh passing evidence, else the recorded baseline (the registry's `current`), capped at V1 while an open critical/high finding is linked. **Recorded** = the registry baseline. **Fresh** = evidence commit not older than the last change to the scenario's `covers` paths.
 
@@ -11,17 +11,17 @@
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Matrix control | 31 | 1 | 24 | 1 | 5 | 0 | 0 | 31 | 31 |
 | CEC control | 11 | 0 | 10 | 0 | 1 | 0 | 0 | 11 | 11 |
-| REST/WebSocket contract | 42 | 0 | 18 | 23 | 1 | 0 | 0 | 25 | 32 |
-| Domain features | 36 | 2 | 17 | 7 | 10 | 0 | 0 | 32 | 30 |
-| Web UI | 36 | 0 | 25 | 0 | 11 | 0 | 0 | 25 | 9 |
+| REST/WebSocket contract | 43 | 0 | 18 | 24 | 1 | 0 | 0 | 26 | 32 |
+| Domain features | 39 | 2 | 17 | 10 | 10 | 0 | 0 | 35 | 30 |
+| Web UI | 40 | 0 | 25 | 4 | 11 | 0 | 0 | 29 | 9 |
 | Kiosk | 14 | 0 | 8 | 0 | 6 | 0 | 0 | 8 | 5 |
-| Remote 3 integration | 17 | 1 | 2 | 0 | 14 | 0 | 0 | 17 | 8 |
-| Home Assistant component | 18 | 0 | 1 | 0 | 17 | 0 | 0 | 18 | 17 |
-| Flic | 10 | 1 | 3 | 0 | 6 | 0 | 0 | 4 | 4 |
+| Remote 3 integration | 18 | 1 | 2 | 1 | 14 | 0 | 0 | 18 | 8 |
+| Home Assistant component | 19 | 0 | 1 | 1 | 17 | 0 | 0 | 19 | 17 |
+| Flic | 11 | 3 | 7 | 1 | 0 | 0 | 0 | 11 | 10 |
 | Deployment, configuration, persistence | 20 | 3 | 8 | 2 | 7 | 0 | 0 | 20 | 7 |
 | Security controls | 15 | 0 | 12 | 0 | 3 | 0 | 0 | 12 | 1 |
 | Reliability | 18 | 12 | 3 | 1 | 2 | 0 | 0 | 18 | 5 |
-| **All** | **268** | **20** | **131** | **34** | **83** | **0** | **0** | **221** | **160** |
+| **All** | **279** | **22** | **135** | **45** | **77** | **0** | **0** | **238** | **166** |
 
 Levels: **V0** Claimed · **V1** Unit · **V2** Simulated integration · **V3** End-to-end · **V4** Hardware · **V5** Field
 
@@ -31,19 +31,19 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Matrix control | 1 | 24 | 1 | 5 | 0 | 0 |
 | CEC control | 0 | 10 | 0 | 1 | 0 | 0 |
-| REST/WebSocket contract | 0 | 18 | 23 | 1 | 0 | 0 |
-| Domain features | 2 | 17 | 7 | 10 | 0 | 0 |
-| Web UI | 0 | 25 | 0 | 11 | 0 | 0 |
+| REST/WebSocket contract | 0 | 18 | 24 | 1 | 0 | 0 |
+| Domain features | 2 | 17 | 10 | 10 | 0 | 0 |
+| Web UI | 0 | 25 | 4 | 11 | 0 | 0 |
 | Kiosk | 0 | 8 | 0 | 6 | 0 | 0 |
-| Remote 3 integration | 1 | 2 | 0 | 14 | 0 | 0 |
-| Home Assistant component | 0 | 1 | 0 | 17 | 0 | 0 |
-| Flic | 3 | 7 | 0 | 0 | 0 | 0 |
+| Remote 3 integration | 1 | 2 | 1 | 14 | 0 | 0 |
+| Home Assistant component | 0 | 1 | 1 | 17 | 0 | 0 |
+| Flic | 3 | 7 | 1 | 0 | 0 | 0 |
 | Deployment, configuration, persistence | 3 | 8 | 2 | 7 | 0 | 0 |
 | Security controls | 0 | 12 | 0 | 3 | 0 | 0 |
 | Reliability | 12 | 3 | 1 | 2 | 0 | 0 |
-| **All** | **22** | **135** | **34** | **77** | **0** | **0** |
+| **All** | **22** | **135** | **45** | **77** | **0** | **0** |
 
-- Features with fresh passing scenario evidence: **6** of 268.
+- Features with fresh passing scenario evidence: **0** of 279.
 - Features with a fresh failing scenario: **0**.
 - Features capped at V1 by an open critical/high finding: **12**.
 
@@ -145,6 +145,7 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | F-API-040 | WS live matrix events from the hub's own poller (routing, power, signal, display, cable, mute, names) | V2 | **V2** | V2 | stale | [power.standby·api·pass](evidence/F-MTX-006/2026-10-04-V2-7dbc4dc7-power.standby-api.json)<br>[live.display_unplugged·browser·pass](evidence/F-MTX-031/2026-10-04-V3-d6baf3ca-live.display_unplugged-browser.json) | BE-24(L) |
 | F-API-041 | WS event scene_execution_error | V2 | **V2** | V2 | stale | [scenes.partial_failure·api·pass](evidence/F-DOM-011/2026-10-01-V2-97d0d2af-scenes.partial_failure-api.json)<br>[scenes.partial_failure·api·pass](evidence/F-DOM-011/2026-10-10-V2-b3aced1b-scenes.partial_failure-api.json) | — |
 | F-API-042 | WS heartbeat (ping / pong) | V2 | **V2** | V2 | — | — | — |
+| F-API-043 | Local MCP server for AI assistants | V3 | V2 | V2 | — | — | — |
 
 ## Domain features (F-DOM)
 
@@ -186,6 +187,9 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | F-DOM-034 | Save a custom routing mapping into a preset | V3 | V1 | V1 | stale | [preset_read.saved_partial_1·api·pass](evidence/F-DOM-034/2026-10-04-V2-7dbc4dc7-preset_read.saved_partial_1-api.json)<br>[preset_read.saved_partial_2·api·pass](evidence/F-DOM-034/2026-10-04-V2-7dbc4dc7-preset_read.saved_partial_2-api.json) | — |
 | F-DOM-035 | Theme presets and custom themes | V3 | V1 | V1 | — | — | — |
 | F-DOM-036 | UI preferences stored on the hub | V3 | V1 | V1 | — | — | — |
+| F-DOM-037 | Several matrices in one setup, off by default (MULTI_MATRIX_ENABLED) | V3 | V2 | V2 | — | — | — |
+| F-DOM-038 | Scenes over several matrices with preview, protection rules and safe repeats | V3 | V2 | V2 | — | — | — |
+| F-DOM-039 | Buttons, events and schedules that start scenes over several matrices | V3 | V2 | V2 | — | — | — |
 
 ## Web UI (F-UI)
 
@@ -227,6 +231,10 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | F-UI-034 | Personalise tabs in the Control Deck (pin, reorder) | V3 | V1 | V1 | — | — | — |
 | F-UI-035 | Copy an API endpoint for automation (API button / modal) | V3 | V1 | V1 | — | — | UI-18(L) |
 | F-UI-036 | First-run setup wizard (matrix connection) | V3 | V1 | V1 | — | — | UI-09(M) |
+| F-UI-037 | Page with the state of every matrix | V3 | V2 | V2 | — | — | — |
+| F-UI-038 | Set up matrices, devices, cables, rules and limits of API keys | V3 | V2 | V2 | — | — | — |
+| F-UI-039 | Make, preview and run scenes across several matrices | V3 | V2 | V2 | — | — | — |
+| F-UI-040 | Buttons and schedules for shared scenes, with their history | V3 | V2 | V2 | — | — | — |
 
 ## Kiosk (F-KIO)
 
@@ -268,6 +276,7 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | F-UC-015 | Only changed attributes are sent to the Remote | V4 | V3 | V3 | — | — | — |
 | F-UC-016 | Renamed inputs/outputs show up on the Remote | V4 | V3 | V3 | stale | [remote.input_rename_live·uc·pass](evidence/F-UC-016/2026-10-04-V3-7dbc4dc7-remote.input_rename_live-uc.json)<br>[remote.input_rename_live·uc·pass](evidence/F-UC-016/2026-10-19-V3-4adbc136-remote.input_rename_live-uc.json) | UC-28(M), BE-16(M) |
 | F-UC-017 | Restore the configuration at startup (also with the matrix offline) | V4 | V3 | V3 | — | — | — |
+| F-UC-018 | Shared scenes and the state of each matrix on the Remote | V4 | V2 | V2 | — | — | — |
 
 ## Home Assistant component (F-HA)
 
@@ -291,6 +300,7 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | F-HA-016 | Change the hub address of a configured matrix (reconfigure flow) | V4 | V3 | V3 | stale | [ha.reconfigure·ha·pass](evidence/F-HA-016/2026-10-04-V3-7dbc4dc7-ha.reconfigure-ha.json)<br>[ha.reconfigure·ha·pass](evidence/F-HA-016/2026-10-19-V3-4adbc136-ha.reconfigure-ha.json) | — |
 | F-HA-017 | Polling interval option (options flow) | V4 | V3 | V3 | stale | [ha.config_flow·ha·pass](evidence/F-HA-001/2026-10-04-V3-7dbc4dc7-ha.config_flow-ha.json)<br>[ha.config_flow·ha·pass](evidence/F-HA-001/2026-10-19-V3-4adbc136-ha.config_flow-ha.json) | — |
 | F-HA-018 | Services target one matrix (config entry or device) | V4 | V3 | V3 | stale | [ha.service_recall_preset·ha·pass](evidence/F-HA-010/2026-10-04-V3-7dbc4dc7-ha.service_recall_preset-ha.json)<br>[ha.service_recall_preset·ha·pass](evidence/F-HA-010/2026-10-19-V3-4adbc136-ha.service_recall_preset-ha.json) | — |
+| F-HA-019 | Shared scenes and the state of each matrix in Home Assistant | V4 | V2 | V2 | — | — | — |
 
 ## Flic (F-FLIC)
 
@@ -299,13 +309,14 @@ Recorded baseline (the registry's `current`: proof that existed before scenario 
 | F-FLIC-001 | Button click recalls a preset | V3 | V1 | V1 | stale | [flic.preset·flic·pass](evidence/F-FLIC-001/2026-10-19-V3-4adbc136-flic.preset-flic.json)<br>[flic.preset·flic·pass](evidence/runtime-r8b/F-FLIC-001/2026-10-19-V3-1baac3de-flic.preset-flic.json) | — |
 | F-FLIC-002 | Button hold powers the matrix off / on | V3 | V1 | V1 | stale | [flic.power_off·flic·pass](evidence/F-FLIC-002/2026-10-19-V3-4adbc136-flic.power_off-flic.json)<br>[flic.power_on·flic·pass](evidence/F-FLIC-002/2026-10-19-V3-4adbc136-flic.power_on-flic.json) | — |
 | F-FLIC-003 | Button powers a source on over CEC | V3 | V1 | V1 | stale | [flic.source_power·flic·pass](evidence/F-FLIC-003/2026-10-19-V3-4adbc136-flic.source_power-flic.json)<br>[flic.source_power·flic·pass](evidence/runtime-r8b/F-FLIC-003/2026-10-19-V3-1baac3de-flic.source_power-flic.json) | — |
-| F-FLIC-004 | Flic Twist cycles an output through its inputs | V3 | **V3** | V1 | fresh | [flic.cycle_next·flic·pass](evidence/runtime-r8b/F-FLIC-004/2026-10-19-V3-1baac3de-flic.cycle_next-flic.json)<br>[flic.sdk_twist_next·flic·pass](evidence/runtime-r8b/F-FLIC-004/2026-10-19-V3-1baac3de-flic.sdk_twist_next-flic.json)<br>[flic.sdk_twist_previous·flic·pass](evidence/runtime-r8b/F-FLIC-004/2026-10-19-V3-1baac3de-flic.sdk_twist_previous-flic.json) | — |
-| F-FLIC-005 | Flic Twist controls TV volume and mute over CEC | V3 | **V3** | V1 | fresh | [flic.cec_output_navigation_refused·flic·pass](evidence/runtime-r8b/F-FLIC-005/2026-10-19-V3-1baac3de-flic.cec_output_navigation_refused-flic.json) | BE-14(M) |
-| F-FLIC-006 | Button recalls a profile or runs a macro | V3 | **V3** | V1 | fresh | [flic.unknown_profile·flic·pass](evidence/runtime-r8b/F-FLIC-006/2026-10-19-V3-1baac3de-flic.unknown_profile-flic.json) | — |
-| F-FLIC-007 | Register Flic buttons with the hub (button registry) | V3 | **V3** | V0 | fresh | [flic.register·flic·pass](evidence/runtime-r8b/F-FLIC-007/2026-10-19-V3-1baac3de-flic.register-flic.json) | — |
+| F-FLIC-004 | Flic Twist cycles an output through its inputs | V3 | V1 | V1 | stale | [flic.cycle_next·flic·pass](evidence/F-FLIC-004/2026-10-19-V3-4adbc136-flic.cycle_next-flic.json)<br>[flic.sdk_twist_next·flic·pass](evidence/F-FLIC-004/2026-10-19-V3-4adbc136-flic.sdk_twist_next-flic.json) | — |
+| F-FLIC-005 | Flic Twist controls TV volume and mute over CEC | V3 | V1 | V1 | stale | [flic.cec_output_navigation_refused·flic·pass](evidence/F-FLIC-005/2026-10-19-V3-4adbc136-flic.cec_output_navigation_refused-flic.json)<br>[flic.display_volume·flic·pass](evidence/F-FLIC-005/2026-10-19-V3-4adbc136-flic.display_volume-flic.json) | BE-14(M) |
+| F-FLIC-006 | Button recalls a profile or runs a macro | V3 | V1 | V1 | stale | [flic.manual_macro·flic·pass](evidence/F-FLIC-006/2026-10-19-V3-4adbc136-flic.manual_macro-flic.json)<br>[flic.manual_macro_refused·flic·pass](evidence/F-FLIC-006/2026-10-19-V3-4adbc136-flic.manual_macro_refused-flic.json) | — |
+| F-FLIC-007 | Register Flic buttons with the hub (button registry) | V3 | V0 | V0 | stale | [flic.register·flic·pass](evidence/F-FLIC-007/2026-10-19-V3-4adbc136-flic.register-flic.json)<br>[flic.register·flic·pass](evidence/runtime-r8b/F-FLIC-007/2026-10-19-V3-1baac3de-flic.register-flic.json) | — |
 | F-FLIC-008 | Button switches every output to input N (POST /api/switch with JSON input) | V3 | V0 | V0 | stale | [flic.all_outputs·flic·pass](evidence/F-FLIC-008/2026-10-19-V3-4adbc136-flic.all_outputs-flic.json)<br>[flic.all_outputs·flic·pass](evidence/runtime-r8b/F-FLIC-008/2026-10-19-V3-1baac3de-flic.all_outputs-flic.json) | — |
-| F-FLIC-009 | Flic Hub SDK JavaScript module templates | V3 | **V3** | V0 | fresh | [flic.sdk_twist_next·flic·pass](evidence/runtime-r8b/F-FLIC-004/2026-10-19-V3-1baac3de-flic.sdk_twist_next-flic.json)<br>[flic.sdk_twist_previous·flic·pass](evidence/runtime-r8b/F-FLIC-004/2026-10-19-V3-1baac3de-flic.sdk_twist_previous-flic.json)<br>[flic.sdk_filter_mismatch·flic·pass](evidence/runtime-r8b/F-FLIC-009/2026-10-19-V3-1baac3de-flic.sdk_filter_mismatch-flic.json) | — |
-| F-FLIC-010 | Generate Flic request URLs in the web UI | V3 | **V3** | V1 | fresh | [flic.cycle_next·flic·pass](evidence/runtime-r8b/F-FLIC-004/2026-10-19-V3-1baac3de-flic.cycle_next-flic.json)<br>[flic.cec_output_navigation_refused·flic·pass](evidence/runtime-r8b/F-FLIC-005/2026-10-19-V3-1baac3de-flic.cec_output_navigation_refused-flic.json) | — |
+| F-FLIC-009 | Flic Hub SDK JavaScript module templates | V3 | V0 | V0 | stale | [flic.sdk_twist_next·flic·pass](evidence/F-FLIC-004/2026-10-19-V3-4adbc136-flic.sdk_twist_next-flic.json)<br>[flic.sdk_twist_previous·flic·pass](evidence/F-FLIC-004/2026-10-19-V3-4adbc136-flic.sdk_twist_previous-flic.json) | — |
+| F-FLIC-010 | Generate Flic request URLs in the web UI | V3 | V1 | V1 | stale | [flic.preset·flic·pass](evidence/F-FLIC-001/2026-10-19-V3-4adbc136-flic.preset-flic.json)<br>[flic.power_off·flic·pass](evidence/F-FLIC-002/2026-10-19-V3-4adbc136-flic.power_off-flic.json) | — |
+| F-FLIC-011 | Run a shared scene from a Flic button | V4 | V2 | V2 | — | — | — |
 
 ## Deployment, configuration, persistence (F-OPS)
 

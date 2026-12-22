@@ -61,8 +61,13 @@ class Gate:
         self._clock = clock
         self._max_observation_age = max_observation_age
         self._device_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._turns: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         #: asyncio itself keeps only weak references to tasks.
         self._tasks: set[asyncio.Task[SendResult]] = set()
+
+    def turn(self, device_id: str) -> asyncio.Lock:
+        """One at a time per device, as ``send`` does it anyway. Here a step waits before it begins."""
+        return self._turns[device_id]
 
     async def send(self, request: SendRequest) -> SendResult:
         """Check, send at most once and read back.

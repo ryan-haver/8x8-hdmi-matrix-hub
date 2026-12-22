@@ -402,7 +402,9 @@ async def test_a_fault_at_the_send_is_reported_as_it_is_and_nothing_is_sent_agai
         rig[DESK].clear_faults()
         await ready(service)
         assert await run(service, "hall-other", "k") == first
-        others = [await run(service, "live", "k2"), await run(service, "desk-pc", "k3")]
+        others = [await run(service, "live", "k2")]  # reads every matrix, so that a lost login is noticed at the latest now
+        await ready(service)
+        others.append(await run(service, "desk-pc", "k3"))
         assert [outcomes(item) for item in others] == [["applied"], ["applied"]]
         rig.agrees_with(first, *others)
 

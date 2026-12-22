@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal, Protocol
@@ -687,6 +688,12 @@ class CurrentState(Protocol):
 class CommandGate(Protocol):
     async def send(self, request: SendRequest) -> SendResult:
         """Check everything again, send at most once, read back, and say what is proven."""
+
+    def turn(self, device_id: str) -> AbstractAsyncContextManager[Any]:
+        """Held around the attempt of a step, from before it begins. Whoever waits for it has not begun yet.
+
+        One gate may give several turns at a time, and another one a single turn per device.
+        """
 
 
 class SceneExecutor(Protocol):

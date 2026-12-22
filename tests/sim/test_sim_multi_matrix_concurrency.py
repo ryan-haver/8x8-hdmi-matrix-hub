@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from hub.domain.scene_types import SceneRefusedError
+from hub.runtime.composition import CLEANUP_TIMEOUT
 from hub.runtime.device_sessions import SessionTiming
 from hub.runtime.multi_matrix import MultiMatrix
 
@@ -205,6 +206,24 @@ async def test_a_cancel_during_a_send_lets_it_end_and_stops_the_rest(rig, tmp_pa
         rig[DESK].let_go()
         ended = await finished(service, started["run_id"])
         assert states(ended) == ["confirmed", "cancelled"] and ended["cancel_requested"]
+        rig.agrees_with(ended)
+
+
+async def test_a_stop_with_a_slow_matrix_ends_in_time_and_leaves_nothing_unknown(rig, tmp_path):  # noqa: F811
+    async with hub(tmp_path) as service:
+        await set_up(service, rig, "hall-other")
+        await save_scenes(service, rig, [{**SCENES["hall-other"], "scene_id": "many", "name": "many", "steps": [
+            {"kind": "route", "device_id": DESK, "source_port_id": "in3", "destination_port_id": output}
+            for output in ("out1", "out7", "out8")]}])
+        rig[DESK].faults.update({"latency_ms": 400})
+        started = await service.run("many", "operator", "k", None)
+        await until(lambda: len(rig.switches) == 1)
+        begun = asyncio.get_running_loop().time()
+    assert asyncio.get_running_loop().time() - begun < CLEANUP_TIMEOUT
+    rig[DESK].clear_faults()
+    async with hub(tmp_path) as service:
+        ended = await service.run_state(started["run_id"], "operator")
+        assert states(ended) == ["confirmed", "cancelled", "cancelled"] and await fences(service) == []
         rig.agrees_with(ended)
 
 
