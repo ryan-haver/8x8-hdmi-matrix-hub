@@ -13,6 +13,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+import ucapi
 
 from hub.integrations.hub_client import HubEvent, HubSnapshot, SharedScenes
 from hub.integrations.unfolded_circle import (
@@ -263,6 +264,7 @@ class _HubWithSharedScenes(_TypedHubClientFake):
         self.hold_snapshot, self.hold_shared = asyncio.Event(), asyncio.Event()
         self.let_go()
         self.reading: asyncio.Queue[str] = asyncio.Queue()
+        self.switched_off = asyncio.Event()
 
     def let_go(self) -> None:
         self.hold_snapshot.set()
@@ -280,6 +282,8 @@ class _HubWithSharedScenes(_TypedHubClientFake):
         shared, held = self.shared, self.hold_shared  # as they are when the reading begins
         self.reading.put_nowait("shared")
         await held.wait()
+        if shared is None:
+            self.switched_off.set()
         return shared
 
     async def reads(self, what: str) -> None:
@@ -414,16 +418,21 @@ async def test_shared_scenes_follow_when_the_first_reading_hangs(
 
 
 @pytest.mark.parametrize("first", ["older", "newer"])
-async def test_a_connect_at_the_moment_the_matrix_returns_gets_the_new_entities(
-    tmp_path: Path, patient: None, first: str
+@pytest.mark.parametrize("older_by", ["connect", "link"])
+async def test_a_reading_that_overlaps_the_newest_one_neither_announces_nor_replaces_it(
+    tmp_path: Path, patient: None, older_by: str, first: str
 ) -> None:
     hub = _HubWithSharedScenes()
-    async with _attached(tmp_path, hub) as remote:
+    async with (_attached if older_by == "connect" else _matrix_away)(tmp_path, hub) as remote:
+        hub.shared = SharedScenes([], [])
         while not hub.reading.empty():
             hub.reading.get_nowait()
         older = hub.hold_shared = asyncio.Event()
         since = remote.mark()
-        await remote.send_connect()
+        if older_by == "connect":
+            await remote.send_connect()
+        else:
+            hub.link(True)
         await hub.reads("shared")
         hub.shared = SharedScenes([{"id": "pc", "name": "PC"}], [])
         newer = hub.hold_shared = asyncio.Event()
@@ -448,10 +457,33 @@ async def test_the_shared_scenes_are_no_longer_read_when_they_are_switched_off(
     monkeypatch.setattr(bridge, "SHARED_REFRESH", 0.02)
     hub = _HubWithSharedScenes()
     async with _attached(tmp_path, hub):
-        await hub.reads("shared")
         hub.shared = None  # type: ignore[assignment]
-        await asyncio.sleep(0.3)
+        await asyncio.wait_for(hub.switched_off.wait(), 5)
         while not hub.reading.empty():
             hub.reading.get_nowait()
         await asyncio.sleep(0.3)
         assert hub.reading.empty()
+
+
+async def test_a_connect_while_connected_is_being_sent_gets_its_own_answer(
+    tmp_path: Path, patient: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    send, sent, go_on = ucapi.IntegrationAPI.set_device_state, asyncio.Event(), asyncio.Event()
+
+    async def slow(api: Any, state: Any) -> None:
+        await send(api, state)
+        if state == ucapi.DeviceStates.CONNECTED and not sent.is_set():
+            sent.set()
+            await go_on.wait()  # as if another Remote were slow to take it
+
+    hub = _HubWithSharedScenes()
+    async with _matrix_away(tmp_path, hub) as remote:
+        monkeypatch.setattr(ucapi.IntegrationAPI, "set_device_state", slow)
+        since = remote.mark()
+        hub.link(True)
+        await _connected(remote, since)
+        await asyncio.wait_for(sent.wait(), 5)
+        since = remote.mark()
+        await remote.send_connect()
+        assert "button.shared_scene_pc" in await _connected(remote, since)
+        go_on.set()

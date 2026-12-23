@@ -107,7 +107,7 @@ class UCBridge:
         self._stop_task: asyncio.Task[None] | None = None
         self._runtime_name_baseline: Any = None
         self._shared_task: asyncio.Task[Any] | None = None
-        #: The newest reading after the matrix came back. It says CONNECTED when it is done.
+        #: Reads everything again after the matrix came back, then says CONNECTED. None as soon as the reading is over.
         self._refresh_task: asyncio.Task[Any] | None = None
         #: A Remote waits for an answer, also if the state is the one it was told last.
         self._answer_owed = False
@@ -426,8 +426,7 @@ class UCBridge:
             return
         target = _to_ucapi_device_state(self.projector.device_state)
         refresh = self._refresh_task
-        if (target == ucapi.DeviceStates.CONNECTED and refresh is not None and not refresh.done()
-                and refresh is not asyncio.current_task()):
+        if target == ucapi.DeviceStates.CONNECTED and refresh is not None and not refresh.done():
             self._answer_owed = force
             return  # the refresh says it, when the entities are read
         self._answer_owed = False
@@ -789,6 +788,8 @@ class UCBridge:
         reading = self._schedule_task(self._read_again()) if self._configured else None
         if reading is not None:
             await asyncio.wait({reading}, timeout=ANNOUNCE_LIMIT)  # it goes on after that
+        if self._refresh_task is asyncio.current_task():
+            self._refresh_task = None  # before the sending, so that a Remote that connects meanwhile gets its own answer
         await self._publish_device_state()
 
     async def _read_again(self) -> None:
