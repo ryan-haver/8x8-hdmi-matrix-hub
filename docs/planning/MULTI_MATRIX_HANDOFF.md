@@ -1,7 +1,7 @@
 # Multi-matrix handoff
 
 Updated 2026-12-23 for the next person or agent. It describes `wp-runtime-completion` (draft PR #38) at the commit
-that last changed this page. The code is that of `218fbc35` and one fix for the Remote, described below.
+that last changed this page. The code is that of `218fbc35` with fixes for the Remote, described below.
 
 ## Where it stands
 
@@ -25,7 +25,8 @@ turns it on (see [Configuration](../CONFIGURATION.md)). Both development waves a
   passed at `218fbc35`, with the Docker deployment tests, the browser tests and the Home Assistant container.
 - [CI 51276050551](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51276050551) at `44176a65` failed one
   Remote test: the hub told the Remote `CONNECTED` before it had read the shared scenes, so they were missing in its list.
-  It now reads them first. `tests/test_runtime_uc_client_r3.py` checks that order. Look at the checks of the newest
+  It now reads them first, for at most five seconds, and an older reading no longer undoes a disconnect.
+  `tests/test_runtime_uc_client_r3.py` checks this. Look at the checks of the newest
   commit on PR #38 before you build on it.
 - **Everything ran against simulated matrices. No real matrix has been used with this code.**
 

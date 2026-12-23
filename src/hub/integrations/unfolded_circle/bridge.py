@@ -35,6 +35,10 @@ MAX_DIAGNOSTIC_UPDATES = 100
 CLEANUP_TIMEOUT = 2.0
 #: There are no live events for shared scenes, so they are read again this often (seconds).
 SHARED_REFRESH = 5.0
+#: The records of the shared scenes can be busy. After this the last known ones are used (seconds).
+SHARED_READ_LIMIT = 3.0
+#: When the matrix is back, the Remote hears it at the latest after this, even if the reading goes on (seconds).
+ANNOUNCE_LIMIT = 5.0
 
 
 def _ensure_sensitive_keys() -> None:
@@ -103,6 +107,10 @@ class UCBridge:
         self._stop_task: asyncio.Task[None] | None = None
         self._runtime_name_baseline: Any = None
         self._shared_task: asyncio.Task[Any] | None = None
+        #: The newest reading after the matrix came back. It says CONNECTED when it is done.
+        self._refresh_task: asyncio.Task[Any] | None = None
+        #: How often the link changed, to notice a snapshot from before the last change.
+        self._link_changes = 0
 
     def _persistence_runtime(self) -> Any:
         owner = getattr(self._reconfigure_hook, "__self__", None)
@@ -412,6 +420,10 @@ class UCBridge:
         if self.projector.standby and not force:
             return
         target = _to_ucapi_device_state(self.projector.device_state)
+        refresh = self._refresh_task
+        if (not force and target == ucapi.DeviceStates.CONNECTED and refresh is not None and not refresh.done()
+                and refresh is not asyncio.current_task()):
+            return  # the refresh says it, when the entities are read
         if not force and self._last_published_device_state == target:
             return
         self._last_published_device_state = target
@@ -422,6 +434,7 @@ class UCBridge:
     async def _fetch_snapshot(self) -> dict[str, Any]:
         if self.hub_client is None or not hasattr(self.hub_client, "snapshot"):
             return {}
+        changes = self._link_changes
         res = self.hub_client.snapshot()
         raw = await res if inspect.isawaitable(res) else res
         snap = normalize_snapshot(raw)
@@ -431,31 +444,38 @@ class UCBridge:
             if not snap.get("output_names") and self.migrated_config.get("output_names"):
                 snap["output_names"] = dict(self.migrated_config["output_names"])
         await self._read_shared()
+        if snap and self._link_changes != changes:  # what the hub reported meanwhile is newer
+            snap["connected"], snap["connection_state"] = self.projector.connected, self.projector.device_state
         return snap
 
-    async def _read_shared(self) -> None:
-        """Read the shared scenes and keep them fresh from then on. A hub without them is left alone."""
+    async def _read_shared(self) -> bool:
+        """Read the shared scenes and keep them fresh from then on. A hub without them is left alone (False)."""
         read = getattr(self.hub_client, "shared_scenes", None)
         if read is None:
-            return
+            return False
+        failed = False
         try:
-            shared = await read()
+            shared = await asyncio.wait_for(read(), SHARED_READ_LIMIT)
         except Exception as error:
+            failed = True
             _LOG.debug("The shared scenes could not be read: %s", type(error).__name__)
             shared = self.projector.shared
             if shared is not None:  # the scenes stay, but nobody knows which matrix is connected now
                 shared = replace(shared, matrices=[{**matrix, "state": "unknown"} for matrix in shared.matrices])
         self.projector.set_shared(shared)
-        if shared is not None and (self._shared_task is None or self._shared_task.done()):
+        again = shared is not None or failed
+        if again and (self._shared_task is None or self._shared_task.done()):
             self._shared_task = self._schedule_task(self._refresh_shared())
+        return again
 
     async def _refresh_shared(self) -> None:
-        while self.projector.shared is not None:
+        again = True
+        while again:
             await asyncio.sleep(SHARED_REFRESH)
             if self.projector.standby or not self._configured:
                 continue
             before = self.projector.shared
-            await self._read_shared()
+            again = await self._read_shared()
             if self.projector.shared != before:
                 self._sync_entities_from_projector()
                 self._deliver_diff(self.projector._compute_diff())
@@ -757,17 +777,24 @@ class UCBridge:
         """Read everything again, then tell the Remote. It may ask for the entities as soon as it hears CONNECTED."""
         if not self._configured:
             return
+        reading = self._schedule_task(self._read_again())
+        if reading is not None:
+            await asyncio.wait({reading}, timeout=ANNOUNCE_LIMIT)  # it goes on after that
+        await self._publish_device_state()
+
+    async def _read_again(self) -> None:
         try:
             snapshot = await self._fetch_snapshot()
-            if snapshot:
-                if self.dispatcher is not None:
-                    self.dispatcher.update_pin_blocks(snapshot)
-                diff = self.projector.project_snapshot(snapshot)
-                self._sync_entities_from_projector(snapshot)
-                if diff:
-                    self._deliver_diff(diff)
-        finally:
-            await self._publish_device_state()
+        except Exception as error:
+            _LOG.warning("The hub could not be read again: %s", type(error).__name__)
+            return
+        if snapshot:
+            if self.dispatcher is not None:
+                self.dispatcher.update_pin_blocks(snapshot)
+            diff = self.projector.project_snapshot(snapshot)
+            self._sync_entities_from_projector(snapshot)
+            if diff:
+                self._deliver_diff(diff)
 
     def _persist_renamed_ports(self) -> None:
         if not self._configured:
@@ -847,9 +874,11 @@ class UCBridge:
         if diff:
             self._deliver_diff(diff)
 
-        if self.projector.connected and not was_connected:
-            self._schedule_task(self._refresh_after_reconnect())  # also publishes the state
-        elif self.projector.device_state != prev_device_state or self.projector.connected != was_connected:
-            self._schedule_task(self._publish_device_state())
+        if self.projector.device_state != prev_device_state or self.projector.connected != was_connected:
+            self._link_changes += 1
+            if self.projector.connected and not was_connected:
+                self._refresh_task = self._schedule_task(self._refresh_after_reconnect())  # also publishes the state
+            else:
+                self._schedule_task(self._publish_device_state())
 
         return diff

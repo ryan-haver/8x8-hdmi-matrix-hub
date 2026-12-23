@@ -6,14 +6,18 @@ import asyncio
 import json
 import socket
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+import pytest
+
 from hub.integrations.hub_client import HubEvent, HubSnapshot, SharedScenes
 from hub.integrations.unfolded_circle import (
     UnfoldedCircleIntegration,
+    bridge,
     config_from_env,
 )
 from tools.uc_remote_sim import UcRemoteSim
@@ -250,25 +254,38 @@ async def test_typed_hub_snapshot_and_events_drive_uc_entities_and_runner_pin_ch
 
 
 class _HubWithSharedScenes(_TypedHubClientFake):
-    """Its shared scenes can be read only while ``readable`` is set."""
+    """``hold_snapshot`` and ``hold_shared`` keep a reading waiting; ``reading`` names the ones that began."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.readable = asyncio.Event()
-        self.readable.set()
-        self.reading = asyncio.Event()
         self.shared = SharedScenes([], [])
         self.broken = False
+        self.hold_snapshot, self.hold_shared = asyncio.Event(), asyncio.Event()
+        self.let_go()
+        self.reading: asyncio.Queue[str] = asyncio.Queue()
+
+    def let_go(self) -> None:
+        self.hold_snapshot.set()
+        self.hold_shared.set()
 
     async def snapshot(self) -> HubSnapshot:
         if self.broken:
             raise ConnectionError("no answer")
-        return await super().snapshot()
+        state = deepcopy(self.state)
+        self.reading.put_nowait("snapshot")
+        await self.hold_snapshot.wait()
+        return state
 
     async def shared_scenes(self) -> SharedScenes:
-        self.reading.set()
-        await self.readable.wait()
+        self.reading.put_nowait("shared")
+        await self.hold_shared.wait()
         return self.shared
+
+    async def reads(self, what: str) -> None:
+        """Wait until the next reading of this kind has begun."""
+        async with asyncio.timeout(5):
+            while await self.reading.get() != what:
+                pass
 
     def link(self, connected: bool) -> None:
         self.state.connected = connected
@@ -277,7 +294,7 @@ class _HubWithSharedScenes(_TypedHubClientFake):
 
 
 @asynccontextmanager
-async def _attached(tmp_path: Path, hub: _TypedHubClientFake) -> Any:
+async def _attached(tmp_path: Path, hub: _HubWithSharedScenes) -> Any:
     port = _free_port()
     (tmp_path / "config_state.json").write_text(json.dumps({"host": "127.0.0.1", "port": 443}), encoding="utf-8")
     integration = UnfoldedCircleIntegration(config_from_env({
@@ -289,35 +306,107 @@ async def _attached(tmp_path: Path, hub: _TypedHubClientFake) -> Any:
             await remote.attach()
             yield remote
     finally:
+        hub.let_go()
         await integration.stop()
 
 
-async def test_connected_is_announced_only_when_the_new_entities_can_be_listed(tmp_path: Path) -> None:
-    hub = _HubWithSharedScenes()
+@asynccontextmanager
+async def _matrix_away(tmp_path: Path, hub: _HubWithSharedScenes) -> Any:
+    """A Remote that knows that the matrix is away, and a scene that it does not know yet."""
     async with _attached(tmp_path, hub) as remote:
         since = remote.mark()
         hub.link(False)
         await remote.wait_event("device_state", lambda d: d["state"] == "ERROR", since=since)
         hub.shared = SharedScenes([{"id": "pc", "name": "PC"}], [])
-        hub.readable.clear()
-        hub.reading.clear()
-        since = remote.mark()
-        hub.link(True)
-        await asyncio.wait_for(hub.reading.wait(), 3)
-        await remote.get_driver_version()  # everything sent until now has arrived
-        assert remote.device_states(since) == []
-        hub.readable.set()
-        await remote.wait_event("device_state", lambda d: d["state"] == "CONNECTED", since=since)
-        assert "button.shared_scene_pc" in {entity["entity_id"] for entity in await remote.get_available_entities()}
+        while not hub.reading.empty():
+            hub.reading.get_nowait()
+        yield remote
 
 
-async def test_connected_is_announced_also_when_the_hub_cannot_be_read_again(tmp_path: Path) -> None:
+async def _states(remote: UcRemoteSim, since: float) -> list[str]:
+    await remote.get_driver_version()  # everything sent until now has arrived
+    return remote.device_states(since)
+
+
+async def _connected(remote: UcRemoteSim, since: float) -> set[str]:
+    """What a Remote can list as soon as it hears CONNECTED."""
+    await remote.wait_event("device_state", lambda d: d["state"] == "CONNECTED", since=since)
+    return {entity["entity_id"] for entity in await remote.get_available_entities()}
+
+
+async def _listed(remote: UcRemoteSim) -> None:
+    async with asyncio.timeout(10):
+        while "button.shared_scene_pc" not in {e["entity_id"] for e in await remote.get_available_entities()}:
+            await asyncio.sleep(0.02)
+
+
+@pytest.fixture
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No limit ends a reading that a test holds."""
+    monkeypatch.setattr(bridge, "SHARED_READ_LIMIT", 60)
+    monkeypatch.setattr(bridge, "ANNOUNCE_LIMIT", 60)
+
+
+@pytest.mark.parametrize("link", [[True], [True, False, True]], ids=["once", "twice"])
+async def test_connected_is_announced_only_when_the_new_entities_can_be_listed(
+    tmp_path: Path, patient: None, link: list[bool]
+) -> None:
     hub = _HubWithSharedScenes()
-    async with _attached(tmp_path, hub) as remote:
+    async with _matrix_away(tmp_path, hub) as remote:
+        hub.hold_shared.clear()
         since = remote.mark()
-        hub.link(False)
-        await remote.wait_event("device_state", lambda d: d["state"] == "ERROR", since=since)
-        hub.broken = True
+        for connected in link:
+            hub.link(connected)
+        for _ in range(link.count(True)):
+            await hub.reads("shared")
+        assert "CONNECTED" not in await _states(remote, since)
+        hub.let_go()
+        assert "button.shared_scene_pc" in await _connected(remote, since)
+
+
+async def test_an_older_reading_does_not_undo_a_disconnect(tmp_path: Path, patient: None) -> None:
+    hub = _HubWithSharedScenes()
+    async with _matrix_away(tmp_path, hub) as remote:
+        hub.hold_snapshot.clear()
         since = remote.mark()
         hub.link(True)
-        await remote.wait_event("device_state", lambda d: d["state"] == "CONNECTED", since=since)
+        await hub.reads("snapshot")
+        hub.link(False)
+        hub.let_go()
+        await hub.reads("shared")
+        assert "CONNECTED" not in await _states(remote, since)
+        assert (await remote.entity_state("remote.orei_matrix") or {})["state"] == "UNAVAILABLE"
+
+
+@pytest.mark.parametrize("held", ["snapshot", "shared", "broken"])
+async def test_connected_is_announced_also_when_the_reading_fails_or_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str
+) -> None:
+    hub = _HubWithSharedScenes()
+    async with _matrix_away(tmp_path, hub) as remote:
+        monkeypatch.setattr(bridge, "SHARED_READ_LIMIT", 0.05)
+        monkeypatch.setattr(bridge, "ANNOUNCE_LIMIT", 0.05 if held == "snapshot" else 60)
+        monkeypatch.setattr(bridge, "SHARED_REFRESH", 0.05)
+        hub.broken = held == "broken"
+        if held != "broken":
+            getattr(hub, f"hold_{held}").clear()
+        since = remote.mark()
+        hub.link(True)
+        await _connected(remote, since)
+        hub.broken = False
+        hub.let_go()
+
+        await _listed(remote)  # it follows later
+
+
+async def test_shared_scenes_follow_when_the_first_reading_hangs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "SHARED_READ_LIMIT", 0.05)
+    monkeypatch.setattr(bridge, "SHARED_REFRESH", 0.05)
+    hub = _HubWithSharedScenes()
+    hub.shared = SharedScenes([{"id": "pc", "name": "PC"}], [])
+    hub.hold_shared.clear()
+    async with _attached(tmp_path, hub) as remote:
+        hub.let_go()
+        await _listed(remote)
