@@ -277,9 +277,10 @@ class _HubWithSharedScenes(_TypedHubClientFake):
         return state
 
     async def shared_scenes(self) -> SharedScenes:
+        shared, held = self.shared, self.hold_shared  # as they are when the reading begins
         self.reading.put_nowait("shared")
-        await self.hold_shared.wait()
-        return self.shared
+        await held.wait()
+        return shared
 
     async def reads(self, what: str) -> None:
         """Wait until the next reading of this kind has begun."""
@@ -306,8 +307,8 @@ async def _attached(tmp_path: Path, hub: _HubWithSharedScenes) -> Any:
             await remote.attach()
             yield remote
     finally:
-        hub.let_go()
-        await integration.stop()
+        async with asyncio.timeout(10):  # also while a reading is held
+            await integration.stop()
 
 
 @asynccontextmanager
@@ -410,3 +411,47 @@ async def test_shared_scenes_follow_when_the_first_reading_hangs(
     async with _attached(tmp_path, hub) as remote:
         hub.let_go()
         await _listed(remote)
+
+
+@pytest.mark.parametrize("first", ["older", "newer"])
+async def test_a_connect_at_the_moment_the_matrix_returns_gets_the_new_entities(
+    tmp_path: Path, patient: None, first: str
+) -> None:
+    hub = _HubWithSharedScenes()
+    async with _attached(tmp_path, hub) as remote:
+        while not hub.reading.empty():
+            hub.reading.get_nowait()
+        older = hub.hold_shared = asyncio.Event()
+        since = remote.mark()
+        await remote.send_connect()
+        await hub.reads("shared")
+        hub.shared = SharedScenes([{"id": "pc", "name": "PC"}], [])
+        newer = hub.hold_shared = asyncio.Event()
+        hub.link(False)
+        hub.link(True)
+        await hub.reads("shared")
+        if first == "older":
+            older.set()
+            assert await _states(remote, since) == []
+            newer.set()
+            assert "button.shared_scene_pc" in await _connected(remote, since)
+        else:
+            newer.set()
+            await _listed(remote)
+            older.set()
+            assert "button.shared_scene_pc" in await _connected(remote, since)
+
+
+async def test_the_shared_scenes_are_no_longer_read_when_they_are_switched_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridge, "SHARED_REFRESH", 0.02)
+    hub = _HubWithSharedScenes()
+    async with _attached(tmp_path, hub):
+        await hub.reads("shared")
+        hub.shared = None  # type: ignore[assignment]
+        await asyncio.sleep(0.3)
+        while not hub.reading.empty():
+            hub.reading.get_nowait()
+        await asyncio.sleep(0.3)
+        assert hub.reading.empty()

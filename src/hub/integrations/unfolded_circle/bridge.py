@@ -109,6 +109,10 @@ class UCBridge:
         self._shared_task: asyncio.Task[Any] | None = None
         #: The newest reading after the matrix came back. It says CONNECTED when it is done.
         self._refresh_task: asyncio.Task[Any] | None = None
+        #: A Remote waits for an answer, also if the state is the one it was told last.
+        self._answer_owed = False
+        #: Readings of the shared scenes: begun, and the newest one that was taken over.
+        self._shared_reads = self._shared_taken = 0
         #: How often the link changed, to notice a snapshot from before the last change.
         self._link_changes = 0
 
@@ -417,13 +421,16 @@ class UCBridge:
     async def _publish_device_state(self, *, force: bool = False) -> None:
         if self.api is None or not hasattr(self.api, "set_device_state"):
             return
+        force = force or self._answer_owed
         if self.projector.standby and not force:
             return
         target = _to_ucapi_device_state(self.projector.device_state)
         refresh = self._refresh_task
-        if (not force and target == ucapi.DeviceStates.CONNECTED and refresh is not None and not refresh.done()
+        if (target == ucapi.DeviceStates.CONNECTED and refresh is not None and not refresh.done()
                 and refresh is not asyncio.current_task()):
+            self._answer_owed = force
             return  # the refresh says it, when the entities are read
+        self._answer_owed = False
         if not force and self._last_published_device_state == target:
             return
         self._last_published_device_state = target
@@ -453,7 +460,8 @@ class UCBridge:
         read = getattr(self.hub_client, "shared_scenes", None)
         if read is None:
             return False
-        failed = False
+        self._shared_reads += 1
+        number, failed = self._shared_reads, False
         try:
             shared = await asyncio.wait_for(read(), SHARED_READ_LIMIT)
         except Exception as error:
@@ -462,6 +470,9 @@ class UCBridge:
             shared = self.projector.shared
             if shared is not None:  # the scenes stay, but nobody knows which matrix is connected now
                 shared = replace(shared, matrices=[{**matrix, "state": "unknown"} for matrix in shared.matrices])
+        if number < self._shared_taken:
+            return True  # a newer reading was faster
+        self._shared_taken = number
         self.projector.set_shared(shared)
         again = shared is not None or failed
         if again and (self._shared_task is None or self._shared_task.done()):
@@ -775,9 +786,7 @@ class UCBridge:
 
     async def _refresh_after_reconnect(self) -> None:
         """Read everything again, then tell the Remote. It may ask for the entities as soon as it hears CONNECTED."""
-        if not self._configured:
-            return
-        reading = self._schedule_task(self._read_again())
+        reading = self._schedule_task(self._read_again()) if self._configured else None
         if reading is not None:
             await asyncio.wait({reading}, timeout=ANNOUNCE_LIMIT)  # it goes on after that
         await self._publish_device_state()
