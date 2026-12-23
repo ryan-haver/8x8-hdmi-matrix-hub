@@ -1,5 +1,12 @@
 # Runtime-completion execution record
 
+## Multi-matrix waves 1 and 2 integrated — 2026-12-22
+
+`218fbc35` on `wp-runtime-completion` holds both waves, reviewed clean by Codex, with green
+[CI 51024413471](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51024413471).
+State, checks, holds and next steps are in the [multi-matrix handoff](MULTI_MATRIX_HANDOFF.md).
+Start there; the records below are older.
+
 ## Support fidelity PASS; current execution wave settled — 2026-11-04T22:02:46.465965+00:00
 
 MiniMax Tasktask_14f236edde4f/ctx_e2922f3f76f4 deliveredfad50dee3912847cf38f2dfff1a95254fd119006 parentabb5254, soleREVIEW SHA183e278f63511edb530bd2def19f7565badadbcb10e8b89fe644d0d84a64fd10. PASS receipt-fidelity only, with threeLOWnonblocking errata/free-space planinput/DockerTOTALvs24exitedcensus/trackedfilesvsrootdirs and fourrefinements. Formalcoornotesrecordthese alongsideimmutableSolreport, no authorfixcycle needed. Completionreviewed-report-worktreehash miscopied REVIEWdigest; actuale323CRLF/1b84GitLF identity independentlyverified and supplemented without rewritingoriginalreceipt.

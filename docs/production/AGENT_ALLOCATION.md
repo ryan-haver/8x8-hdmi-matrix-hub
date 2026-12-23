@@ -1,5 +1,12 @@
 # Agent allocation and execution ledger
 
+## Multi-matrix waves 1 and 2 integrated — 2026-12-22
+
+`218fbc35` on `wp-runtime-completion` holds both waves, reviewed clean by Codex, with green
+[CI 51024413471](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51024413471).
+Orca Run `run_37205f6095b3`. All workers are released. Start with the
+[multi-matrix handoff](../planning/MULTI_MATRIX_HANDOFF.md); the records below are older.
+
 ## Owner decision24 purge-now plan — 2026-11-11
 
 Owner24 supersedes all earlier retention dates and monthly rebuild instructions.

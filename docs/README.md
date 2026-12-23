@@ -65,6 +65,7 @@ needs:
 | [`HOME_ASSISTANT.md`](HOME_ASSISTANT.md)                            | Home Assistant users           | `wp-g2-client-guides-doc-archive` (DOC-04) |
 | [`FLIC_SETUP.md`](FLIC_SETUP.md)                                    | Flic Hub owners                | `wp-g2-client-guides-doc-archive` |
 | [`clients/MCP.md`](clients/MCP.md) | Anyone who wants an AI assistant to use the hub | multi-matrix wave 2 |
+| [`planning/MULTI_MATRIX_HANDOFF.md`](planning/MULTI_MATRIX_HANDOFF.md) | Whoever continues the multi-matrix work: state, checks, holds, next steps | multi-matrix wave 2 |
 | [`production/LINUX_INSTALL.md`](production/LINUX_INSTALL.md) | Anyone with a Linux server: install, upgrade, go back, back up | multi-matrix wave 2 |
 | [`UNFOLDED_CIRCLE.md`](UNFOLDED_CIRCLE.md) | Remote 3 operators             | `wp-g2-client-guides-doc-archive` (UC-20) |
 | `SECURITY.md` (project root)                                        | Threat model, two-level access, always-on protections, vulnerability disclosure | `wp-f1-security-policy-doc` |
