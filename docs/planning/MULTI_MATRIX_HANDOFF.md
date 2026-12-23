@@ -39,7 +39,8 @@ python tools/multi_matrix_stack.py                        # a demo with simulate
 - A command is sent at most once. If it is unknown whether it arrived, the output is blocked until a person clears it.
 - A step begins only when it is its turn at the matrix, so that a stop waits for at most one send per matrix.
 - The person who pressed is kept with the plan and checked again before each send.
-- Missed schedules are shown and not run late. A run that would overlap another one is refused.
+- Missed schedules are shown and not run late. A trigger whose last run has not ended is refused;
+  other scenes can run at the same time.
 - One network connection per login. Confirm on a real matrix that it accepts this.
 
 ## On hold: needs the owner
@@ -55,7 +56,6 @@ python tools/multi_matrix_stack.py                        # a demo with simulate
 ## Next work, not started
 
 - Connect the registry and the migration from the single-matrix files to the running hub.
-- Give MCP clients the `run_id` while a scene runs.
 - Keep the shared-scene entities of Home Assistant available while the single matrix is offline.
 - `web/js/components/confirm-dialog.js`: Enter confirms although Cancel has the focus.
 - Tests for a cancel at the exact moment a step gets its turn, and for journal errors with two runs on one matrix.
