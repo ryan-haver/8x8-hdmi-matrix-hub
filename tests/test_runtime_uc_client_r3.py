@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import socket
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-from hub.integrations.hub_client import HubEvent, HubSnapshot
+from hub.integrations.hub_client import HubEvent, HubSnapshot, SharedScenes
 from hub.integrations.unfolded_circle import (
     UnfoldedCircleIntegration,
     config_from_env,
@@ -245,3 +247,77 @@ async def test_typed_hub_snapshot_and_events_drive_uc_entities_and_runner_pin_ch
             assert (await remote.get_device_state())["msg_data"]["state"] == "CONNECTED"
     finally:
         await integration.stop()
+
+
+class _HubWithSharedScenes(_TypedHubClientFake):
+    """Its shared scenes can be read only while ``readable`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.readable = asyncio.Event()
+        self.readable.set()
+        self.reading = asyncio.Event()
+        self.shared = SharedScenes([], [])
+        self.broken = False
+
+    async def snapshot(self) -> HubSnapshot:
+        if self.broken:
+            raise ConnectionError("no answer")
+        return await super().snapshot()
+
+    async def shared_scenes(self) -> SharedScenes:
+        self.reading.set()
+        await self.readable.wait()
+        return self.shared
+
+    def link(self, connected: bool) -> None:
+        self.state.connected = connected
+        self.state.connection_state = "CONNECTED" if connected else "BACKOFF"
+        self.emit("connection", {"connected": connected, "state": self.state.connection_state})
+
+
+@asynccontextmanager
+async def _attached(tmp_path: Path, hub: _TypedHubClientFake) -> Any:
+    port = _free_port()
+    (tmp_path / "config_state.json").write_text(json.dumps({"host": "127.0.0.1", "port": 443}), encoding="utf-8")
+    integration = UnfoldedCircleIntegration(config_from_env({
+        "UC_ENABLED": "true", "UC_INTEGRATION_HTTP_PORT": str(port), "UC_INTEGRATION_INTERFACE": "127.0.0.1",
+        "UC_DISABLE_MDNS_PUBLISH": "true", "DATA_DIR": str(tmp_path)}))
+    await integration.start(hub)
+    try:
+        async with UcRemoteSim(f"ws://127.0.0.1:{port}") as remote:
+            await remote.attach()
+            yield remote
+    finally:
+        await integration.stop()
+
+
+async def test_connected_is_announced_only_when_the_new_entities_can_be_listed(tmp_path: Path) -> None:
+    hub = _HubWithSharedScenes()
+    async with _attached(tmp_path, hub) as remote:
+        since = remote.mark()
+        hub.link(False)
+        await remote.wait_event("device_state", lambda d: d["state"] == "ERROR", since=since)
+        hub.shared = SharedScenes([{"id": "pc", "name": "PC"}], [])
+        hub.readable.clear()
+        hub.reading.clear()
+        since = remote.mark()
+        hub.link(True)
+        await asyncio.wait_for(hub.reading.wait(), 3)
+        await remote.get_driver_version()  # everything sent until now has arrived
+        assert remote.device_states(since) == []
+        hub.readable.set()
+        await remote.wait_event("device_state", lambda d: d["state"] == "CONNECTED", since=since)
+        assert "button.shared_scene_pc" in {entity["entity_id"] for entity in await remote.get_available_entities()}
+
+
+async def test_connected_is_announced_also_when_the_hub_cannot_be_read_again(tmp_path: Path) -> None:
+    hub = _HubWithSharedScenes()
+    async with _attached(tmp_path, hub) as remote:
+        since = remote.mark()
+        hub.link(False)
+        await remote.wait_event("device_state", lambda d: d["state"] == "ERROR", since=since)
+        hub.broken = True
+        since = remote.mark()
+        hub.link(True)
+        await remote.wait_event("device_state", lambda d: d["state"] == "CONNECTED", since=since)

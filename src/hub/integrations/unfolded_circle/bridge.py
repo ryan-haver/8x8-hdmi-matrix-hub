@@ -754,17 +754,20 @@ class UCBridge:
                     cfg_store.remove(eid)
 
     async def _refresh_after_reconnect(self) -> None:
+        """Read everything again, then tell the Remote. It may ask for the entities as soon as it hears CONNECTED."""
         if not self._configured:
             return
-        snapshot = await self._fetch_snapshot()
-        if snapshot:
-            if self.dispatcher is not None:
-                self.dispatcher.update_pin_blocks(snapshot)
-            diff = self.projector.project_snapshot(snapshot)
-            self._sync_entities_from_projector(snapshot)
-            if diff:
-                self._deliver_diff(diff)
-        await self._publish_device_state()
+        try:
+            snapshot = await self._fetch_snapshot()
+            if snapshot:
+                if self.dispatcher is not None:
+                    self.dispatcher.update_pin_blocks(snapshot)
+                diff = self.projector.project_snapshot(snapshot)
+                self._sync_entities_from_projector(snapshot)
+                if diff:
+                    self._deliver_diff(diff)
+        finally:
+            await self._publish_device_state()
 
     def _persist_renamed_ports(self) -> None:
         if not self._configured:
@@ -844,9 +847,9 @@ class UCBridge:
         if diff:
             self._deliver_diff(diff)
 
-        if self.projector.device_state != prev_device_state or self.projector.connected != was_connected:
+        if self.projector.connected and not was_connected:
+            self._schedule_task(self._refresh_after_reconnect())  # also publishes the state
+        elif self.projector.device_state != prev_device_state or self.projector.connected != was_connected:
             self._schedule_task(self._publish_device_state())
-            if not was_connected and self.projector.connected:
-                self._schedule_task(self._refresh_after_reconnect())
 
         return diff
