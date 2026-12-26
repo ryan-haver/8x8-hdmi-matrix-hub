@@ -87,12 +87,18 @@ def example_scenes() -> list[dict[str, Any]]:
 
 def forget_real_matrix() -> None:
     """The driver reads a default login from the environment. A simulator must never get a real one."""
-    for key in [key for key in os.environ if key.startswith(("OREI_", "MATRIX_", "UC_"))
-                or key in {"DATA_DIR", "USE_MOCK_MATRIX", "TRUSTED_PROXY_IPS", "TRUST_PROXY_HEADERS"}]:
-        del os.environ[key]
+    excluded = {
+        "DATA_DIR", "USE_MOCK_MATRIX", "TRUSTED_PROXY_IPS", "TRUST_PROXY_HEADERS",
+        "ADMIN_PIN", "ADMIN_PIN_RESET", "CONTROL_PIN", "API_KEY", "CONTROL_API_KEY",
+        "ALLOWED_HOSTS", "CORS_ALLOWED_ORIGINS", "REST_API_PORT", "HA_DISCOVERY_ENABLED",
+    }
+    for key in list(os.environ):
+        if key.startswith(("OREI_", "MATRIX_", "UC_", "FLIC_")) or key in excluded:
+            del os.environ[key]
 
 
 async def serve(port: int, empty: bool, folder: Path, *, until_eof: bool = False) -> None:
+    forget_real_matrix()
     simulators = []
     for index, (_, name) in enumerate(MATRICES):
         simulator = Simulator(DeviceState.default(), https_port=port + 1 + index, telnet_port=0, control_port=port + 4 + index)
@@ -104,13 +110,12 @@ async def serve(port: int, empty: bool, folder: Path, *, until_eof: bool = False
     import run
     from hub.runtime.composition import build_runtime
 
-    forget_real_matrix()
     environ = {
         **os.environ,
         "API_PORT": str(port), "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
         "MATRIX_HOST": "127.0.0.1", "MATRIX_PORT": str(simulators[0].https_port),
         "OREI_TELNET_PORT": str(simulators[0].telnet_port), "MULTI_MATRIX_ENABLED": "true",
-        "UC_ENABLED": "false",
+        "UC_ENABLED": "false", "FLIC_ENABLED": "false", "HA_DISCOVERY_ENABLED": "false",
     }
     os.environ.update(environ)
     runtime = build_runtime(run.load_settings(environ), environ=environ)

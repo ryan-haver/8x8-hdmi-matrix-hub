@@ -76,7 +76,7 @@ const SetupParts = (() => {
             return form({ class: 'mm-form mm-finder', 'aria-labelledby': 'mm-find-title', 'aria-busy': String(asked.busy) }, desk.find,
                 title,
                 device && saved.logins.includes(device.device_id) && el('p', { class: 'mm-warning', id: 'mm-find-login' },
-                    'The saved login works only with the present address. Type it again here: the hub drops it when the address changes, and Find cannot use it.'),
+                    'Type the login again here. Find cannot use a saved login, and the hub drops it when the address changes or you replace the matrix.'),
                 el('div', { class: 'mm-fields' },
                     field('Address', input(desk, 'mm-find-host', asked, 'host', { spellcheck: 'false', autocapitalize: 'none' }),
                         'The IP address or the name of the matrix in your network'),
@@ -114,9 +114,11 @@ const SetupParts = (() => {
         if (logins.has(id)) return 'A new login is ready to be saved.';
         if (!saved.logins.includes(id)) return 'It uses the normal login of the hub.';
         const old = M.deviceOf(saved.setup, id).connection;
-        return M.same([old.host, old.port], [device.connection.host, device.connection.port])
-            ? 'A login is saved.'
-            : 'The saved login does not move to the new address. After saving, the hub uses its normal login here. If the matrix needs another one, type it again before you save.';
+        if (M.same(old, device.connection)) return 'A login is saved.';
+        const change = old.host === device.connection.host && old.port === device.connection.port
+            ? 'The saved login does not move to the replacement matrix.'
+            : 'The saved login does not move to the new address.';
+        return change + ' After saving, the hub uses its normal login here. If the matrix needs another one, type it again before you save.';
     }
 
     function ports(desk, device, index) {

@@ -1,5 +1,4 @@
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, expect, test as base } from '@playwright/test';
 
@@ -46,25 +45,46 @@ const python = process.env.E2E_PYTHON ?? (process.platform === 'win32' ? '.venv/
 /** A fresh installation per test. Deleting the seed devices permanently retires their IDs. */
 export const test = base.extend<{ bench: Bench }>({
   bench: [
-    async ({ request }, use) => {
+    async ({ request }, use, testInfo) => {
       const hub = spawn(python, ['tools/multi_matrix_stack.py', '--port', String(PORT), '--until-eof'], {
         cwd: root, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
       });
-      const ended = once(hub, 'close');
+      let spawnError: Error | undefined;
+      hub.on('error', (error) => { spawnError = error; });
+      const ended = new Promise<number | null>((resolve) => hub.once('close', resolve));
+      let completed = false;
       try {
         let output = '';
         hub.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
         await expect.poll(() => {
-          if (hub.exitCode !== null) throw new Error('Simulator stack ended during startup');
+          if (spawnError) throw spawnError;
+          if (hub.exitCode !== null || hub.signalCode) {
+            throw new Error(`Simulator stack ended during startup (${hub.signalCode ?? hub.exitCode}): ${output}`);
+          }
           return output;
         }, { timeout: 30_000 }).toContain('[multi-matrix] ready:');
         const bench = new Bench(request);
         await expect.poll(async () => (await bench.api('get', '/devices')).map((d: { state: string }) => d.state),
           { timeout: 20_000 }).toEqual(['ready', 'ready', 'ready']);
         await use(bench);
+        completed = true;
       } finally {
         hub.stdin.end();
-        expect((await ended)[0]).toBe(0);
+        // Never wait forever for a child stuck before it starts reading stdin.
+        const waitForClose = async () => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, 5_000); });
+          try { return await Promise.race([ended, timeout]); } finally { clearTimeout(timer); }
+        };
+        let code = await waitForClose();
+        if (code === undefined && hub.pid && hub.exitCode === null && !hub.signalCode) {
+          if (process.platform === 'win32') {
+            // Windows venv launchers can leave a child interpreter behind.
+            execFile('taskkill.exe', ['/PID', String(hub.pid), '/T', '/F'], { windowsHide: true, timeout: 4_000 });
+          } else hub.kill('SIGKILL');
+          code = await waitForClose();
+        }
+        if (completed && !testInfo.errors.length) expect(code, 'Simulator exit code').toBe(0);
       }
     },
     { auto: true, timeout: 60_000 },

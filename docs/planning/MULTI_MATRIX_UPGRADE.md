@@ -32,6 +32,11 @@ restore. Never delete a pointer, generation or journal to force an import.
    authoritative. If the acknowledgement was lost, reconcile against the
    unchanged source before pinning. Once pinned the import is historical.
    Normal legacy edits continue in their original catalogs and do not rerun it.
+   On a first installation, `initial-import.json` holds just the generated
+   installation ID across staging and retries. A failed import leaves the
+   two journals and any acknowledgement of missing records untouched. The hub
+   writes the first installation document after both journals are ready, then
+   removes the temporary ID. Include any pending file in a stopped backup.
 4. Save the current device records and retired IDs with the setup in the same
    atomic installation.json replacement. Validate that registry against the
    sealed aliases and the setup before using it. Never revive a retired ID.

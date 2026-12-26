@@ -555,7 +555,9 @@ async def test_a_block_goes_only_with_the_word_that_the_command_cannot_arrive(hu
 
 
 def test_the_test_stack_forgets_the_login_of_a_real_matrix(monkeypatch: pytest.MonkeyPatch):
-    for name in ("OREI_USER", "OREI_PASSWORD", "MATRIX_HOST", "MATRIX_PASSWORD", "UC_CONFIG_HOME"):
+    for name in ("OREI_USER", "OREI_PASSWORD", "MATRIX_HOST", "MATRIX_PASSWORD", "UC_CONFIG_HOME",
+                 "ADMIN_PIN", "CONTROL_PIN", "API_KEY", "CONTROL_API_KEY", "FLIC_ENABLED", "HA_DISCOVERY_ENABLED",
+                 "ALLOWED_HOSTS", "CORS_ALLOWED_ORIGINS", "REST_API_PORT"):
         monkeypatch.setenv(name, "real")
     multi_matrix_stack.forget_real_matrix()
     assert "real" not in os.environ.values()

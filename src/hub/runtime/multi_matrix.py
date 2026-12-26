@@ -47,7 +47,7 @@ from ..domain.scene_types import (
     SceneRefusedError,
     TopologyDevice,
 )
-from ..persistence.installation_registry import InstallationRegistry
+from ..persistence.installation_registry import INITIAL_IMPORT, InstallationRegistry
 from ..persistence.multi_matrix_registry import Observation, resolve_device
 from ..persistence.occurrences import Occurrence, OccurrenceStore
 from ..persistence.scene_journal import FileSceneJournal
@@ -183,29 +183,32 @@ class MultiMatrix:
             raise RuntimeError("already started")
         self._folder.mkdir(parents=True, exist_ok=True)
         self._owner.acquire()
+        self._aborting = False
         startup = asyncio.create_task(self._start())
         try:
             await asyncio.shield(startup)
         except BaseException:
-            # A cancelled caller cannot release ownership under a storage thread.
-            await asyncio.gather(startup, return_exceptions=True)
-            await self._stop_owned()
+            self._aborting = True
+            await self._finish_stop(startup)
             raise
 
     async def _start(self) -> None:
         self._saved = await asyncio.to_thread(self._load)
         self._logins = await asyncio.to_thread(self._load_logins)
         await asyncio.to_thread(self._check_records)
-        if "registry" in self._saved.document:
+        # No journal recovery or record-loss acknowledgement before a valid import.
+        if self._legacy or "registry" in self._saved.document:
             await asyncio.to_thread(self._load_registry)
+        if self._aborting:
+            return
         self._journal = await FileSceneJournal.open(self._folder / "scene_journal.sqlite3", self._clock)
         for receipt in await self._journal.recover():
             _LOG.warning("Scene run %s was broken off by the last stop of the hub", receipt.run_id)
         self._occurrences = await asyncio.to_thread(OccurrenceStore, self._folder / "occurrences.sqlite3")
         await asyncio.to_thread(self._occurrences.recover)
         await asyncio.to_thread(self._records_are_there)
-        if self._legacy and "registry" not in self._saved.document:
-            await asyncio.to_thread(self._load_registry)
+        if self._aborting:
+            return
         self._sessions = DeviceSessions(self._open, self._verify, timing=self._timing)
         self._runner = Runner(self._installation, self._sessions, self._journal, self._clock)
         self._start_sessions()
@@ -222,19 +225,36 @@ class MultiMatrix:
     async def stop(self) -> None:
         """No new run begins, the running ones stop before their next step, then the connections close."""
         async with self._lifecycle:
-            await self._stop_owned()
+            if self._owner.held:
+                await self._finish_stop()
 
-    async def _stop_owned(self) -> None:
-        if self._scheduler_task is None:
-            self._owner.release()
-            return
-        self._scheduler_task.cancel()
-        await asyncio.wait({self._scheduler_task})
-        await self._runner.stop()
-        await self._scheduler.wait_for_runs()
-        while self._changes:
-            await asyncio.wait(set(self._changes))
-        await self._sessions.close()
+    async def _finish_stop(self, startup: asyncio.Task[None] | None = None) -> None:
+        """Hold both locks until storage threads and session cleanup have finished."""
+        cleanup = asyncio.create_task(self._stop_owned(startup))
+        cancelled = False
+        while not cleanup.done():
+            try:
+                await asyncio.shield(cleanup)
+            except asyncio.CancelledError:
+                cancelled = True
+        cleanup.result()
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def _stop_owned(self, startup: asyncio.Task[None] | None) -> None:
+        if startup is not None:
+            await asyncio.gather(startup, return_exceptions=True)
+        if self._scheduler_task is not None:
+            self._scheduler_task.cancel()
+            await asyncio.wait({self._scheduler_task})
+            await self._runner.stop()
+            await self._scheduler.wait_for_runs()
+            while self._changes:
+                await asyncio.wait(set(self._changes))
+        # Session creation may have succeeded even if scheduler construction failed.
+        if hasattr(self, "_sessions"):
+            await self._sessions.close()
+            del self._sessions
         self._targets.clear()
         self._by_endpoint.clear()
         self._scheduler_task = None
@@ -252,18 +272,31 @@ class MultiMatrix:
         if not imported:
             # Older writers cannot maintain retirements or the sealed import.
             document["schema_version"] = 2
-            atomic_write_json(self._folder / "installation.json", document)
+            path = self._folder / "installation.json"
+            if path.exists():  # A fresh install is published only once both journals exist.
+                atomic_write_json(path, document)
 
     def _load(self) -> _Saved:
         path = self._folder / "installation.json"
+        pending = self._folder / INITIAL_IMPORT
         if not path.exists():
-            if (self._folder / "registry").exists():
+            if self._legacy and pending.exists():
+                identity = _json_file(pending)
+                if not isinstance(identity, str) or not identity.startswith("hub-"):
+                    raise DocumentError(INITIAL_IMPORT, "invalid initial identity")
+            elif (self._folder / "registry").exists() or pending.exists():
                 raise DocumentError("installation.json", "missing from a registered installation")
-            document = {"schema_version": 1, "installation_id": f"hub-{uuid4().hex[:12]}", "generation": 0,
+            else:
+                identity = f"hub-{uuid4().hex[:12]}"
+            document = {"schema_version": 1, "installation_id": identity, "generation": 0,
                         "setup": EMPTY_SETUP, "scenes": {}, "triggers": {}}
             self._folder.mkdir(parents=True, exist_ok=True)
         else:
             document = _json_file(path)
+            if self._legacy and pending.exists() and (
+                not isinstance(document, dict) or _json_file(pending) != document.get("installation_id")
+            ):
+                raise DocumentError(INITIAL_IMPORT, "does not match the installation")
         version = document.get("schema_version") if isinstance(document, dict) else None
         if type(version) is not int or version not in (1, 2):
             raise DocumentError("installation", "is not a file of this version")
@@ -286,6 +319,8 @@ class MultiMatrix:
         """From now on their absence means a loss. The setup is written last, so a broken first start is no loss."""
         if not (self._folder / "installation.json").exists():
             atomic_write_json(self._folder / "installation.json", self._saved.document)
+        if self._legacy:
+            (self._folder / INITIAL_IMPORT).unlink(missing_ok=True)
         (self._folder / START_WITHOUT_RECORDS).unlink(missing_ok=True)
 
     def _load_logins(self) -> dict[str, Login]:

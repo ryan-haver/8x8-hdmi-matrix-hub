@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+from _file_io import atomic_write_json
 
 from ..domain.installation_document import DocumentError, Setup
 from .legacy_snapshot import LegacySnapshot, take_legacy_snapshot
@@ -15,14 +19,18 @@ from .multi_matrix_migration import ActiveGeneration, GenerationStore, Migration
 from .multi_matrix_registry import Registry, validate_registry
 from .startup import PersistencePaths
 
+INITIAL_IMPORT = "initial-import.json"
+
 
 def _version(path: Path) -> str:
     """An opaque file revision, independent of the contents of a protected store."""
     try:
         info = path.stat()
     except FileNotFoundError:
+        if any(os.path.lexists(part) and not part.exists() for part in (path, *path.parents)):
+            raise
         return "absent"
-    if not path.is_file():
+    if not stat.S_ISREG(info.st_mode):
         raise ValueError("invalid settings store")
     return f"{info.st_dev}-{info.st_ino}-{info.st_mtime_ns}-{info.st_ctime_ns}"
 
@@ -34,6 +42,7 @@ def _source(paths: PersistencePaths, installation_id: str) -> tuple[LegacySnapsh
         ("remote", paths.config_dir / "config_state.json"),
         ("remote-backup", paths.config_dir / "config_state.json.migrated"),
         ("matrix", paths.config_dir / "orei_matrix_config.json"),
+        ("matrix-data", paths.data_dir / "orei_matrix_config.json"),
         ("access", paths.data_dir / "security.json"),
     ):
         manifest["records"].append({"name": name, "revision": _version(path)})
@@ -44,16 +53,22 @@ def _catalog(snapshot: LegacySnapshot) -> list[tuple[str, str]]:
     """Startup has already reconciled scenes.json and shortcuts.json with the canonical files."""
     collections = {"config/profiles.json": "profiles", "config/cec_macros.json": "macros",
                    "data/scenes_v2.json": "scenes"}
-    ids: list[tuple[str, str]] = []
+    ids: set[tuple[str, str]] = set()
     for file in snapshot.files:
         if namespace := collections.get(file.slot):
             records = file.content if isinstance(file.content, list) else file.content[namespace]
-            ids.extend((namespace, item["id"]) for item in records)
+            ids.update((namespace, item["id"]) for item in records)
         elif file.slot == "data/system_shortcuts.json":
-            for key, record in flat_map_records("system_shortcuts.json", file.content).items():
-                ids.append(("shortcuts", key))
-                if record.get("id") and record["id"] != key:
-                    ids.append(("shortcuts", record["id"]))
+            if isinstance(file.content, list):
+                shortcuts = [(item.get("key") or item["id"], item) for item in file.content]
+            else:
+                shortcuts = list(flat_map_records("system_shortcuts.json", file.content).items())
+            for key, record in shortcuts:
+                # Aliases name exact strings in one namespace, even when two
+                # settings use the same id. Non-string metadata is not an ID.
+                for value in (key, record.get("id")):
+                    if isinstance(value, str) and value:
+                        ids.add(("shortcuts", value))
     return sorted(ids)
 
 
@@ -90,6 +105,11 @@ def _import(store: GenerationStore, paths: PersistencePaths, setup: Setup) -> Ac
         "default_device_id": owner, "legacy_aliases": aliases,
         "migration": dict(generation_id=generation, source_digest=revision),
     }
+    # A first-ever import has no installation.json from which to recover the
+    # identity after a crash. Keep only that ID until publication succeeds.
+    folder = store.root.parent
+    if not (folder / "installation.json").exists() and not (folder / INITIAL_IMPORT).exists():
+        atomic_write_json(folder / INITIAL_IMPORT, installation_id)
     staged = store.stage(registry, targets, manifest)
     result = store.activate(staged.generation_id, current)
     if result.decision not in (MigrationDecision.ACTIVATE, MigrationDecision.REUSE_EXACT_GENERATION):

@@ -146,38 +146,46 @@ test('says why no matrix was found', async ({ page, bench }) => {
   await expect(problem).toContainText('without http://');
 });
 
-test('a login is saved and never shown again', async ({ page, bench }) => {
-  await empty(bench);
-  await open(page);
-  await find(page, 0, ['Admin', 'admin']);
-  const inPage = () => page.evaluate(() => [document.documentElement.outerHTML,
-    ...[...document.querySelectorAll('input')].map((item) => item.value)].join('\n').toLowerCase());
-  await page.getByRole('form', { name: 'Add a matrix' }).getByLabel('Name').fill('Consoles'); // there once it is found
-  expect(await inPage()).not.toContain('admin');
-  await page.getByRole('button', { name: 'Add this matrix' }).click();
-  await expect(card(page, 'consoles')).toContainText('A new login is ready to be saved.');
-  const request = page.waitForRequest((item) => item.method() === 'PUT');
-  await save(page);
-  expect((await request).postDataJSON().logins).toEqual({ consoles: { user: 'Admin', password: 'admin' } });
-  await expect(card(page, 'consoles')).toContainText('A login is saved.');
-  expect(await inPage()).not.toContain('admin');
-  await page.reload();
-  await expect(card(page, 'consoles')).toContainText('A login is saved.');
-  expect(await inPage()).not.toContain('admin');
+for (const sameAddress of [false, true]) {
+  test(`a login is saved and never shown again (replacement at ${sameAddress ? 'same' : 'new'} address)`, async ({ page, bench }) => {
+    await empty(bench);
+    await open(page);
+    await find(page, 0, ['Admin', 'admin']);
+    const inPage = () => page.evaluate(() => [document.documentElement.outerHTML,
+      ...[...document.querySelectorAll('input')].map((item) => item.value)].join('\n').toLowerCase());
+    await page.getByRole('form', { name: 'Add a matrix' }).getByLabel('Name').fill('Consoles'); // there once it is found
+    expect(await inPage()).not.toContain('admin');
+    await page.getByRole('button', { name: 'Add this matrix' }).click();
+    await expect(card(page, 'consoles')).toContainText('A new login is ready to be saved.');
+    const request = page.waitForRequest((item) => item.method() === 'PUT');
+    await save(page);
+    expect((await request).postDataJSON().logins).toEqual({ consoles: { user: 'Admin', password: 'admin' } });
+    await expect(card(page, 'consoles')).toContainText('A login is saved.');
+    expect(await inPage()).not.toContain('admin');
+    await page.reload();
+    await expect(card(page, 'consoles')).toContainText('A login is saved.');
+    expect(await inPage()).not.toContain('admin');
 
-  // The next save must not send it again, and a new address says beforehand that the login stays behind.
-  await card(page, 'consoles').getByRole('button', { name: /Change address/ }).click();
-  await expect(page.locator('#mm-find-login')).toContainText('the hub drops it when the address changes');
-  await find(page, 1);
-  await expect(page.getByText('This is not the matrix that was here before.')).toBeVisible();
-  await page.getByRole('button', { name: 'Use it as the replacement' }).click();
-  await expect(card(page, 'consoles')).toContainText('The saved login does not move to the new address.');
-  const second = page.waitForRequest((item) => item.method() === 'PUT');
-  await save(page);
-  expect((await second).postDataJSON().logins).toEqual({});
-  await expect(card(page, 'consoles')).toContainText('It uses the normal login of the hub.');
-  expect((await bench.api('get', '/setup')).logins).toEqual([]);
-});
+    // The next save must not send it again, and a new address says beforehand that the login stays behind.
+    await card(page, 'consoles').getByRole('button', { name: /Change address/ }).click();
+    await expect(page.locator('#mm-find-login')).toContainText('the hub drops it when the address changes');
+    if (sameAddress) {
+      const data = { found: true, model_id: 'bk-808', firmware: '1', hardware_address: '02:00:00:00:00:99' };
+      await page.route('**/devices/identify', (route) => route.fulfill({ json: { success: true, data, error: null } }), { times: 1 });
+    }
+    await find(page, sameAddress ? 0 : 1);
+    await expect(page.getByText('This is not the matrix that was here before.')).toBeVisible();
+    await page.getByRole('button', { name: 'Use it as the replacement' }).click();
+    await expect(card(page, 'consoles')).toContainText(sameAddress
+      ? 'The saved login does not move to the replacement matrix.'
+      : 'The saved login does not move to the new address.');
+    const second = page.waitForRequest((item) => item.method() === 'PUT');
+    await save(page);
+    expect((await second).postDataJSON().logins).toEqual({});
+    await expect(card(page, 'consoles')).toContainText('It uses the normal login of the hub.');
+    expect((await bench.api('get', '/setup')).logins).toEqual([]);
+  });
+}
 
 test('shows the cables like the back of a matrix, and an input takes only one', async ({ page, bench }) => {
   await open(page);

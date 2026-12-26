@@ -537,6 +537,33 @@ def test_page_shortcuts_wait_while_an_editor_is_open() -> None:
     """, scripts=())
 
 
+def test_delayed_editor_visibility_retries_only_while_the_opener_still_has_focus() -> None:
+    browser_check("""
+        await page.addScriptTag({ path: 'web/js/utils/focus-trap.js' });
+        await page.evaluate(() => {
+            const modal = document.getElementById('mount');
+            modal.setAttribute('aria-hidden', 'false');
+            modal.style.visibility = 'hidden';
+            window.modalFocus = new ModalFocus(modal);
+            document.getElementById('launcher').focus();
+            modalFocus.enter();
+            setTimeout(() => { modal.style.visibility = 'visible'; }, 150);
+        });
+        await expect(page.locator('#mount')).toBeFocused();
+        await page.evaluate(async () => {
+            const modal = document.getElementById('mount');
+            modalFocus.leave();
+            modal.style.visibility = 'hidden';
+            modalFocus.enter();
+            await new Promise(resolve => setTimeout(resolve, 100));
+            window.shell = new EditorShell({ title: 'Wait' }).open();
+            modal.style.visibility = 'visible';
+            await new Promise(resolve => setTimeout(resolve, 150));
+        });
+        expect(await page.evaluate(() => shell.dialog.contains(document.activeElement))).toBe(true);
+    """, scripts=("editor-shell.js",))
+
+
 def test_tab_stays_in_an_open_editor_but_not_below_another_dialog() -> None:
     browser_check("""
         await page.evaluate(() => {

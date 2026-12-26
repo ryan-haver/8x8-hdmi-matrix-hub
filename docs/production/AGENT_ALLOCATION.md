@@ -1,5 +1,17 @@
 # Agent allocation and execution ledger
 
+## Runtime review corrections — 2026-12-25
+
+Gemini Neon High (Google via Antigravity, task `task_beb7f2abee46`, dispatch
+`ctx_049a8dc6ddad`) blocked Codex's `a76ef455` over `037f6897` after read-only
+source review. The single review used an owner-approved quota exception.
+Codex retains sole write responsibility for lifecycle cleanup, import ordering,
+shortcut aliases, protected store revisions, login messaging, Home Assistant
+error propagation and simulator isolation. The full suite also exposed the
+simulated MCP fixture's reliance on inherited credentials and an editor focus
+race during slow transitions. Test these corrections and repeat
+the independent review on the full corrected diff before publishing.
+
 ## Runtime follow-up — 2026-12-25
 
 Codex is the sole writer on the existing integration checkout, starting at

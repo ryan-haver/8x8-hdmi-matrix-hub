@@ -139,6 +139,21 @@ async def test_shared_controls_outlive_the_single_matrix_but_not_the_hub(
     assert hass.states.get(preset).state != "unavailable"
 
 
+@pytest.mark.parametrize(("method", "error"), [("outputs", RuntimeError), ("inputs", asyncio.CancelledError)])
+async def test_shared_availability_does_not_swallow_unexpected_errors(
+    shared_hub: MockHub, setup_integration: MockConfigEntry, monkeypatch, method, error,
+) -> None:
+    shared_hub.set_response("/api/status", refusal("offline", "Matrix not connected"), 503)
+    coordinator = setup_integration.runtime_data.coordinator
+
+    async def fail():
+        raise error()
+
+    monkeypatch.setattr(coordinator.client, method, fail)
+    with pytest.raises(error):
+        await coordinator._async_update_data()
+
+
 async def test_a_failed_read_keeps_the_scenes_and_forgets_the_connection(
     hass: HomeAssistant, shared_hub: MockHub, setup_integration: MockConfigEntry
 ) -> None:

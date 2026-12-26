@@ -173,12 +173,21 @@ class ModalFocus {
         const before = document.activeElement;
         if (!this.modal.contains(before)) this.opener = before;
         this.entering = before;
-        // The modal cannot take the focus until its fade-in has started.
+        // A visibility transition can still hide the dialog on a slow first
+        // frame. Retry briefly, but never take focus back from another dialog.
         clearTimeout(this.timer);
-        this.timer = setTimeout(() => {
+        let attempts = 20;
+        const focusWhenVisible = () => {
+            if (this.isOpen() && document.activeElement === before && !this.modal.contains(before)) {
+                this.modal.focus();
+                if (document.activeElement === before && --attempts > 0) {
+                    this.timer = setTimeout(focusWhenVisible, 50);
+                    return;
+                }
+            }
             this.entering = null;
-            if (this.isOpen() && document.activeElement === before && !this.modal.contains(before)) this.modal.focus();
-        }, 50);
+        };
+        this.timer = setTimeout(focusWhenVisible, 50);
     }
 
     /** Call when the modal was closed: gives the focus back to what opened it. */

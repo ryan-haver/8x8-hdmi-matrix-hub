@@ -110,6 +110,9 @@ class HdmiMatrixCoordinator(DataUpdateCoordinator[MatrixData]):
             return_exceptions=True,
         )
         if isinstance(status, HubError) and isinstance(shared, SharedScenes):
+            for result in (outputs, inputs):
+                if isinstance(result, BaseException) and not isinstance(result, HubError):
+                    raise result
             # Shared scenes have their own connections. Keep names across a brief
             # outage so a failed poll doesn't rename entities or reload the entry.
             previous = self.data.status if self.data else {}

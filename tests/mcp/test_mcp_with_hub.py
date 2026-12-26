@@ -60,7 +60,7 @@ def keys(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
         if probe.connect_ex(("127.0.0.1", PORT)) == 0:  # these tests would change the setup of somebody else's hub
             pytest.fail(f"Port {PORT} is in use. Stop that program or set MCP_TEST_PORT to another port")
     folder = tmp_path_factory.mktemp("stack")
-    environ = {**os.environ, "CONTROL_PIN": PIN, "TEMP": str(folder), "TMP": str(folder), "TMPDIR": str(folder)}
+    environ = {**os.environ, "TEMP": str(folder), "TMP": str(folder), "TMPDIR": str(folder)}
     with (folder / "stack.log").open("w") as log:
         stack = subprocess.Popen([sys.executable, str(ROOT / "tools/multi_matrix_stack.py"), "--port", str(PORT)],
                                  env=environ, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
@@ -74,6 +74,8 @@ def keys(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, str]]:
                 except (urllib.error.URLError, ConnectionError):
                     pass
                 time.sleep(0.1)
+            # The simulator never inherits the host's PIN. Configure this test's own lock explicitly.
+            assert request("POST", "/api/auth/pin", {"level": "control", "pin": PIN})["control_pin_set"]
             made = {name: request("POST", "/api/auth/api-keys", {"name": name}) for name in ("all", "room")}
             setup = request("GET", "/api/multi-matrix/setup")["data"]
             setup["setup"]["clients"] = [{"client_id": made["room"]["id"], "device_ids": ["bk-rooms"]}]

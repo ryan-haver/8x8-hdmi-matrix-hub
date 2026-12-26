@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -103,7 +104,112 @@ async def test_stop_during_import_cannot_release_the_process_lock(files, monkeyp
     assert not hub.running and not hub._owner.held
 
 
-@pytest.mark.parametrize("name", ["security.json", "scenes_v2.json", "config/config_state.json"])
+async def test_repeated_cancel_waits_for_import_before_releasing_ownership(files, monkeypatch):
+    hub = installation(files)
+    entered = asyncio.Event()
+    resume = threading.Event()
+    loop = asyncio.get_running_loop()
+    load = hub._load_registry
+
+    def paused():
+        loop.call_soon_threadsafe(entered.set)
+        assert resume.wait(10)
+        load()
+
+    monkeypatch.setattr(hub, "_load_registry", paused)
+    starting = asyncio.create_task(hub.start())
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        for _ in range(3):
+            starting.cancel()
+            await asyncio.sleep(0)
+        assert not starting.done() and hub._owner.held
+        with pytest.raises(ProcessLockError):
+            await installation(files).start()
+    finally:
+        resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+    assert not hub.running and not hub._owner.held
+    assert not (files / "multi_matrix/scene_journal.sqlite3").exists()
+    await hub.start()
+    await hub.stop()
+
+
+async def test_failure_before_scheduler_creation_closes_partial_sessions(files, monkeypatch):
+    hub = installation(files)
+    closed = []
+    close = multi_matrix.DeviceSessions.close
+
+    async def tracked(sessions):
+        await close(sessions)
+        closed.append(sessions)
+
+    def fail(*args):
+        hub._targets["partial"] = ("endpoint", None)
+        hub._by_endpoint["endpoint"] = None
+        raise RuntimeError("scheduler creation failed")
+
+    monkeypatch.setattr(multi_matrix.DeviceSessions, "close", tracked)
+    monkeypatch.setattr(multi_matrix, "TriggerScheduler", fail)
+    with pytest.raises(RuntimeError, match="scheduler creation failed"):
+        await hub.start()
+    assert len(closed) == 1 and not hub._targets and not hub._by_endpoint and not hub._owner.held
+
+
+@pytest.mark.parametrize(("content", "expected"), [
+    ({"schema_version": 2, "user.a": {"id": "user.b"}, "user.b": {"id": "user.b"}}, {"user.a", "user.b"}),
+    ({"user.a": {"id": 3}, "user.b": {"id": "x"}, "user.c": {"id": "x"}}, {"user.a", "user.b", "user.c", "x"}),
+    ([{"key": "user.a", "id": "Case-A"}, {"id": "user.b"}], {"user.a", "user.b", "Case-A"}),
+])
+async def test_shortcut_aliases_use_each_external_string_once(files, content, expected):
+    save(files / "system_shortcuts.json", content)
+    hub = installation(files)
+    await hub.start()
+    try:
+        aliases = hub._registry.registry.legacy_aliases
+        assert sorted(a.external_id for a in aliases if a.namespace == "shortcuts") == sorted(expected)
+    finally:
+        await hub.stop()
+
+
+async def test_broken_protected_store_link_refuses_import(files):
+    from .test_legacy_snapshot import link_directory, unlink_directory
+
+    link = files / "security.json"
+    # Use a directory junction on Windows where file symlinks need a special grant.
+    target = files / "missing"
+    target.mkdir()
+    link_directory(link, target)
+    try:
+        target.rmdir()
+        with pytest.raises(DocumentError, match="registry"):
+            await installation(files).start()
+    finally:
+        unlink_directory(link)
+    assert not (files / "multi_matrix/installation.json").exists()
+
+
+async def test_invalid_legacy_data_preserves_v1_journals_and_acknowledgement(files, monkeypatch):
+    folder = files / "multi_matrix"
+    old = MultiMatrix(folder)
+    await old.start()
+    await old.stop()
+    (folder / multi_matrix.START_WITHOUT_RECORDS).touch()
+    before = {p: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+    save(files / "config/profiles.json", {"profiles": "damaged"})
+
+    def unexpected(*args):
+        pytest.fail("journal opened before migration")
+
+    monkeypatch.setattr(multi_matrix.FileSceneJournal, "open", unexpected)
+    with pytest.raises(DocumentError, match="registry"):
+        await installation(files).start()
+    assert {p: p.read_bytes() for p in folder.iterdir() if p.is_file()} == before
+
+
+@pytest.mark.parametrize("name", ["security.json", "scenes_v2.json", "config/config_state.json",
+                                  "orei_matrix_config.json", "config/orei_matrix_config.json"])
 async def test_source_change_before_publish_stops_the_import(files, name, monkeypatch):
     activate = GenerationStore.activate
 
@@ -116,7 +222,16 @@ async def test_source_change_before_publish_stops_the_import(files, name, monkey
     with pytest.raises(DocumentError, match="registry"):
         await hub.start()
     assert not hub.running and not (files / "multi_matrix/registry/ACTIVE.json").exists()
-    assert "registry" not in json.loads((files / "multi_matrix/installation.json").read_text())
+    for filename in ("installation.json", "scene_journal.sqlite3", "occurrences.sqlite3"):
+        assert not (files / "multi_matrix" / filename).exists()
+    pending = files / "multi_matrix/initial-import.json"
+    identity = json.loads(pending.read_text())
+    monkeypatch.setattr(GenerationStore, "activate", activate)
+    await hub.start()
+    try:
+        assert hub.installation_id == identity and not pending.exists()
+    finally:
+        await hub.stop()
 
 
 @pytest.mark.parametrize("change", [False, True])
