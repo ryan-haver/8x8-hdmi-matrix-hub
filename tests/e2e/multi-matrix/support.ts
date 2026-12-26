@@ -48,6 +48,11 @@ export const test = base.extend<{ bench: Bench }>({
     async ({ request }, use, testInfo) => {
       const hub = spawn(python, ['tools/multi_matrix_stack.py', '--port', String(PORT), '--until-eof'], {
         cwd: root, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
+        // In the Actions container only the simulator needs the workspace's ext4 mount
+        // for registry creation. Leave Chromium's temporary directory alone.
+        env: process.env.GITHUB_ACTIONS === 'true'
+          ? { ...process.env, TMPDIR: testInfo.outputPath('.') }
+          : process.env,
       });
       let spawnError: Error | undefined;
       hub.on('error', (error) => { spawnError = error; });

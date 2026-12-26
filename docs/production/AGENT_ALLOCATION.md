@@ -1,5 +1,17 @@
 # Agent allocation and execution ledger
 
+## Browser simulator storage — 2026-12-26
+
+Gemini Neon High approved `0bb07a09` over `c904f909` (task `task_5ed64ac45bbf`,
+dispatch `ctx_ff328da5cdbe`, one owner-approved read-only review). The exact
+commit was published. [CI 51915238204](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51915238204)
+passed deployment including the full disk, core, validation and 1,107 general
+browser tests. The simulator started, but Chromium crashed on navigation in
+the 70 multi-matrix cases. Codex owns the correction from `0bb07a09` under
+the same Run and parent. Restore Playwright's default environment and give
+only the simulator a temporary folder under the runner workspace. Verify
+the browser suite and obtain independent review before pushing.
+
 ## Linux deployment verification — 2026-12-25
 
 Gemini Neon High (Google via Antigravity, task `task_c62a16bcb68e`, dispatch
