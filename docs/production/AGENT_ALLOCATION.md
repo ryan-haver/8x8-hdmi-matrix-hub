@@ -13,6 +13,14 @@ Codex owns the deployment check and storage guidance correction from
 Keep registry confinement intact, prove refusal and recovery on a full volume,
 and obtain independent review of the new commit before publishing it.
 
+The same run passed 1,107 general browser tests but all 70 multi-matrix
+cases stopped at simulator registry startup in the Playwright container.
+Codex verified the runner temp mount in the job log. Use that mount for
+the multi-matrix step only. Review this workflow change together with
+`080e9ebd` against `c904f909` in one read-only review of the final commit.
+The deployment correction passed the local hook (6,110 passes and all
+199 routes). Both Linux container checks still need a fresh CI run.
+
 ## Runtime review corrections — 2026-12-25
 
 Gemini Neon High (Google via Antigravity, task `task_beb7f2abee46`, dispatch

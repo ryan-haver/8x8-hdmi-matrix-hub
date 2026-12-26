@@ -528,6 +528,10 @@ jobs:
 
       # A hub of its own with three simulated matrices (tools/multi_matrix_stack.py).
       - name: Multi-matrix screens
+        # The simulator creates a registry per test. Use the runner's ext4
+        # mount because the container's /tmp is on the overlay filesystem.
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: npx playwright test -c tests/e2e/multi-matrix/playwright.config.ts
 
   # Separate job so only this small script gets a write token.
