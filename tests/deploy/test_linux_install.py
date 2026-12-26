@@ -147,6 +147,7 @@ def test_without_docker_it_says_so(monkeypatch, capsys) -> None:
 @pytest.mark.parametrize(("message", "source"), [
     ("is not writable", "src/hub/cli.py"),
     ("Multi-matrix control did not start:", "src/hub/runtime/composition.py"),
+    ("cannot verify the import", "src/hub/runtime/multi_matrix.py"),
     ("cannot be used", "src/hub/persistence/scene_journal.py"),
     ("is damaged", "src/hub/persistence/scene_journal.py"),
     ("is not a scene journal", "src/hub/persistence/scene_journal.py"),

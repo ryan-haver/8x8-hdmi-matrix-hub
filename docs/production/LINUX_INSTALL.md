@@ -16,8 +16,11 @@ use `sudo`. Your matrices must be reachable from the server.
    sudo chown 1000:1000 /srv/hdmi-matrix
    ```
 
-   It must be on a local Linux disk (ext4, xfs, btrfs), not on a USB stick with FAT or exFAT
-   and not on a network share. The hub needs hard links and reliable file locks there.
+   Use a local ext4 disk with hard links and reliable file locks. Check with
+   `findmnt -T /srv/hdmi-matrix -o FSTYPE`. This recipe enables several matrices.
+   Creating the registry requires Linux 5.6 or newer, a container policy that allows
+   `openat2` and a C library with `renameat2`. Keep the registry and its containing
+   folder owned by the hub user, with no write access for group or others.
 
 2. Make a folder for the settings, `/opt/hdmi-matrix`, with this file `compose.yml` in it. Put in the
    address of your matrix. If you have several, use one of them here and add all of them later on
@@ -161,6 +164,7 @@ When only the control of several matrices does not start, the rest of the hub wo
 
 | Reason in the log | What happened | What to do |
 | --- | --- | --- |
+| `cannot verify the import` | The registry could not be created or verified | Check the filesystem and permissions in step 1 and the complete backup. Keep the registry and installation together. |
 | `PermissionError` and the name of a file | That file belongs to another user | `sudo chown -R 1000:1000 /srv/hdmi-matrix`, then restart |
 | `the scene journal scene_journal.sqlite3 cannot be used` | The folder is on a disk without hard links, such as FAT or exFAT, or the disk is full | Move the folder to a local Linux disk; check the space with `df -h /srv/hdmi-matrix` |
 | `scene_journal.sqlite3 is damaged` or `is not a scene journal` | The file is damaged | Restore a backup of the whole folder |

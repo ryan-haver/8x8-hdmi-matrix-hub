@@ -237,7 +237,8 @@ class Rig:
 class Hub:
     """One container with the hub. Each scenario has its own, and only one of them runs at a time."""
 
-    def __init__(self, rig: Rig, data: str, *options: str, image: str | None = None, mount: str = "/data") -> None:
+    def __init__(self, rig: Rig, data: str, *options: str, image: str | None = None, mount: str = "/data",
+                 command: tuple[str, ...] = ()) -> None:
         assert rig.matrices
         self.rig = rig
         self.name = f"mm-6a-hub-{rig.id}"
@@ -246,7 +247,7 @@ class Hub:
         docker("run", "-d", "--name", self.name, "--memory", "512m", "--network", rig.network, "--no-healthcheck",
                "-p", f"127.0.0.1:{self.port}:8080", "-v", f"{data}:{mount}", *options,
                "-e", "MULTI_MATRIX_ENABLED=true", "-e", f"MATRIX_HOST={rig.host}", "-e", f"MATRIX_PORT={first.https_port}",
-               "-e", f"OREI_TELNET_PORT={first.telnet_port}", image or rig.image)
+               "-e", f"OREI_TELNET_PORT={first.telnet_port}", image or rig.image, *command)
 
     def __enter__(self) -> Hub:
         return self
@@ -508,13 +509,22 @@ def named_volume(rig: Rig) -> Iterator[str]:
 
 def full_folder(rig: Rig) -> Iterator[str]:
     assert rig.matrices
-    data = rig.volume("--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", f"o=size=4m,uid={rig.uid},mode=755")
-    with Hub(rig, data) as hub:
-        yield "full data folder: a change and a run are refused, and nothing is half written"
+    # Registry creation requires ext4. Restore a stopped installation onto the
+    # bounded disk in the same container that uses it (tmpfs empties on unmount).
+    yield "full data folder: a change and a run are refused, and nothing is half written"
+    seed = rig.volume()
+    with Hub(rig, seed) as hub:
         hub.up().install()
+        original = hub.saved()
+        hub.stop()
+    data = rig.volume("--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", f"o=size=4m,uid={rig.uid},mode=755")
+    with Hub(rig, data, "-v", f"{seed}:/seed:ro",
+             command=("sh", "-ec", "cp -a /seed/. /data/ && exec python run.py")) as hub:
+        same(original, hub.ready().saved())
         hub.run("desk", "before it was full")
         before, sends = hub.saved(), rig.matrices.sends()
-        hub.shell("dd if=/dev/zero of=/data/filler bs=4k 2>/dev/null || true")
+        hub.shell("dd if=/dev/zero of=/data/filler bs=4096 count=1025 2>/dev/null || true")
+        expect(hub.shell("stat -f -c %a /data").strip() == "0", "the test disk did not fill")
         refuse_changes(hub)
         expect(".tmp" not in hub.shell(f"ls -A {FOLDER}"), "a half-written file is left")
         expect(rig.matrices.sends() == sends, "a command was sent without a record")

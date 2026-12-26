@@ -1,5 +1,18 @@
 # Agent allocation and execution ledger
 
+## Linux deployment verification — 2026-12-25
+
+Gemini Neon High (Google via Antigravity, task `task_c62a16bcb68e`, dispatch
+`ctx_8516bb8885e0`) approved the full diff from `037f6897` to `c904f909`
+after the seven findings were addressed. This used the owner's one-time
+read-only recheck. Codex published that exact commit to `wp-runtime-completion`.
+[CI 51904417864](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51904417864)
+found that the full-disk scenario tried to create a registry on tmpfs.
+Codex owns the deployment check and storage guidance correction from
+`c904f90985d2ed6efec8e6c09848d00201572ebf` under the same Run and parent.
+Keep registry confinement intact, prove refusal and recovery on a full volume,
+and obtain independent review of the new commit before publishing it.
+
 ## Runtime review corrections — 2026-12-25
 
 Gemini Neon High (Google via Antigravity, task `task_beb7f2abee46`, dispatch

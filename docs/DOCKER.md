@@ -200,7 +200,7 @@ may be set separately: Remote config uses `UC_CONFIG_HOME`; data stores use
 | `profiles.json`, `cec_macros.json`, `scenes.json` | Profiles, CEC macros, legacy scenes |
 | `config_state.json`, `driver.lock` | Remote config home: matrix address, names and address-bound login from setup; single-instance lock |
 | `security.json` | Admin / control PIN hashes, persistent "remembered device" tokens and named API key hashes (`src/rest_api/security.py`) |
-| `multi_matrix/` | Several matrices: `installation.json`, `logins.json` (passwords in clear text), `scene_journal.sqlite3`, `occurrences.sqlite3`. Back up all four together while the hub is stopped |
+| `multi_matrix/` | Several matrices: `registry/`, `installation.json`, `logins.json` (passwords in clear text), `scene_journal.sqlite3`, `occurrences.sqlite3`. Back up the whole directory with the rest of the data while the hub is stopped |
 | `flic_buttons.json` | Registered Flic buttons (`src/hub/integrations/flic/__init__.py:FlicButtonRegistry`) |
 
 The container runs as UID/GID 1000 (build-time `--build-arg APP_UID=… APP_GID=…`
@@ -209,6 +209,12 @@ to change it). A host folder must be writable by that user: `sudo chown -R
 the folder and the chown command, or saying that the disk is read-only. When Docker creates a missing bind-mount folder
 it belongs to root, so create it first. Docker Desktop (Windows, macOS) does not
 need this. A named volume (`-v hub-data:/data`) also works without it.
+
+With `MULTI_MATRIX_ENABLED=true`, use local ext4 storage for the Linux container's
+data volume. The hub verifies ownership and permissions before creating its registry.
+Check the [Linux requirements](production/LINUX_INSTALL.md#install) and
+[backup and rollback steps](planning/MULTI_MATRIX_UPGRADE.md#backup-and-rollback)
+before enabling it on an existing installation.
 
 The control of several matrices needs a file system with hard links, so not FAT or exFAT. Without
 them it stays off and the log says `Multi-matrix control did not start`; the rest of the hub works.
