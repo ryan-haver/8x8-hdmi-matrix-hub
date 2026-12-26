@@ -728,6 +728,9 @@ The last two entities exist only while multi-matrix control is on in the hub
 poll. A hub that was off is asked again after it restarted or could not be reached;
 to see the scenes at once, reload the integration.
 
+When the single matrix is offline, its controls become unavailable. Shared-scene buttons
+and shared matrix connection sensors continue working while the hub can read their data.
+
 A press waits up to 30 seconds for the end of the scene and succeeds only when every
 step is confirmed. Otherwise Home Assistant shows one of three errors:
 

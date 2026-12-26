@@ -60,7 +60,7 @@ All paths begin with `/api/multi-matrix`.
 | Request | Body | Data |
 | --- | --- | --- |
 | `GET ` (the prefix itself) | | `{enabled, running, installation_id, models}`; answers also when it is off |
-| `GET /setup` | | `{revision, setup, logins}`; `logins` lists the devices with a saved login |
+| `GET /setup` | | `{revision, setup, logins, retired_device_ids}`; `logins` lists the devices with a saved login |
 | `PUT /setup` | `{revision, setup, logins?}` | the same; `logins` is `{device_id: {user, password}}` |
 | `GET /devices` | | see "Device state" |
 | `POST /devices/identify` | `{host, port, user?, password?}` | `{found: true, model_id, firmware, hardware_address}` or `{found: false, problem}` with `auth`, `timeout`, `not_found`, `refused` or `other`. Only reads; saves nothing |
@@ -100,6 +100,9 @@ All paths begin with `/api/multi-matrix`.
 ```
 
 - **IDs** have 1 to 64 lower-case letters, digits, `-` or `_`. They never change; names may.
+  Saving a removal retires the device ID permanently. An explicit replacement in the
+  existing slot keeps the logical ID and gets a fresh binding. Re-enter its login.
+  The hub returns retired IDs so the editor can avoid them. Do not send that list in a PUT.
 - **`model_id`**: the prefix request lists the models whose ports the hub knows. Any other
   ID, such as `hdmi-source`, is a source, a sink or a splitter, and has `connection: null`.
 - **`hardware_address`** is the MAC address. A matrix that answers with another one is not
@@ -188,9 +191,11 @@ own runs, otherwise `null`.
 
 ## Files
 
-In `multi_matrix` in the data folder: `installation.json`, `logins.json` (passwords in clear
-text, like the single matrix's), `scene_journal.sqlite3` and `occurrences.sqlite3`. Back up all four together
-while the hub is stopped, and put back all four together. If a file is damaged or does not fit the others, multi-matrix control does not start, the
+Back up the entire `multi_matrix` folder while the hub is stopped. It includes
+`installation.json`, `logins.json` (passwords in clear text), `scene_journal.sqlite3`,
+`occurrences.sqlite3` and the `registry` folder. Restore them together with the configuration
+as described in the [upgrade guide](../planning/MULTI_MATRIX_UPGRADE.md).
+If a file is damaged or does not fit the others, multi-matrix control does not start, the
 file is left as it is, and the rest of the hub works.
 
 The same holds when `scene_journal.sqlite3` or `occurrences.sqlite3` is missing: without them the hub
@@ -200,6 +205,7 @@ off and on again, so that no old command can still arrive, and create the empty 
 
 ## Not there yet
 
-The device registry of [MULTI_MATRIX_REGISTRY_V1.md](MULTI_MATRIX_REGISTRY_V1.md) and the
-migration of an existing single matrix are not connected to this. UHD-808 and multiviewers
+The [registry](MULTI_MATRIX_REGISTRY_V1.md) preserves imported IDs. Import does not bind
+the old connection to a shared device or convert single-matrix scenes into shared ones.
+UHD-808 and multiviewers
 have no driver: they can be drawn, not controlled.

@@ -36,6 +36,37 @@ async def _get(client, path, status=200):
     return envelope
 
 
+async def test_setup_lists_retired_ids_after_restart_without_exposing_imported_settings(tmp_path, simulator, aiohttp_client):
+    from types import SimpleNamespace
+
+    from hub.persistence.startup import PersistencePaths
+    from hub.runtime.multi_matrix import EMPTY_SETUP, MultiMatrix
+    from rest_api.app import create_rest_app
+
+    paths = PersistencePaths(tmp_path, tmp_path)
+    (tmp_path / "profiles.json").write_text('{"profiles":[{"id":"original-profile"}]}', encoding="utf-8")
+    service = MultiMatrix(tmp_path / "multi_matrix", legacy=paths)
+    await service.start()
+    try:
+        device = dict(device_id="desk", name="Desk", model_id="bk-808", ports=[], connection=None)
+        saved = await service.save_setup({**EMPTY_SETUP, "devices": [device]}, service.setup()["revision"], {})
+        await service.save_setup(EMPTY_SETUP, saved["revision"], {})
+    finally:
+        await service.stop()
+    service = MultiMatrix(tmp_path / "multi_matrix", legacy=paths)
+    await service.start()
+    try:
+        app = create_rest_app(data_dir=tmp_path)
+        app["hub_runtime"] = SimpleNamespace(multi_matrix=service)
+        client = await aiohttp_client(app)
+        data = (await _get(client, "/api/multi-matrix/setup"))["data"]
+        assert data["retired_device_ids"] == ["desk"]
+        assert "original-profile" not in json.dumps(data)
+        assert sim_writes(simulator) == []
+    finally:
+        await service.stop()
+
+
 async def test_device_settings_returns_saved_customizations(data_hub, simulator):
     expected = json.loads((FIXTURE_DATA / "device_settings.json").read_text(encoding="utf-8"))
     assert (await _get(data_hub, "/api/device-settings"))["data"] == expected

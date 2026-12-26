@@ -1,3 +1,6 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { type APIRequestContext, expect, test as base } from '@playwright/test';
 
 export const PORT = Number(process.env.MULTI_MATRIX_PORT ?? 18100);
@@ -32,73 +35,39 @@ export class Bench {
     expect((await this.http.patch(`${this.control(name)}/state`, { data })).ok()).toBeTruthy();
   }
 
-  /** The seed again: every matrix answers, output n shows input n, and only the given setup and scenes exist. */
-  async reset(saved: Saved) {
-    for (const name of MATRICES) {
-      await this.http.delete(`${this.control(name)}/faults`);
-      const outputs = Object.fromEntries(Array.from({ length: 8 }, (_, n) => [n, { source: n + 1 }]));
-      expect((await this.http.patch(`${this.control(name)}/state`, { data: { outputs } })).ok()).toBeTruthy();
-    }
-    for (const { revision, trigger } of await this.api('get', '/triggers')) {
-      await this.api('delete', `/triggers/${trigger.trigger_id}?revision=${revision}`);
-    }
-    let left = await this.api('get', '/scenes');
-    left = left.filter(({ scene }: any) => !saved.scenes.some((kept) => kept.scene.scene_id === scene.scene_id));
-    // A scene can go only when no other one runs it.
-    left.sort((a: any, b: any) => Number(runs(b.scene, a.scene.scene_id)) - Number(runs(a.scene, b.scene.scene_id)));
-    for (const { revision, scene } of left) await this.api('delete', `/scenes/${scene.scene_id}?revision=${revision}`);
-    for (const { device_id, fences } of await this.api('get', '/devices')) {
-      for (const fence of fences) {
-        const said = { reason: 'test reset', command_cannot_arrive: true };
-        await this.api('post', `/devices/${device_id}/release`, { ...fence, ...said });
-      }
-    }
-    const now = await this.api('get', '/setup');
-    if (JSON.stringify(now.setup) !== JSON.stringify(saved.setup.setup)) {
-      await this.api('put', '/setup', { revision: now.revision, setup: saved.setup.setup });
-    }
-    const scenes = await this.api('get', '/scenes');
-    for (const { revision, scene } of saved.scenes) {
-      const known = scenes.find((item: any) => item.scene.scene_id === scene.scene_id);
-      if (known?.revision !== revision) {
-        await this.api('put', `/scenes/${scene.scene_id}`, { revision: known?.revision ?? null, scene });
-      }
-    }
-    await expect
-      .poll(async () => (await this.api('get', '/devices')).map((device: any) => device.state), { timeout: 20_000 })
-      .toEqual(['ready', 'ready', 'ready']);
-  }
-
-  async saved(): Promise<Saved> {
-    return { setup: await this.api('get', '/setup'), scenes: await this.api('get', '/scenes') };
-  }
-
   private control(name: MatrixName) {
     return `http://127.0.0.1:${PORT + 4 + MATRICES.indexOf(name)}/_sim`;
   }
 }
 
-const runs = (scene: any, sceneId: string) => scene.steps.some((step: any) => step.scene_id === sceneId);
+const root = fileURLToPath(new URL('../../../', import.meta.url));
+const python = process.env.E2E_PYTHON ?? (process.platform === 'win32' ? '.venv/Scripts/python.exe' : 'python3');
 
-type Saved = { setup: { revision: string; setup: any }; scenes: Array<{ revision: string; scene: any }> };
-let seed: Saved | undefined;
-let address = 0;
-
-/** Every test starts from the example installation and with a request limit of its own. */
+/** A fresh installation per test. Deleting the seed devices permanently retires their IDs. */
 export const test = base.extend<{ bench: Bench }>({
-  extraHTTPHeaders: async ({}, use) => {
-    address += 1;
-    await use({ 'X-Forwarded-For': `10.0.${address >> 8}.${address & 255}` });
-  },
   bench: [
     async ({ request }, use) => {
-      const bench = new Bench(request);
-      seed ??= await bench.saved();
-      await bench.reset(seed);
-      await use(bench);
-      await bench.reset(seed); // a failed test starts a new worker, which takes what it finds as its seed
+      const hub = spawn(python, ['tools/multi_matrix_stack.py', '--port', String(PORT), '--until-eof'], {
+        cwd: root, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true,
+      });
+      const ended = once(hub, 'close');
+      try {
+        let output = '';
+        hub.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
+        await expect.poll(() => {
+          if (hub.exitCode !== null) throw new Error('Simulator stack ended during startup');
+          return output;
+        }, { timeout: 30_000 }).toContain('[multi-matrix] ready:');
+        const bench = new Bench(request);
+        await expect.poll(async () => (await bench.api('get', '/devices')).map((d: { state: string }) => d.state),
+          { timeout: 20_000 }).toEqual(['ready', 'ready', 'ready']);
+        await use(bench);
+      } finally {
+        hub.stdin.end();
+        expect((await ended)[0]).toBe(0);
+      }
     },
-    { auto: true },
+    { auto: true, timeout: 60_000 },
   ],
 });
 export { expect };

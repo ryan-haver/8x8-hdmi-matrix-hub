@@ -1,5 +1,15 @@
 # Agent allocation and execution ledger
 
+## Runtime follow-up — 2026-12-25
+
+Codex is the sole writer on the existing integration checkout, starting at
+`037f68972cc0b8578c33412a1d3f20f85abf0d59` (Run `run_37205f6095b3`, parent
+`task_8af84c5e8373`). Scope covers the [registry upgrade](../planning/MULTI_MATRIX_UPGRADE.md),
+Home Assistant availability, keyboard cancellation and executor race tests.
+Verify simulator startup, rollback and isolation, then obtain independent
+different-family review of the exact candidate before publication. Hardware,
+merge and release remain separate.
+
 ## Multi-matrix waves 1 and 2 integrated — 2026-12-22
 
 `218fbc35` on `wp-runtime-completion` holds both waves, reviewed clean by Codex, with green

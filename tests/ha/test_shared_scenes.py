@@ -115,6 +115,30 @@ async def test_the_list_follows_the_hub(
     assert f"{MAC}_shared_matrix_hall" in known and f"{MAC}_preset_2" in known
 
 
+async def test_shared_controls_outlive_the_single_matrix_but_not_the_hub(
+    hass: HomeAssistant, shared_hub: MockHub, setup_integration: MockConfigEntry
+) -> None:
+    scene = entity_id(hass, "button", "shared_scene_2")
+    matrix = entity_id(hass, "binary_sensor", "shared_matrix_office")
+    preset = entity_id(hass, "button", "preset_2")
+    original = shared_hub.responses["/api/status"]
+    shared_hub.set_response("/api/status", refusal("offline", "Matrix not connected"), 503)
+    await refresh(hass, setup_integration)
+    assert hass.states.get(preset).state == "unavailable"
+    assert hass.states.get(scene).state != "unavailable"
+    assert hass.states.get(matrix).state == "on"
+    shared_hub.set_post(f"{API}/scenes/2/run", run(STEP), status=202)
+    await press(hass, "shared_scene_2")
+    assert len(shared_hub.posts(f"{API}/scenes/2/run")) == 1
+    shared_hub.multi_matrix["/devices"] = (503, refusal("storage", "Unavailable"))
+    shared_hub.register()
+    await refresh(hass, setup_integration)
+    assert hass.states.get(scene).state == hass.states.get(matrix).state == "unavailable"
+    shared_hub.set_response("/api/status", original)
+    await refresh(hass, setup_integration)
+    assert hass.states.get(preset).state != "unavailable"
+
+
 async def test_a_failed_read_keeps_the_scenes_and_forgets_the_connection(
     hass: HomeAssistant, shared_hub: MockHub, setup_integration: MockConfigEntry
 ) -> None:

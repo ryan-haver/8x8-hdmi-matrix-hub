@@ -1,0 +1,235 @@
+"""Runtime import, crash boundaries and continued setup edits on disposable installations."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from _process_lock import ProcessLockError
+from hub.domain.installation_document import DocumentError
+from hub.persistence.multi_matrix_migration import GenerationStore
+from hub.persistence.multi_matrix_registry import Observation, resolve_default, resolve_legacy_alias
+from hub.persistence.startup import PersistencePaths
+from hub.runtime import multi_matrix
+from hub.runtime.multi_matrix import EMPTY_SETUP, MultiMatrix
+
+
+def save(path, content):
+    path.write_text(json.dumps(content), encoding="utf-8")
+
+
+def installation(root: Path):
+    return MultiMatrix(root / "multi_matrix", legacy=PersistencePaths(root / "config", root))
+
+
+@pytest.fixture
+def files(tmp_path):
+    config = tmp_path / "config"
+    config.mkdir()
+    save(config / "profiles.json", {"profiles": [{"id": "A.B!", "passcode_hash": "kept-private"}]})
+    save(config / "cec_macros.json", {"macros": [{"id": "A.B!"}]})
+    save(config / "config_state.json", {"host": "example.invalid", "password": "kept-private"})
+    save(tmp_path / "scenes_v2.json", {"scenes": [{"id": "Old Scene"}]})
+    save(tmp_path / "system_shortcuts.json", {"user.one": {"id": "Case-1"}})
+    return tmp_path
+
+
+@pytest.mark.parametrize("bare_lists", [True, False])
+async def test_import_preserves_exact_ids_files_and_an_unverified_default(files, bare_lists):
+    if bare_lists:
+        for name in ("config/profiles.json", "config/cec_macros.json", "scenes_v2.json"):
+            path = files / name
+            save(path, next(iter(json.loads(path.read_text()).values())))
+    original = {p: p.read_bytes() for p in files.rglob("*.json")}
+    hub = installation(files)
+    await hub.start()
+    try:
+        base = hub._registry.base
+        registry = hub._registry.registry
+        assert registry.default_device_id
+        seen = {registry.default_device_id: Observation.AVAILABLE}
+        assert resolve_default(registry, seen).resolution == "binding_unverified"
+        for kind, name in [("profiles", "A.B!"), ("macros", "A.B!"), ("scenes", "Old Scene"),
+                           ("shortcuts", "user.one"), ("shortcuts", "Case-1")]:
+            result = resolve_legacy_alias(registry, kind, name, seen)
+            assert result.referenced_device_id == registry.default_device_id
+            assert result.resolution == "binding_unverified"
+        assert registry.legacy_alias("profiles", "a.b!") is None
+        assert await hub.devices() == []
+        assert all(p.read_bytes() == old for p, old in original.items())
+        for path in (files / "multi_matrix").rglob("*.json"):
+            data = path.read_text(encoding="utf-8")
+            assert "kept-private" not in data and "example.invalid" not in data
+        with pytest.raises(ProcessLockError):
+            await installation(files).start()
+    finally:
+        await hub.stop()
+
+    save(files / "scenes_v2.json", {"scenes": []})  # a normal later catalog edit
+    newer = installation(files)
+    await newer.start()
+    try:
+        assert newer._registry.base == base
+        assert newer._registry.registry == registry
+    finally:
+        await newer.stop()
+
+
+async def test_stop_during_import_cannot_release_the_process_lock(files, monkeypatch):
+    hub = installation(files)
+    entered, resume = asyncio.Event(), asyncio.Event()
+    start = hub._start
+
+    async def paused():
+        entered.set()
+        await resume.wait()
+        await start()
+
+    monkeypatch.setattr(hub, "_start", paused)
+    starting = asyncio.create_task(hub.start())
+    await asyncio.wait_for(entered.wait(), 5)
+    stopping = asyncio.create_task(hub.stop())
+    try:
+        await asyncio.sleep(0)
+        assert not stopping.done() and hub._owner.held
+        with pytest.raises(ProcessLockError):
+            await installation(files).start()
+    finally:
+        resume.set()
+        await asyncio.gather(starting, stopping)
+    assert not hub.running and not hub._owner.held
+
+
+@pytest.mark.parametrize("name", ["security.json", "scenes_v2.json", "config/config_state.json"])
+async def test_source_change_before_publish_stops_the_import(files, name, monkeypatch):
+    activate = GenerationStore.activate
+
+    def changed(store, generation_id, read_source):
+        save(files / name, {"scenes": [], "revision": "different"})
+        return activate(store, generation_id, read_source)
+
+    monkeypatch.setattr(GenerationStore, "activate", changed)
+    hub = installation(files)
+    with pytest.raises(DocumentError, match="registry"):
+        await hub.start()
+    assert not hub.running and not (files / "multi_matrix/registry/ACTIVE.json").exists()
+    assert "registry" not in json.loads((files / "multi_matrix/installation.json").read_text())
+
+
+@pytest.mark.parametrize("change", [False, True])
+async def test_lost_acknowledgement_reuses_only_the_exact_generation(files, monkeypatch, change):
+    write = multi_matrix.atomic_write_json
+
+    def broken(path, document):
+        if "registry" in document:
+            raise OSError("disk full")
+        return write(path, document)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(multi_matrix, "atomic_write_json", broken)
+        with pytest.raises(OSError):
+            await installation(files).start()
+    pointer = files / "multi_matrix/registry/ACTIVE.json"
+    before = pointer.read_bytes()
+    again = installation(files)
+    if change:
+        save(files / "scenes_v2.json", {"scenes": []})
+        with pytest.raises(DocumentError, match="registry"):
+            await again.start()
+    else:
+        await again.start()
+        await again.stop()
+    assert pointer.read_bytes() == before
+
+
+@pytest.mark.parametrize("damage", ["lost", "changed", "wrong-version", "installation", "missing-registry", "downgrade"])
+async def test_no_reseed_after_damage(files, damage):
+    hub = installation(files)
+    await hub.start()
+    await hub.stop()
+    folder = files / "multi_matrix"
+    pointer = folder / "registry/ACTIVE.json"
+    if damage == "lost":
+        pointer.unlink()
+    elif damage == "changed":
+        save(pointer, {})
+    elif damage == "wrong-version":
+        save(next((folder / "registry/generations").glob("*/registry.json")), {"schema_version": 999})
+    elif damage in {"missing-registry", "downgrade"}:
+        path = folder / "installation.json"
+        document = json.loads(path.read_text())
+        if damage == "missing-registry":
+            del document["registry"]
+        else:
+            document["schema_version"] = 1
+        save(path, document)
+    else:
+        (folder / "installation.json").unlink()
+    before = {p: p.read_bytes() for p in folder.rglob("*.json")}
+    with pytest.raises(DocumentError):
+        await installation(files).start()
+    assert {p: p.read_bytes() for p in folder.rglob("*.json")} == before
+
+
+async def test_version_one_upgrade_keeps_the_installation_setup_and_scene_revision(files):
+    from tools.multi_matrix_stack import example_scenes, example_setup
+
+    folder = files / "multi_matrix"
+    old = MultiMatrix(folder)
+    await old.start()
+    try:
+        setup = example_setup([1, 2, 3])
+        for device in setup["devices"]:
+            device["connection"] = None
+        await old.save_setup(setup, old.setup()["revision"], {})
+        await old.save_scene(example_scenes()[0], None)
+        before = json.loads((folder / "installation.json").read_text())
+        assert before["schema_version"] == 1
+    finally:
+        await old.stop()
+    hub = installation(files)
+    await hub.start()
+    try:
+        after = json.loads((folder / "installation.json").read_text())
+        assert after.pop("schema_version") == 2
+        assert after.pop("registry")["seal"] == hub._registry.base.seal_sha256
+        assert after == {key: value for key, value in before.items() if key != "schema_version"}
+        assert hub._registry.registry.device("bk-pc").binding is None
+    finally:
+        await hub.stop()
+
+
+async def test_setup_commits_its_identities_and_retirement_with_the_document(files, monkeypatch):
+    hub = installation(files)
+    await hub.start()
+    device = dict(device_id="desk", name="Desk", model_id="bk-808", ports=[], connection=None)
+    setup = {**EMPTY_SETUP, "devices": [device]}
+    try:
+        saved = await hub.save_setup(setup, hub.setup()["revision"], {})
+        owner = hub._registry.registry.default_device_id
+        assert owner != "desk"
+        with pytest.raises(DocumentError, match="ID"):
+            await hub.save_setup({**setup, "devices": [{**device, "device_id": owner}]}, saved["revision"], {})
+
+        def broken(*args):
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(multi_matrix, "atomic_write_json", broken)
+            with pytest.raises(OSError):
+                await hub.save_setup(EMPTY_SETUP, saved["revision"], {})
+        assert not hub._registry.registry.device("desk").tombstoned
+        await hub.save_setup(EMPTY_SETUP, saved["revision"], {})
+    finally:
+        await hub.stop()
+    again = installation(files)
+    await again.start()
+    try:
+        assert again._registry.registry.device("desk").tombstoned
+        with pytest.raises(DocumentError, match="retired"):
+            await again.save_setup(setup, again.setup()["revision"], {})
+    finally:
+        await again.stop()

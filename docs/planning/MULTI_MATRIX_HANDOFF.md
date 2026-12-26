@@ -1,7 +1,7 @@
 # Multi-matrix handoff
 
-Updated 2026-12-23 for the next person or agent. It describes `wp-runtime-completion` (draft PR #38) at the commit
-that last changed this page. The code is that of `218fbc35` with fixes for the Remote, described below.
+Updated 2026-12-25. The reviewed baseline for this follow-up is `037f6897` on
+`wp-runtime-completion` (draft PR #38). See the verification history and pending work below.
 
 ## Where it stands
 
@@ -11,7 +11,7 @@ turns it on (see [Configuration](../CONFIGURATION.md)). Both development waves a
 | Part | Where |
 | --- | --- |
 | Setup: matrices, devices, cables, rules | `src/hub/domain/installation_document.py`, [setup in the API](../api/MULTI_MATRIX_API_V1.md#setup) |
-| Registry and migration, built but not connected | `src/hub/persistence/multi_matrix_registry.py`, `multi_matrix_migration.py`, [registry](../api/MULTI_MATRIX_REGISTRY_V1.md) |
+| Registry and migration | `src/hub/persistence/installation_registry.py`, `multi_matrix_registry.py`, `multi_matrix_migration.py`, [upgrade guide](MULTI_MATRIX_UPGRADE.md) |
 | Planner, executor, journal, gate, sessions, triggers | `src/hub/domain/scene_*.py`, `src/hub/persistence/scene_journal.py`, `src/hub/runtime/command_gate.py`, `src/hub/runtime/device_sessions.py`, [engine](../api/MULTI_MATRIX_SCENE_ENGINE_V1.md) |
 | Service and HTTP API | `src/hub/runtime/multi_matrix.py`, `src/rest_api/multi_matrix.py`, [API](../api/MULTI_MATRIX_API_V1.md) |
 | Browser pages: Setup, Scenes, Buttons and schedules | `web/js/multi-matrix/` |
@@ -28,6 +28,8 @@ turns it on (see [Configuration](../CONFIGURATION.md)). Both development waves a
   It now reads them first, for at most five seconds, and an older reading no longer undoes a disconnect.
   `tests/test_runtime_uc_client_r3.py` checks this. Look at the checks of the newest
   commit on PR #38 before you build on it.
+- [CI 51303831939](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51303831939)
+  passed at `037f6897`, including the Remote checks.
 - **Everything ran against simulated matrices. No real matrix has been used with this code.**
 
 To repeat it, start from the repository root with the development tools installed:
@@ -58,10 +60,11 @@ python tools/multi_matrix_stack.py                        # a demo with simulate
 3. Whether an AI assistant may change scenes when the hub has an admin PIN. It may not today.
 4. The release gates of the [master plan](UNIFIED_MASTER_PLAN.md): physical tests, 72-hour run, field week, visual decisions.
 
-## Next work, not started
+## Follow-up to 037f6897
 
-- Connect the registry and the migration from the single-matrix files to the running hub.
-- Keep the shared-scene entities of Home Assistant available while the single matrix is offline.
-- `web/js/components/confirm-dialog.js`: Enter confirms although Cancel has the focus.
-- Tests for a cancel at the exact moment a step gets its turn, and for journal errors with two runs on one matrix.
+- The runtime imports legacy IDs once, stores retired device IDs and checks shared device bindings.
+  The legacy connection remains separate. Back up the complete installation before upgrading.
+- Home Assistant can use shared scenes during a single-matrix outage. Enter activates the focused dialog button.
+- Executor tests cover cancellation at turn acquisition and two runs sharing a matrix during journal failure.
+- The implementation needs independent review at the exact candidate commit. The CI results above cover earlier work.
 - The Companion and UHD/multiview adapters are outside the approved plan and need a new decision.

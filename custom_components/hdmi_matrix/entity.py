@@ -79,6 +79,11 @@ class HdmiMatrixEntity(CoordinatorEntity[HdmiMatrixCoordinator]):
     """Common base: ``has_entity_name``, translation-keyed names, shared DeviceInfo."""
 
     _attr_has_entity_name = True
+    _requires_single_matrix = True
+
+    @property
+    def available(self) -> bool:
+        return super().available and (not self._requires_single_matrix or "status" not in self.coordinator.data.errors)
 
     def __init__(
         self,

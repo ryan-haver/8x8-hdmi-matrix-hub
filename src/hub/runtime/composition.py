@@ -44,6 +44,7 @@ def _redact(value):
 class HubRuntime:
     def __init__(self, settings, *, environ, prepared, managers, address, matrix_factory):
         self.settings, self.environ = settings, dict(environ)
+        self.api_host = "0.0.0.0"
         self.prepared, self.managers = prepared, managers
         self.address, self.matrix_factory = address, matrix_factory
         self.bus = EventBus()
@@ -76,7 +77,7 @@ class HubRuntime:
         if self.environ.get("MULTI_MATRIX_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
             from .multi_matrix import MultiMatrix
 
-            self.multi_matrix = MultiMatrix(prepared.paths.data_dir / "multi_matrix")
+            self.multi_matrix = MultiMatrix(prepared.paths.data_dir / "multi_matrix", legacy=prepared.paths)
         self.driver_metadata = driver_metadata_path()
         self._temporary_metadata = None
         self._process_lock = None
@@ -324,6 +325,7 @@ class HubRuntime:
             add_change_listener(self.notify_catalog_changed)
             self._settings_unlisten = lambda: remove_change_listener(self.notify_catalog_changed)
             self.server = RestApiServer(
+                host=self.api_host,
                 data_dir=self.prepared.paths.data_dir,
                 runtime=self,
                 port=self.settings.api_port,

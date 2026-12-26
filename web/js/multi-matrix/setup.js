@@ -225,8 +225,10 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
         device_id ? `mm-address-${device_id}` : 'mm-find-host');
     }
 
-    const freeId = (name) => M.newId(name, 'device',
-        [state.saved.setup, state.draft].flatMap((setup) => setup.devices.map((device) => device.device_id)));
+    const freeId = (name) => M.newId(name, 'device', [
+        ...(state.saved.retired_device_ids ?? []),
+        ...[state.saved.setup, state.draft].flatMap((setup) => setup.devices.map((device) => device.device_id)),
+    ]);
 
     function addDevice() {
         const { name, kind, inputs, outputs } = state.newDevice;

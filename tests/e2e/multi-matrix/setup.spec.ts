@@ -226,6 +226,11 @@ test('the ID of a removed device is not used again', async ({ page, bench }) => 
   await save(page);
   await expect(said(page)).toContainText('Saved.');
   expect((await saved(bench)).devices.map((device: any) => device.device_id)).toContain('console-1-3');
+  await page.reload();
+  await addDevice(page, 'Console 1', /^Source/);
+  await expect(card(page, 'console-1-4')).toBeVisible();
+  await save(page);
+  await expect(said(page)).toContainText('Saved.');
 });
 
 test('rules are saved with what they do and what they do not cover', async ({ page, bench }) => {

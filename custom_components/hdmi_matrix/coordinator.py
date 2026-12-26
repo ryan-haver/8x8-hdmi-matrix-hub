@@ -109,6 +109,12 @@ class HdmiMatrixCoordinator(DataUpdateCoordinator[MatrixData]):
             self.client.status(), self.client.outputs(), self.client.inputs(), self.client.shared_scenes(),
             return_exceptions=True,
         )
+        if isinstance(status, HubError) and isinstance(shared, SharedScenes):
+            # Shared scenes have their own connections. Keep names across a brief
+            # outage so a failed poll doesn't rename entities or reload the entry.
+            previous = self.data.status if self.data else {}
+            names = {key: previous[key] for key in ("input_names", "output_names", "preset_names") if key in previous}
+            return MatrixData(status=names, shared=shared, errors={"status": str(status)})
         if isinstance(status, BaseException):
             if isinstance(status, HubError):
                 raise UpdateFailed(f"Error communicating with the hub: {status}") from status

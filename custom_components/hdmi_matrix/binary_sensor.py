@@ -81,6 +81,8 @@ class HdmiMatrixOutputDisplay(HdmiMatrixEntity, BinarySensorEntity):
 class HdmiMatrixSharedMatrix(HdmiMatrixEntity, BinarySensorEntity):
     """On while the hub is connected to this matrix of the shared scenes."""
 
+    _requires_single_matrix = False
+
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 

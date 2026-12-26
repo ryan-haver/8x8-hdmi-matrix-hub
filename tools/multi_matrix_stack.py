@@ -87,15 +87,18 @@ def example_scenes() -> list[dict[str, Any]]:
 
 def forget_real_matrix() -> None:
     """The driver reads a default login from the environment. A simulator must never get a real one."""
-    for key in [key for key in os.environ if key.startswith(("OREI_", "MATRIX_", "UC_"))]:
+    for key in [key for key in os.environ if key.startswith(("OREI_", "MATRIX_", "UC_"))
+                or key in {"DATA_DIR", "USE_MOCK_MATRIX", "TRUSTED_PROXY_IPS", "TRUST_PROXY_HEADERS"}]:
         del os.environ[key]
 
 
-async def serve(port: int, empty: bool, folder: Path) -> None:
+async def serve(port: int, empty: bool, folder: Path, *, until_eof: bool = False) -> None:
     simulators = []
     for index, (_, name) in enumerate(MATRICES):
         simulator = Simulator(DeviceState.default(), https_port=port + 1 + index, telnet_port=0, control_port=port + 4 + index)
         simulator.state.device.update(mac_address=hardware_address(index), hostname=name)
+        for number, output in enumerate(simulator.state.outputs, start=1):
+            output.source = number
         await simulator.start()
         simulators.append(simulator)
     import run
@@ -107,11 +110,11 @@ async def serve(port: int, empty: bool, folder: Path) -> None:
         "API_PORT": str(port), "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
         "MATRIX_HOST": "127.0.0.1", "MATRIX_PORT": str(simulators[0].https_port),
         "OREI_TELNET_PORT": str(simulators[0].telnet_port), "MULTI_MATRIX_ENABLED": "true",
-        # Every browser test sends an address of its own and so has a request limit of its own.
-        "TRUST_PROXY_HEADERS": "true", "TRUSTED_PROXY_IPS": "127.0.0.1",
+        "UC_ENABLED": "false",
     }
     os.environ.update(environ)
     runtime = build_runtime(run.load_settings(environ), environ=environ)
+    runtime.api_host = "127.0.0.1"
     await runtime.start()
     try:
         service = runtime.multi_matrix
@@ -123,7 +126,10 @@ async def serve(port: int, empty: bool, folder: Path) -> None:
             for scene in example_scenes():
                 await service.save_scene(scene, None)
         print(f"[multi-matrix] ready: http://127.0.0.1:{port}/ui/multi-matrix", flush=True)
-        await asyncio.Event().wait()
+        if until_eof:
+            await asyncio.to_thread(sys.stdin.read)
+        else:
+            await asyncio.Event().wait()
     finally:
         await runtime.stop()
         await asyncio.gather(*(simulator.stop() for simulator in simulators))
@@ -133,9 +139,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--port", type=int, default=18100, help="the hub's port; the six after it are used too")
     parser.add_argument("--empty", action="store_true", help="start without the example installation")
+    parser.add_argument("--until-eof", action="store_true", help="stop when the test closes standard input")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="hub-multi-matrix-") as folder, contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(serve(args.port, args.empty, Path(folder)))
+        asyncio.run(serve(args.port, args.empty, Path(folder), until_eof=args.until_eof))
 
 
 if __name__ == "__main__":

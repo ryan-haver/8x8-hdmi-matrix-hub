@@ -57,6 +57,8 @@ class HdmiMatrixRebootButton(HdmiMatrixEntity, ButtonEntity):
 class HdmiMatrixSharedSceneButton(HdmiMatrixEntity, ButtonEntity):
     """Run a scene that spans several matrices."""
 
+    _requires_single_matrix = False
+
     def __init__(self, entry: HdmiMatrixConfigEntry, scene_id: str, name: str) -> None:
         super().__init__(entry, f"{SHARED_SCENE}{scene_id}", "shared_scene")
         self._attr_name = name

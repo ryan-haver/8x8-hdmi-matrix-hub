@@ -20,6 +20,7 @@ from uuid import uuid4
 import aiohttp
 
 from _file_io import atomic_write_json
+from _process_lock import ProcessLock
 from orei_matrix import OreiMatrix, write_verdict
 
 from ..domain.installation_document import (
@@ -46,8 +47,11 @@ from ..domain.scene_types import (
     SceneRefusedError,
     TopologyDevice,
 )
+from ..persistence.installation_registry import InstallationRegistry
+from ..persistence.multi_matrix_registry import Observation, resolve_device
 from ..persistence.occurrences import Occurrence, OccurrenceStore
 from ..persistence.scene_journal import FileSceneJournal
+from ..persistence.startup import PersistencePaths
 from .bk808_transport import Bk808Transport, bound_to
 from .device_sessions import DeviceSessions, SessionTiming
 
@@ -150,8 +154,13 @@ class MultiMatrix:
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         driver: Callable[[Link, Login | None], OreiMatrix] = open_driver,
         timing: SessionTiming = SessionTiming(),
+        legacy: PersistencePaths | None = None,
     ) -> None:
         self._folder = folder
+        self._legacy = legacy
+        self._registry: InstallationRegistry | None = None
+        self._owner = ProcessLock(folder / "installation.lock")
+        self._lifecycle = asyncio.Lock()
         self._clock = clock
         self._driver = driver
         self._timing = timing
@@ -166,15 +175,37 @@ class MultiMatrix:
 
     async def start(self) -> None:
         """Load everything and connect. Raises when a file is damaged: then nothing is connected or overwritten."""
+        async with self._lifecycle:
+            await self._start_owned()
+
+    async def _start_owned(self) -> None:
+        if self._owner.held:
+            raise RuntimeError("already started")
+        self._folder.mkdir(parents=True, exist_ok=True)
+        self._owner.acquire()
+        startup = asyncio.create_task(self._start())
+        try:
+            await asyncio.shield(startup)
+        except BaseException:
+            # A cancelled caller cannot release ownership under a storage thread.
+            await asyncio.gather(startup, return_exceptions=True)
+            await self._stop_owned()
+            raise
+
+    async def _start(self) -> None:
         self._saved = await asyncio.to_thread(self._load)
         self._logins = await asyncio.to_thread(self._load_logins)
         await asyncio.to_thread(self._check_records)
+        if "registry" in self._saved.document:
+            await asyncio.to_thread(self._load_registry)
         self._journal = await FileSceneJournal.open(self._folder / "scene_journal.sqlite3", self._clock)
         for receipt in await self._journal.recover():
             _LOG.warning("Scene run %s was broken off by the last stop of the hub", receipt.run_id)
         self._occurrences = await asyncio.to_thread(OccurrenceStore, self._folder / "occurrences.sqlite3")
         await asyncio.to_thread(self._occurrences.recover)
         await asyncio.to_thread(self._records_are_there)
+        if self._legacy and "registry" not in self._saved.document:
+            await asyncio.to_thread(self._load_registry)
         self._sessions = DeviceSessions(self._open, self._verify, timing=self._timing)
         self._runner = Runner(self._installation, self._sessions, self._journal, self._clock)
         self._start_sessions()
@@ -190,7 +221,12 @@ class MultiMatrix:
 
     async def stop(self) -> None:
         """No new run begins, the running ones stop before their next step, then the connections close."""
+        async with self._lifecycle:
+            await self._stop_owned()
+
+    async def _stop_owned(self) -> None:
         if self._scheduler_task is None:
+            self._owner.release()
             return
         self._scheduler_task.cancel()
         await asyncio.wait({self._scheduler_task})
@@ -199,17 +235,40 @@ class MultiMatrix:
         while self._changes:
             await asyncio.wait(set(self._changes))
         await self._sessions.close()
+        self._targets.clear()
+        self._by_endpoint.clear()
+        self._scheduler_task = None
+        self._owner.release()
+
+    def _load_registry(self) -> None:
+        document = self._saved.document
+        imported = "registry" in document
+        if self._legacy is None:
+            raise DocumentError("registry", "open this installation with the original configuration directories")
+        try:
+            self._registry = InstallationRegistry(self._folder, self._legacy, document, self._saved.setup)
+        except (ValueError, OSError, TypeError, KeyError):
+            raise DocumentError("registry", "cannot verify the import. Check the backup of the whole folder") from None
+        if not imported:
+            # Older writers cannot maintain retirements or the sealed import.
+            document["schema_version"] = 2
+            atomic_write_json(self._folder / "installation.json", document)
 
     def _load(self) -> _Saved:
         path = self._folder / "installation.json"
         if not path.exists():
+            if (self._folder / "registry").exists():
+                raise DocumentError("installation.json", "missing from a registered installation")
             document = {"schema_version": 1, "installation_id": f"hub-{uuid4().hex[:12]}", "generation": 0,
                         "setup": EMPTY_SETUP, "scenes": {}, "triggers": {}}
             self._folder.mkdir(parents=True, exist_ok=True)
         else:
             document = _json_file(path)
-        if not isinstance(document, dict) or document.get("schema_version") != 1:
+        version = document.get("schema_version") if isinstance(document, dict) else None
+        if type(version) is not int or version not in (1, 2):
             raise DocumentError("installation", "is not a file of this version")
+        if (version == 2) != ("registry" in document):
+            raise DocumentError("installation", "registry does not match this file version")
         return _read(document)
 
     def _check_records(self) -> None:
@@ -281,7 +340,14 @@ class MultiMatrix:
 
     async def _verify(self, device_id: str, endpoint: str, transport: DeviceTransport) -> bool:
         expected = self._by_endpoint[endpoint].link.hardware_address
-        return await bound_to({device_id: expected})(device_id, endpoint, transport)
+        if not await bound_to({device_id: expected})(device_id, endpoint, transport):
+            return False
+        if self._registry is None:
+            return True
+        known = self._targets.get(device_id)
+        return bool(known and known[0] == endpoint and resolve_device(
+            self._registry.registry, device_id, {device_id: Observation.AVAILABLE}
+        ).ok)
 
     async def identify(self, host: str, port: int, user: str | None, password: str | None) -> dict[str, Any]:
         """Which matrix answers at this address? Logs in and reads. It changes nothing and saves nothing."""
@@ -346,6 +412,8 @@ class MultiMatrix:
             "revision": digest(self._setup_state()),
             "setup": setup,
             "logins": sorted(name for name, link in self._saved.setup.links.items() if self._login_for(name, link)),
+            "retired_device_ids": [d.device_id for d in self._registry.registry.devices if d.tombstoned]
+            if self._registry else [],
         }
 
     def _setup_state(self) -> dict[str, Any]:
@@ -375,11 +443,14 @@ class MultiMatrix:
                 raise DocumentError("logins", f"names {len(unknown)} devices without a connection")
             generation = old.document["generation"] + 1
             document = {**old.document, "setup": setup, "generation": generation}
+            if self._registry:
+                registry = self._registry.prepare(document, parsed, old.setup)
             if parsed.zone.key != old.setup.zone.key:  # a schedule never runs for a time that was already over when it got its new meaning
                 now = self._clock().isoformat()
                 document["triggers"] = {key: {**item, "saved_at": now} for key, item in document["triggers"].items()}
             new_logins = {name: login for name, login in self._logins.items()
-                          if name in parsed.links and _is_for(login, parsed.links[name])}
+                          if name in parsed.links and old.setup.links.get(name) == parsed.links[name]
+                          and _is_for(login, parsed.links[name])}
             for name, (user, password) in logins.items():
                 new_logins[name] = Login(parsed.links[name].host, parsed.links[name].port, user, password)
             async with self._runner.paused():
@@ -393,6 +464,8 @@ class MultiMatrix:
                 if has_logins:
                     await self._write_logins({generation - 1: self._logins, generation: new_logins})
                 await self._put(document)
+                if self._registry:
+                    self._registry.registry = registry
                 self._logins = new_logins
                 self._start_sessions()
             if has_logins:

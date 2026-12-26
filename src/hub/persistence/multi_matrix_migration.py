@@ -3,7 +3,7 @@
 This module implements the publication and recovery rules of
 ``docs/api/MULTI_MATRIX_REGISTRY_V1.md`` ("Migration publication and
 recovery") for one installation, in storage that it owns exclusively. It is not
-wired into startup, dispatch or any route, and it never talks to a device.
+responsible for dispatch or routes. Startup calls it through installation_registry.
 
 Storage layout under the installation root::
 

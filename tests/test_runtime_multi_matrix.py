@@ -44,8 +44,13 @@ async def test_it_is_off_unless_asked_for_and_leaves_no_files(tmp_path: Path, va
 async def test_it_starts_and_stops_with_the_hub_and_keeps_its_identity(tmp_path: Path):
     first, scenes, healthy = await state_of(tmp_path, "true")
     assert (first["enabled"], first["running"], scenes, healthy) == (True, True, 200, True)
+    assert (tmp_path / "multi_matrix/registry/ACTIVE.json").is_file()
     second, _, _ = await state_of(tmp_path, "true")
     assert second["installation_id"] == first["installation_id"]
+    (tmp_path / "multi_matrix/registry/ACTIVE.json").unlink()
+    state, scenes, healthy = await state_of(tmp_path, "true")
+    assert (state["running"], scenes, healthy) == (False, 503, True)
+    assert not (tmp_path / "multi_matrix/registry/ACTIVE.json").exists()
 
 
 async def test_a_damaged_file_stops_only_this_part_of_the_hub(tmp_path: Path):

@@ -843,6 +843,44 @@ async def test_a_step_begins_only_when_it_is_its_turn_at_the_device():
     assert states(again) == {"step-1": "confirmed"}
 
 
+async def test_cancel_in_the_same_turn_that_grants_the_device_releases_it_without_a_send():
+    rig = Rig()
+
+    class CancelOnEntry(asyncio.Lock):
+        async def __aenter__(self):
+            await super().__aenter__()
+            # Queue cancellation before the executor wakes to use the granted turn.
+            self.cancel = asyncio.create_task(rig.executor.cancel("run-1"))
+
+    lock = CancelOnEntry()
+    rig.gate.turns["matrix-a"] = lock
+    receipt = await rig.run(plan_of(step("first", "a1")))
+    await lock.cancel
+    assert states(receipt) == {"first": "cancelled"}
+    assert not lock.locked() and not rig.gate.sent and not rig.journal.outputs
+
+
+@pytest.mark.parametrize("stored", [False, True])
+async def test_failed_journal_finish_fences_only_that_output_and_yields_the_matrix_to_another_run(stored):
+    rig = Rig()
+    rig.gate.turns["matrix-a"] = asyncio.Lock()
+    rig.gate.hold(out("a1"))
+    (rig.journal.fail_after if stored else rig.journal.fail_before).add("finish_step:first")
+    first = rig.start(plan_of(step("first", "a1")))
+    await settle()
+    second = rig.start(plan_of(step("second", "a2")), "key-2")
+    await settle()
+    assert rig.gate.sent == [out("a1")]
+    assert states(rig.journal.receipts["run-2"]) == {"second": "pending"}
+    rig.gate.held[out("a1")].set()
+    with pytest.raises(JournalDownError):
+        await ended(first)
+    assert states(await ended(second)) == {"second": "confirmed"}
+    blocked = await rig.run(plan_of(step("again", "a1")), "key-3")
+    assert blocked.steps[0].outcome == "policy_rejected"
+    assert rig.gate.sent == [out("a1"), out("a2")]
+
+
 async def test_a_step_that_waits_for_a_failed_and_a_running_step_is_cancelled_and_not_skipped():
     rig = Rig()
     rig.gate.answers[out("a1")] = "unreachable_before_send"

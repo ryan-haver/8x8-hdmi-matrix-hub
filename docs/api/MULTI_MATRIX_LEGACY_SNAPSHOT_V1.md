@@ -1,6 +1,6 @@
 # Saved-file snapshot v1
 
-The multi-matrix migration needs one consistent view of a single-matrix installation's saved files. This snapshot provides that view and the source manifest described in the [registry contract](MULTI_MATRIX_REGISTRY_V1.md). The [vectors](../../tests/fixtures/multi_matrix/legacy_snapshot_v1.json) are part of it. The code is `src/hub/persistence/legacy_snapshot.py`. Nothing in the running hub calls it yet.
+The multi-matrix migration needs one consistent view of a single-matrix installation's saved files. This snapshot provides that view and the source manifest described in the [registry contract](MULTI_MATRIX_REGISTRY_V1.md). The [vectors](../../tests/fixtures/multi_matrix/legacy_snapshot_v1.json) are part of it. The [runtime import](../planning/MULTI_MATRIX_UPGRADE.md) calls `src/hub/persistence/legacy_snapshot.py`.
 
 The snapshot writes nothing, not even a lock file. It migrates nothing and does not decide which of two competing files wins.
 

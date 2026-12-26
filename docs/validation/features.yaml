@@ -6178,7 +6178,7 @@ features:
     env: [MULTI_MATRIX_ENABLED]
   target: V3
   current: V2
-  basis: 'tests/sim/test_sim_multi_matrix_api.py drives the REST API against three simulated matrices (V2); tests/test_multi_matrix_api.py (unit). Not used with a real matrix yet.'
+  basis: 'tests/sim/test_sim_multi_matrix_api.py drives three simulated matrices (V2). tests/sim/test_sim_rest_reads.py checks retired IDs and tests/test_installation_registry.py checks import recovery. No hardware tests yet.'
   evidence: []
   findings: []
   scenarios: []

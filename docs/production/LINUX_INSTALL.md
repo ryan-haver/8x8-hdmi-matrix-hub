@@ -88,7 +88,8 @@ sudo docker compose start
 ```
 
 **The backup has the passwords of your matrices in clear text.** Keep it where only you can read it. Always
-save and restore the whole folder: the four files in `multi_matrix` belong together, never one alone.
+save and restore the whole folder, including `multi_matrix/registry`. Follow the
+[upgrade and rollback steps](../planning/MULTI_MATRIX_UPGRADE.md) before enabling shared scenes.
 
 ## Restore
 
