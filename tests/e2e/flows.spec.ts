@@ -53,7 +53,10 @@ test.describe('WP-E1 UI flows', () => {
         return dialog.confirm({ title: 'Apply changes?', message: 'Choose an action.' });
       });
       const focused = page.locator(`.confirm-dialog--visible .confirm-dialog__${button}`);
+      // The class is added before the visibility transition lets the button take focus.
+      await expect(focused).toBeVisible();
       await focused.focus();
+      await expect(focused).toBeFocused();
       await page.keyboard.press('Enter');
       expect(await answer).toBe(button === 'confirm');
       await page.locator('.confirm-dialog').waitFor({ state: 'detached' });

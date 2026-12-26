@@ -1,5 +1,16 @@
 # Agent allocation and execution ledger
 
+## Confirmation dialog keyboard check — 2026-12-26
+
+Gemini Neon High approved `11ab2882` over `0bb07a09` (task `task_8e61bbd185f0`,
+dispatch `ctx_31a9ff52f6c6`, one owner-approved read-only review). Codex
+published the exact commit. In [CI 51924392789](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/51924392789)
+the dialog test cancelled correctly but never got an answer from Confirm.
+The test pressed Enter without checking focus during the visibility transition.
+In a local Chromium probe, 5 of 20 early focus calls missed the button.
+Codex owns the test correction under the same Run and parent. Verify both
+native Enter outcomes repeatedly and review the exact commit independently.
+
 ## Browser simulator storage — 2026-12-26
 
 Gemini Neon High approved `0bb07a09` over `c904f909` (task `task_5ed64ac45bbf`,
