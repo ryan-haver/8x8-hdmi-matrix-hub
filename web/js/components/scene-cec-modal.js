@@ -162,10 +162,13 @@ class SceneCecModal {
             }
         });
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape key to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isOpen()) {
-                this.close();
+                if (document.getElementById('target-picker')) this.closeTargetPicker();
+                else this.close();
             }
         });
     }
@@ -204,14 +207,17 @@ class SceneCecModal {
         // Show modal (UI-30: the overlay is shown by .visible, not by aria-hidden)
         this.modal.classList.add('visible');
         this.modal.setAttribute('aria-hidden', 'false');
+        this.focus?.enter();
     }
 
     /**
      * Close the modal
      */
     close() {
+        this.closeTargetPicker();
         this.modal.classList.remove('visible');
         this.modal.setAttribute('aria-hidden', 'true');
+        this.focus?.leave();
         this.currentScene = null;
         this.cecConfig = null;
     }
@@ -428,7 +434,10 @@ class SceneCecModal {
         picker.style.left = `${rect.left}px`;
         picker.style.minWidth = `${rect.width}px`;
         
-        document.body.appendChild(picker);
+        // Inside the window, so that its Tab and Escape handling covers the list.
+        this.modal.appendChild(picker);
+        this.pickerCategory = category;
+        picker.querySelector('.picker-option:not([disabled])')?.focus({ preventScroll: true });
         
         // Handle selection
         picker.querySelectorAll('.picker-option:not([disabled])').forEach(opt => {
@@ -454,7 +463,10 @@ class SceneCecModal {
     closeTargetPicker() {
         const picker = document.getElementById('target-picker');
         if (picker) {
+            const hadFocus = picker.contains(document.activeElement);
             picker.remove();
+            // Choosing a target renders the buttons again: look the button up.
+            if (hadFocus) (this.modal.querySelector(`.add-target-btn[data-category="${this.pickerCategory}"]`) || this.modal).focus();
         }
         if (this.handleOutsideClick) {
             document.removeEventListener('click', this.handleOutsideClick);

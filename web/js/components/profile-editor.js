@@ -280,6 +280,7 @@ class ProfileEditor {
         if (passwordToggle && passwordFields) {
             passwordToggle.addEventListener('change', () => {
                 passwordFields.style.display = passwordToggle.checked ? 'block' : 'none';
+                if (!passwordToggle.checked) this.clearPasscodes();
             });
         }
 
@@ -287,6 +288,8 @@ class ProfileEditor {
         const cecBtn = this.modal.querySelector('#open-cec-config-btn');
         if (cecBtn) cecBtn.addEventListener('click', () => this.openCecConfig());
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.modal.getAttribute('aria-hidden') === 'false') {
@@ -316,12 +319,21 @@ class ProfileEditor {
         container.querySelector('.icon-option')?.classList.add('selected');
     }
 
+    /** A typed passcode must not stay in the page, or reach the next profile. */
+    clearPasscodes() {
+        this.modal.querySelectorAll('#profile-passcode, #profile-passcode-confirm').forEach(input => { input.value = ''; });
+    }
+
     /**
      * Open modal for creating a new profile
      */
     async openNew() {
+        this.session = {};  // an answer for what the editor showed before must not touch it now
+        this.clearPasscodes();
         this.isEditing = false;
         this.currentProfile = null;
+        this.modal.querySelector('#profile-password-protected').checked = false;
+        this.modal.querySelector('#profile-password-fields').style.display = 'none';
         
         // Reset form
         this.modal.querySelector('#profile-editor-title').textContent = 'New Profile';
@@ -343,15 +355,19 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
         
         // Focus name input
-        setTimeout(() => this.modal.querySelector('#profile-name').focus(), 100);
+        const session = this.session;
+        setTimeout(() => { if (this.session === session) this.modal.querySelector('#profile-name').focus(); }, 100);
     }
 
     /**
      * Open modal for editing an existing profile
      */
     async openEdit(profile) {
+        this.session = {};
+        this.clearPasscodes();
         this.isEditing = true;
         this.currentProfile = profile;
         
@@ -397,6 +413,7 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
     }
 
     /**
@@ -406,7 +423,10 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'true');
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
+        this.focus?.leave();
         this.currentProfile = null;
+        this.session = null;
+        this.clearPasscodes();
     }
 
     /**
@@ -620,6 +640,7 @@ class ProfileEditor {
             return;
         }
 
+        const session = this.session;
         try {
             const saveBtn = this.modal.querySelector('#save-profile-btn');
             saveBtn.disabled = true;
@@ -635,12 +656,14 @@ class ProfileEditor {
                     power_off_macro: powerOffMacro,
                     password_protected: passwordProtected
                 };
-                if (passcode) updateData.passcode = passcode;
-                const result = await api.updateProfile(this.currentProfile.id, updateData);
+                if (passwordProtected && passcode) updateData.passcode = passcode;
+                const id = this.currentProfile.id;
+                const result = await RunAction.saveWithCurrentPasscode(name, current => api.updateProfile(id, { ...updateData, ...current }), () => this.session === session);
+                if (!result) return;  // the passcode prompt was cancelled; keep the editor open
 
                 if (result?.success) {
                     toast.success(`Profile "${name}" updated`);
-                    state.updateProfile(this.currentProfile.id, result.data || result);
+                    state.updateProfile(id, result.data || result);
                 } else {
                     throw new Error(result?.error || 'Failed to update profile');
                 }
@@ -657,7 +680,7 @@ class ProfileEditor {
                     power_off_macro: powerOffMacro,
                     password_protected: passwordProtected
                 };
-                if (passcode) createData.passcode = passcode;
+                if (passwordProtected && passcode) createData.passcode = passcode;
                 const result = await api.createProfile(createData);
                 
                 if (result?.success) {
@@ -670,7 +693,7 @@ class ProfileEditor {
             
             // Refresh scenes list
             this.refreshProfilesList();
-            this.close();
+            if (this.session === session) this.close();
             
         } catch (error) {
             toast.error(`Failed to save profile: ${error.message}`);
@@ -692,13 +715,15 @@ class ProfileEditor {
             return;
         }
         
+        const { session, currentProfile: { id } } = this;
         try {
-            const result = await api.deleteProfile(this.currentProfile.id);
-            if (result?.success) {
+            const result = await RunAction.deleteWithPasscode(name, body => api.deleteProfile(id, body));
+            if (!result) return;  // the passcode prompt was cancelled
+            if (result.success) {
                 toast.success(`Profile "${name}" deleted`);
-                state.removeScene(this.currentProfile.id);
+                state.removeScene(id);
                 this.refreshProfilesList();
-                this.close();
+                if (this.session === session) this.close();
             } else {
                 throw new Error(result?.error || 'Failed to delete profile');
             }

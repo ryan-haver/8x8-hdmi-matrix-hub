@@ -129,8 +129,6 @@ class ConfirmDialog {
     handleKeydown = (e) => {
         if (e.key === 'Escape') {
             this.handleCancel();
-        } else if (e.key === 'Enter') {
-            this.handleConfirm();
         }
     };
 

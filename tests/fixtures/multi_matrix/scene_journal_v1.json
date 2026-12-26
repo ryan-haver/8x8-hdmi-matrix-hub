@@ -1,0 +1,2534 @@
+{
+  "package": "journal",
+  "cases": [
+    {
+      "id": "accept_new_key_creates_pending_receipt",
+      "rule": "Use an atomic key (installation_id, principal_id, idempotency_key) bound to the canonical request digest. Persist receipt identity and planned intent before the first send.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "accepted",
+        "is_new": true,
+        "receipt": {
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "scene_id": "scene-a",
+          "cancel_requested": false,
+          "finished": false,
+          "steps": [
+            {"step_id": "step-1", "state": "pending", "outcome": null, "detail": ""},
+            {"step_id": "step-2", "state": "pending", "outcome": null, "detail": ""}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "accept_same_key_same_digest_with_new_expires_at_returns_existing_receipt_with_progress",
+      "rule": "What an idempotency key is bound to. A later preview of the same request has the same digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [
+              ["scene-dep-b", "4000000000000000000000000000000000000000000000000000000000000002"],
+              ["scene-dep-a", "4000000000000000000000000000000000000000000000000000000000000001"]
+            ],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-3",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null},
+                "wait_ms": 0,
+                "after": ["step-2", "step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        },
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [
+              ["scene-dep-a", "4000000000000000000000000000000000000000000000000000000000000001"],
+              ["scene-dep-b", "4000000000000000000000000000000000000000000000000000000000000002"]
+            ],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:30:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-3",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null},
+                "wait_ms": 0,
+                "after": ["step-1", "step-2"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "accepted",
+        "is_new": false,
+        "same_run_id_as": "$run-1",
+        "receipt": {
+          "scene_id": "scene-a",
+          "cancel_requested": false,
+          "finished": false,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied", "detail": ""},
+            {"step_id": "step-2", "state": "pending", "outcome": null, "detail": ""},
+            {"step_id": "step-3", "state": "pending", "outcome": null, "detail": ""}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "accept_same_key_different_step_command_raises_idempotency_conflict",
+      "rule": "The same key and digest retrieves the original receipt. A different digest yields idempotency_conflict with zero new sends.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "idempotency_conflict",
+        "raises": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "accept_same_key_different_topology_revision_raises_idempotency_conflict",
+      "rule": "The receipt and whether it is new. Same key with another digest raises idempotency_conflict.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000002",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "idempotency_conflict",
+        "raises": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "accept_same_key_different_authority_epoch_raises_idempotency_conflict",
+      "rule": "The receipt and whether it is new. Same key with another digest raises idempotency_conflict.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 4,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "idempotency_conflict",
+        "raises": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "accept_same_idempotency_key_different_principal_creates_distinct_run",
+      "rule": "Use an atomic key (installation_id, principal_id, idempotency_key) bound to the canonical request digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-a",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-shared"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-b",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-b",
+            "idempotency_key": "idem-shared"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-b",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000009",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-b",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-2"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "accepted",
+        "is_new": true,
+        "distinct_run_ids": ["$run-a", "$run-b"],
+        "receipt": {
+          "scene_id": "scene-b",
+          "finished": false,
+          "steps": [
+            {"step_id": "step-1", "state": "pending", "outcome": null, "detail": ""}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "accept_same_idempotency_key_different_installation_creates_distinct_run",
+      "rule": "Use an atomic key (installation_id, principal_id, idempotency_key) bound to the canonical request digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-install-a",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-shared"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-install-b",
+          "key": {
+            "installation_id": "install-b",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-shared"
+          },
+          "plan": {
+            "installation_id": "install-b",
+            "scene_id": "scene-b",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000009",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000009",
+            "authority_epoch": 1,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "accepted",
+        "is_new": true,
+        "distinct_run_ids": ["$run-install-a", "$run-install-b"],
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "receipt_and_is_attempting_for_unknown_run_id",
+      "rule": "Whether a durable intent exists for this step and it has not finished.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.receipt",
+          "run_id": "run-unknown"
+        },
+        {
+          "call": "journal.is_attempting",
+          "run_id": "run-unknown",
+          "step_id": "step-1"
+        }
+      ],
+      "expect": {
+        "outcome": "not_found",
+        "receipt": null,
+        "is_attempting": false,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "begin_attempt_opens_intent_and_finish_step_confirmed_closes_it",
+      "rule": "Whether a durable intent exists for this step and it has not finished.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.is_attempting",
+          "save_result_as": "attempting_during",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        },
+        {
+          "call": "journal.is_attempting",
+          "save_result_as": "attempting_after",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "attempting_during": true,
+        "attempting_after": false,
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied", "detail": ""}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "begin_attempt_second_time_while_attempting_raises",
+      "rule": "Record the intent to send, before the send. A step can begin once; a second time raises.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        }
+      ],
+      "expect": {
+        "outcome": "duplicate_attempt_refused",
+        "raises": true,
+        "is_attempting": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "begin_attempt_second_time_after_step_finished_raises",
+      "rule": "Record the intent to send, before the send. A step can begin once; a second time raises.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "failed",
+          "outcome": "unreachable_before_send",
+          "detail": ""
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        }
+      ],
+      "expect": {
+        "outcome": "duplicate_attempt_refused",
+        "raises": true,
+        "is_attempting": false,
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "unreachable_before_send", "detail": ""}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "finish_step_from_pending_records_skipped_without_fence",
+      "rule": "Record how a pending or attempting step ended.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "skipped",
+          "outcome": null,
+          "detail": "upstream failed"
+        }
+      ],
+      "expect": {
+        "outcome": "skipped",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "skipped", "outcome": null, "detail": "upstream failed"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "finish_step_unknown_from_delivery_unknown_creates_fence",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": "readback failed"
+        }
+      ],
+      "expect": {
+        "outcome": "delivery_unknown",
+        "is_attempting": false,
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown", "outcome": "delivery_unknown", "detail": "readback failed"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "finish_step_unknown_from_converged_unattributed_also_creates_fence",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["mv-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "converged_unattributed",
+          "detail": ""
+        }
+      ],
+      "expect": {
+        "outcome": "converged_unattributed",
+        "is_attempting": false,
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown", "outcome": "converged_unattributed", "detail": ""}
+          ]
+        },
+        "fences": [
+          {"output": "mv-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_immediately_after_accept_before_begin_attempt_cancels_all_without_fences",
+      "rule": "After a restart, recover marks begun steps unknown and the others cancelled. Nothing is sent again by itself.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        }
+      ],
+      "expect": {
+        "outcome": "recovered",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "cancelled"},
+            {"step_id": "step-2", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_after_begin_attempt_preserves_durable_intent_until_recover_runs",
+      "rule": "Durable receipts. A method returns only once its change would survive a power cut.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.is_attempting",
+          "save_result_as": "attempting_before_recover",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "journal.is_attempting",
+          "save_result_as": "attempting_after_recover",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        }
+      ],
+      "expect": {
+        "outcome": "recovered",
+        "attempting_before_recover": true,
+        "attempting_after_recover": false,
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_during_step_1_attempt_fences_only_step_1_and_cancels_pending_step_2",
+      "rule": "After a restart, recover marks begun steps unknown and the others cancelled. Nothing is sent again by itself.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        }
+      ],
+      "expect": {
+        "outcome": "recovered",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown"},
+            {"step_id": "step-2", "state": "cancelled"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_between_step_1_confirmed_and_step_2_begin_attempt_preserves_confirmed_step",
+      "rule": "Each step retains its confirmed, failed, skipped, cancelled or unknown state, with partial progress preserved.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        }
+      ],
+      "expect": {
+        "outcome": "recovered",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied", "detail": ""},
+            {"step_id": "step-2", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_during_step_2_attempt_after_step_1_confirmed_and_step_3_pending",
+      "rule": "After a restart, recover marks begun steps unknown and the others cancelled. Nothing is sent again by itself.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              },
+              {
+                "step_id": "step-3",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"},
+                "wait_ms": 0,
+                "after": ["step-2"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-2"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        }
+      ],
+      "expect": {
+        "outcome": "recovered",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied", "detail": ""},
+            {"step_id": "step-2", "state": "unknown"},
+            {"step_id": "step-3", "state": "cancelled"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-b/out-1", "run_id": "$run-1", "step_id": "step-2"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_after_request_cancel_while_step_attempting_preserves_cancel_flag_and_fences_attempting_step",
+      "rule": "After a restart, recover marks begun steps unknown and the others cancelled. Nothing is sent again by itself.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.request_cancel",
+          "run_id": "$run-1"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        }
+      ],
+      "expect": {
+        "outcome": "recovered",
+        "receipt": {
+          "run_id": "$run-1",
+          "cancel_requested": true,
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "crash_preserves_completed_run_and_idempotency_bindings_across_restart",
+      "rule": "The same key and digest retrieves the original receipt. A different digest yields idempotency_conflict with zero new sends.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-finished"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "journal.accept",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-finished"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T13:00:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "accepted",
+        "is_new": false,
+        "same_run_id_as": "$run-1",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied", "detail": ""}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "fence_from_finish_step_outlives_multiple_restarts",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": ""
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "journal.fences"
+        }
+      ],
+      "expect": {
+        "outcome": "fenced",
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "fence_created_by_recover_outlives_subsequent_restart",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "journal.fences"
+        }
+      ],
+      "expect": {
+        "outcome": "fenced",
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "release_fence_removes_only_matching_fence_and_does_not_resurrect_after_restart",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-a/out-2"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": ""
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-2"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-2",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": ""
+        },
+        {
+          "call": "journal.release_fence",
+          "fence": {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"},
+          "principal_id": "principal-a",
+          "reason": "verified front panel state"
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "journal.fences"
+        }
+      ],
+      "expect": {
+        "outcome": "fence_released",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown", "outcome": "delivery_unknown", "detail": ""},
+            {"step_id": "step-2", "state": "unknown", "outcome": "delivery_unknown", "detail": ""}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-2", "run_id": "$run-1", "step_id": "step-2"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "new_unknown_step_on_previously_released_output_fences_again_across_restart",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": ""
+        },
+        {
+          "call": "journal.release_fence",
+          "fence": {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"},
+          "principal_id": "principal-a",
+          "reason": "reconciled run-1"
+        },
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-2",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-2"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-2",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-2",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": ""
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        }
+      ],
+      "expect": {
+        "outcome": "fenced",
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-2", "step_id": "step-1"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "begin_attempt_after_recover_cancelled_pending_step_raises",
+      "rule": "After a restart, recover marks begun steps unknown and the others cancelled. Nothing is sent again by itself.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "restart"
+        },
+        {
+          "call": "journal.recover"
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled_step_cannot_begin",
+        "raises": true,
+        "is_attempting": false,
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "begin_attempt_after_request_cancel_is_refused_by_journal",
+      "rule": "After a cancel, steps that have not begun are cancelled; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.request_cancel",
+          "run_id": "$run-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-2"
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled_run_refuses_begin_attempt",
+        "raises": true,
+        "is_attempting": false,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "finish_step_confirmed_on_unbegun_sending_step_is_refused",
+      "rule": "A step that sends must begin before it can be confirmed or unknown.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "confirmed",
+          "outcome": "applied",
+          "detail": ""
+        }
+      ],
+      "expect": {
+        "outcome": "unbegun_step_cannot_confirm",
+        "raises": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "finish_step_unknown_on_unbegun_sending_step_is_refused_without_adding_fence",
+      "rule": "A step that sends must begin before it can be confirmed or unknown.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "unknown",
+          "outcome": "delivery_unknown",
+          "detail": ""
+        }
+      ],
+      "expect": {
+        "outcome": "unbegun_step_cannot_be_unknown",
+        "raises": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "finish_step_cancelled_on_begun_attempting_step_is_refused",
+      "rule": "A begun step cannot be cancelled.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "cancelled",
+          "outcome": null,
+          "detail": ""
+        }
+      ],
+      "expect": {
+        "outcome": "begun_step_cannot_be_cancelled",
+        "raises": true,
+        "is_attempting": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "claim_send_once_for_accepted_plan_returns_true",
+      "rule": "Use up the intent of this step: true once, and only for the plan that was accepted.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "save_request_digest_as": "digest-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-claim-1"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.claim_send",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "request_digest": "$digest-1"
+        }
+      ],
+      "expect": {
+        "outcome": "claimed",
+        "claimed": true,
+        "is_attempting": true,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "claim_send_second_time_for_same_step_returns_false",
+      "rule": "False when the step has no open intent, was claimed before, or belongs to a plan with another digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "save_request_digest_as": "digest-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-claim-2"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.claim_send",
+          "save_result_as": "first_claim",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "request_digest": "$digest-1"
+        },
+        {
+          "call": "journal.claim_send",
+          "save_result_as": "second_claim",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "request_digest": "$digest-1"
+        }
+      ],
+      "expect": {
+        "outcome": "duplicate_claim_refused",
+        "first_claim": true,
+        "second_claim": false,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "claim_send_with_another_request_digest_returns_false",
+      "rule": "False when the step has no open intent, was claimed before, or belongs to a plan with another digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-claim-3"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.claim_send",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "request_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "expect": {
+        "outcome": "digest_mismatch_refused",
+        "claimed": false,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "claim_send_before_begin_attempt_returns_false",
+      "rule": "False when the step has no open intent, was claimed before, or belongs to a plan with another digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "save_request_digest_as": "digest-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-claim-4"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.claim_send",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "request_digest": "$digest-1"
+        }
+      ],
+      "expect": {
+        "outcome": "no_open_intent_refused",
+        "claimed": false,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "claim_send_after_step_finished_returns_false",
+      "rule": "False when the step has no open intent, was claimed before, or belongs to a plan with another digest.",
+      "given": {
+        "journal": "empty"
+      },
+      "do": [
+        {
+          "call": "journal.accept",
+          "save_run_id_as": "run-1",
+          "save_request_digest_as": "digest-1",
+          "key": {
+            "installation_id": "install-a",
+            "principal_id": "principal-a",
+            "idempotency_key": "idem-claim-5"
+          },
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "journal.begin_attempt",
+          "run_id": "$run-1",
+          "step_id": "step-1"
+        },
+        {
+          "call": "journal.finish_step",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "state": "failed",
+          "outcome": "unreachable_before_send",
+          "detail": ""
+        },
+        {
+          "call": "journal.claim_send",
+          "run_id": "$run-1",
+          "step_id": "step-1",
+          "request_digest": "$digest-1"
+        }
+      ],
+      "expect": {
+        "outcome": "finished_step_claim_refused",
+        "claimed": false,
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    }
+  ]
+}

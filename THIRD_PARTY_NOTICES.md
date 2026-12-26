@@ -60,6 +60,7 @@ For packages with several license files, all supplied files are retained.
 | [psutil](https://github.com/giampaolo/psutil) | 7.2.1 | BSD-3-Clause | [LICENSE](LICENSES/python/psutil/LICENSE) |
 | [pyee](https://github.com/jfhbrook/pyee) | 14.0.0 | MIT | [LICENSE](LICENSES/python/pyee/LICENSE) |
 | [typing_extensions](https://github.com/python/typing_extensions) | 4.16.0 | PSF-2.0 | [LICENSE](LICENSES/python/typing-extensions/LICENSE) |
+| [tzdata](https://github.com/python/tzdata) | 2026.6 | Apache-2.0 | [LICENSE](LICENSES/python/tzdata/LICENSE), [LICENSE_APACHE](LICENSES/python/tzdata/LICENSE_APACHE) |
 | [ucapi](https://github.com/unfoldedcircle/integration-python-library) | 0.7.0 | MPL-2.0 | [LICENSE](LICENSES/python/ucapi/LICENSE) |
 | [websockets](https://github.com/python-websockets/websockets) | 17.2 | BSD-3-Clause | [LICENSE](LICENSES/python/websockets/LICENSE) |
 | [yarl](https://github.com/aio-libs/yarl) | 1.25.1 | Apache-2.0 | [LICENSE](LICENSES/python/yarl/LICENSE), [NOTICE](LICENSES/python/yarl/NOTICE) |

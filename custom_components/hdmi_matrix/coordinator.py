@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import HubClient, HubError
+from .api import HubClient, HubError, SharedScenes
 from .const import CONF_SCAN_INTERVAL, DOMAIN, LOGGER, PORT_COUNT, PRESET_COUNT, scan_interval
 
 
@@ -27,6 +27,8 @@ class MatrixData:
     outputs: list[dict[str, Any]] | None = None
     inputs: list[dict[str, Any]] | None = None
     errors: dict[str, str] = field(default_factory=dict)
+    #: The scenes for several matrices; None when the hub has none or they were never read.
+    shared: SharedScenes | None = None
 
     # ------------------------------------------------------------ helpers
 
@@ -73,6 +75,10 @@ class MatrixData:
         power = self.status.get("power")
         return power if power in ("on", "off") else None
 
+    def shared_names(self) -> tuple[dict[str, str], dict[str, str]] | None:
+        """The shared scenes and matrices, to notice new, renamed and deleted ones."""
+        return (self.shared.scenes, self.shared.matrices) if self.shared else None
+
     def names(self) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
         """Every hub-side name, to notice renames (entity names include them)."""
         return (
@@ -99,9 +105,19 @@ class HdmiMatrixCoordinator(DataUpdateCoordinator[MatrixData]):
 
     async def _async_update_data(self) -> MatrixData:
         # DataUpdateCoordinator never runs two refreshes at once, so no extra lock (HA-09).
-        status, outputs, inputs = await asyncio.gather(
-            self.client.status(), self.client.outputs(), self.client.inputs(), return_exceptions=True
+        status, outputs, inputs, shared = await asyncio.gather(
+            self.client.status(), self.client.outputs(), self.client.inputs(), self.client.shared_scenes(),
+            return_exceptions=True,
         )
+        if isinstance(status, HubError) and isinstance(shared, SharedScenes):
+            for result in (outputs, inputs):
+                if isinstance(result, BaseException) and not isinstance(result, HubError):
+                    raise result
+            # Shared scenes have their own connections. Keep names across a brief
+            # outage so a failed poll doesn't rename entities or reload the entry.
+            previous = self.data.status if self.data else {}
+            names = {key: previous[key] for key in ("input_names", "output_names", "preset_names") if key in previous}
+            return MatrixData(status=names, shared=shared, errors={"status": str(status)})
         if isinstance(status, BaseException):
             if isinstance(status, HubError):
                 raise UpdateFailed(f"Error communicating with the hub: {status}") from status
@@ -115,6 +131,16 @@ class HdmiMatrixCoordinator(DataUpdateCoordinator[MatrixData]):
                 raise result
             else:
                 setattr(data, key, result)
+        if isinstance(shared, HubError):
+            LOGGER.warning("Could not read the shared scenes from the hub: %s", shared)
+            data.errors["shared"] = str(shared)
+            known = self.data.shared if self.data else None
+            # The scenes stay, but nobody knows which matrix is connected now.
+            data.shared = replace(known, states={}) if known else None
+        elif isinstance(shared, BaseException):
+            raise shared
+        else:
+            data.shared = shared
         return data
 
 

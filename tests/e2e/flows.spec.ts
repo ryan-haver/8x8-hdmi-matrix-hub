@@ -45,6 +45,24 @@ async function mainTab(page: Page, name: 'matrix' | 'dashboard' | 'inputs' | 'ou
 }
 
 test.describe('WP-E1 UI flows', () => {
+  test('Enter activates only the focused confirmation dialog button', async ({ page }) => {
+    await openUi(page);
+    for (const button of ['cancel', 'confirm']) {
+      const answer = page.evaluate(() => {
+        const dialog = (window as unknown as { ConfirmDialog: { confirm(options: object): Promise<boolean> } }).ConfirmDialog;
+        return dialog.confirm({ title: 'Apply changes?', message: 'Choose an action.' });
+      });
+      const focused = page.locator(`.confirm-dialog--visible .confirm-dialog__${button}`);
+      // The class is added before the visibility transition lets the button take focus.
+      await expect(focused).toBeVisible();
+      await focused.focus();
+      await expect(focused).toBeFocused();
+      await page.keyboard.press('Enter');
+      expect(await answer).toBe(button === 'confirm');
+      await page.locator('.confirm-dialog').waitFor({ state: 'detached' });
+    }
+  });
+
   test.afterEach(async ({ sim }) => {
     await sim.reset();
   });

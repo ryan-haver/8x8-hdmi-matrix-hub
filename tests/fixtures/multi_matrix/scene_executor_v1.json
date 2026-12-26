@@ -1,0 +1,4309 @@
+{
+  "package": "executor",
+  "cases": [
+    {
+      "id": "journal_accept_storage_failure_sends_nothing_and_leaks_no_locks",
+      "rule": "The executor accepts the plan in the journal first. If the journal fails, nothing is sent.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "journal_faults": {
+          "accept_fail_keys": ["idem-fail-1"]
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "expect_raises": true,
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-fail-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-ok-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "first_call_raises": true,
+        "outcome": "applied",
+        "second_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "idempotency_conflict_on_accept_sends_nothing",
+      "rule": "The executor accepts the plan in the journal first. If the journal fails, nothing is sent.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-b": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-b",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "idempotency_conflict",
+        "second_call_raises": true,
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "known_key_on_previously_failed_run_returns_original_receipt_without_retrying_send",
+      "rule": "Run the plan and return the finished receipt. A known key returns its receipt and sends nothing.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "offline",
+            "binding_id": "bind-a-1",
+            "observation": null
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "save_run_id_as": "run-1",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "session.set_status",
+          "device_id": "matrix-a",
+          "state": "ready",
+          "binding_id": "bind-a-1",
+          "observation": {
+            "device_id": "matrix-a",
+            "observed_at": "2026-12-21T11:59:55Z",
+            "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+            "layouts": {}
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "unreachable_before_send",
+        "same_run_id_as": "$run-1",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "unreachable_before_send"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "sequential_after_chain_records_intent_before_gate_and_confirms_in_order",
+      "rule": "The state of a finished step follows STATE_OF_OUTCOME.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "mv-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "mv-a": {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {},
+              "layouts": {
+                "mv-a/out-1": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null}
+              }
+            },
+            "send_report": "acknowledged",
+            "refresh_layouts": {
+              "mv-a/out-1": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "receipt": {
+          "finished": true,
+          "cancel_requested": false,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "mv-a",
+            "binding_id": "bind-mv-1",
+            "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "converged_unattributed_maps_to_unknown_fences_output_and_skips_dependent",
+      "rule": "A step runs only when every step in after is confirmed. Otherwise it is skipped. Independent branches go on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "unknown",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "save_run_id_as": "run-1",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "converged_unattributed",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown", "outcome": "converged_unattributed"},
+            {"step_id": "step-2", "state": "skipped"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "chain_first_step_fails_pre_send_skips_all_transitive_dependents",
+      "rule": "A step runs only when every step in after is confirmed. Otherwise it is skipped. Independent branches go on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "mv-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "offline",
+            "binding_id": "bind-a-1",
+            "observation": null
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          },
+          "mv-a": {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_layouts": {
+              "mv-a/out-1": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              },
+              {
+                "step_id": "step-3",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null},
+                "wait_ms": 0,
+                "after": ["step-2"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "unreachable_before_send",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "unreachable_before_send"},
+            {"step_id": "step-2", "state": "skipped"},
+            {"step_id": "step-3", "state": "skipped"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "diamond_dependency_one_parent_fails_skips_join_step",
+      "rule": "A step runs only when every step in after is confirmed. Otherwise it is skipped. Independent branches go on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "matrix-c", "mv-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          },
+          "matrix-c": {
+            "device_id": "matrix-c",
+            "state": "ready",
+            "binding_id": null,
+            "observation": {
+              "device_id": "matrix-c",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-c/out-1": "matrix-c/in-2"},
+              "layouts": {}
+            }
+          },
+          "mv-a": {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_layouts": {
+              "mv-a/out-1": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-root",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-left",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-root"]
+              },
+              {
+                "step_id": "step-right",
+                "command": {"kind": "route", "source": "matrix-c/in-1", "destination": "matrix-c/out-1"},
+                "wait_ms": 0,
+                "after": ["step-root"]
+              },
+              {
+                "step_id": "step-join",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null},
+                "wait_ms": 0,
+                "after": ["step-left", "step-right"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1", "matrix-c/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "partial_failure",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-root", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-left", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-right", "state": "failed", "outcome": "binding_unverified"},
+            {"step_id": "step-join", "state": "skipped"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "independent_branch_completes_when_sibling_branch_fails_pre_send",
+      "rule": "A step runs only when every step in after is confirmed. Otherwise it is skipped. Independent branches go on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "mv-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "offline",
+            "binding_id": "bind-a-1",
+            "observation": null
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          },
+          "mv-a": {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_layouts": {
+              "mv-a/out-1": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-a1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-a2",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": ["step-a1"]
+              },
+              {
+                "step_id": "step-b1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-b2",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"},
+                "wait_ms": 0,
+                "after": ["step-b1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-a/out-2", "matrix-b/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "partial_failure",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-a1", "state": "failed", "outcome": "unreachable_before_send"},
+            {"step_id": "step-a2", "state": "skipped"},
+            {"step_id": "step-b1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-b2", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          },
+          {
+            "device_id": "mv-a",
+            "binding_id": "bind-mv-1",
+            "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "independent_branch_completes_when_sibling_branch_ends_delivery_unknown_and_fences",
+      "rule": "A step runs only when every step in after is confirmed. Otherwise it is skipped. Independent branches go on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-2"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "save_run_id_as": "run-1",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-a1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-a2",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": ["step-a1"]
+              },
+              {
+                "step_id": "step-b1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-a/out-2", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "partial_unknown",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-a1", "state": "unknown", "outcome": "delivery_unknown"},
+            {"step_id": "step-a2", "state": "skipped"},
+            {"step_id": "step-b1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-a1"}
+        ],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "fence_on_exclusive_output_stops_whole_run_before_any_send_and_marks_every_step_failed",
+      "rule": "With the locks held, it reads the fences. If one is on an output in exclusive or shared, nothing is sent and every step ends failed with policy_rejected. The late send could still change what this scene builds on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "initial_fences": [
+          {"output": "matrix-a/out-1", "run_id": "run-old", "step_id": "step-old"}
+        ],
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            }
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-a1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-a2",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": ["step-a1"]
+              },
+              {
+                "step_id": "step-b1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-a/out-2", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "policy_rejected",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-a1", "state": "failed", "outcome": "policy_rejected"},
+            {"step_id": "step-a2", "state": "failed", "outcome": "policy_rejected"},
+            {"step_id": "step-b1", "state": "failed", "outcome": "policy_rejected"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "run-old", "step_id": "step-old"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "unknown_first_run_releases_lock_and_leaves_fence_so_second_run_fails_policy_rejected_without_second_fence",
+      "rule": "A step that ends unknown puts a fence on its output, also with converged_unattributed: the late send could still land after a later change. The fence outlives restarts. Only release_fence removes it.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T11:59:55Z",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-2"},
+            "refresh_last_error": "timeout"
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "save_run_id_as": "run-1",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.execute",
+          "save_run_id_as": "run-2",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "policy_rejected",
+        "first_receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "unknown", "outcome": "delivery_unknown"}
+          ]
+        },
+        "second_receipt": {
+          "run_id": "$run-2",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "policy_rejected"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-1", "run_id": "$run-1", "step_id": "step-1"}
+        ],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "fence_on_shared_output_stops_whole_run_before_any_send_and_marks_every_step_failed",
+      "rule": "With the locks held, it reads the fences. If one is on an output in exclusive or shared, nothing is sent and every step ends failed with policy_rejected. The late send could still change what this scene builds on.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "initial_fences": [
+          {"output": "matrix-a/out-2", "run_id": "run-old", "step_id": "step-old"}
+        ],
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "mv-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          },
+          "mv-a": {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.400Z",
+            "refresh_layouts": {
+              "mv-a/out-1": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-shared-fenced"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "single", "input": "mv-a/in-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-b/out-1", "mv-a/out-1"],
+            "shared": ["matrix-a/out-2"]
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "policy_rejected",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "policy_rejected"},
+            {"step_id": "step-2", "state": "failed", "outcome": "policy_rejected"}
+          ]
+        },
+        "fences": [
+          {"output": "matrix-a/out-2", "run_id": "run-old", "step_id": "step-old"}
+        ],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "begin_attempt_failure_on_one_branch_lets_independent_branch_succeed",
+      "rule": "`begin_attempt` returns before the gate is called. A step whose intent could not be recorded is `failed` and not sent.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "journal_faults": {
+          "begin_attempt_fail_steps": ["step-a1"]
+        },
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-a1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-a2",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": ["step-a1"]
+              },
+              {
+                "step_id": "step-b1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-a/out-2", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "partial_failure",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-a1", "state": "failed"},
+            {"step_id": "step-a2", "state": "skipped"},
+            {"step_id": "step-b1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "begin_attempt_failure_releases_lock_without_fencing_so_next_run_succeeds",
+      "rule": "`begin_attempt` returns before the gate is called. A step whose intent could not be recorded is `failed` and not sent.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "journal_faults": {
+          "begin_attempt_fail_once_steps": ["step-1"]
+        },
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "second_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_while_waiting_for_port_lock_before_first_step_sends_nothing_for_cancelled_run",
+      "rule": "After a cancel, steps that have not begun are cancelled; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.send:matrix-a",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-2",
+          "wait_until": "accepted_in_journal",
+          "save_run_id_as": "run-2",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.cancel",
+          "run_id": "$run-2"
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1", "exec-2"]
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled",
+        "exec_1_receipt": {
+          "finished": true,
+          "cancel_requested": false,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "exec_2_receipt": {
+          "run_id": "$run-2",
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_immediately_after_accept_before_first_step_begins_cancels_all_steps_with_zero_sends",
+      "rule": "After a cancel, steps that have not begun are cancelled; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            }
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute_with_hook",
+          "on_after_accept": "executor.cancel",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled",
+        "receipt": {
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "cancelled"},
+            {"step_id": "step-2", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "cancel_during_step_1_device_send_lets_step_1_complete_and_cancels_dependent_step_2",
+      "rule": "After a cancel, steps that have not begun are cancelled; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "save_run_id_as": "run-1",
+          "pause_during": "session.send:matrix-a",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.cancel",
+          "run_id": "$run-1"
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled_after_step_1",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_during_step_1_post_send_readback_still_finishes_readback_and_cancels_fanout_steps",
+      "rule": "After a cancel, steps that have not begun are cancelled; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "mv-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            }
+          },
+          "mv-a": {
+            "device_id": "mv-a",
+            "state": "ready",
+            "binding_id": "bind-mv-1",
+            "observation": {
+              "device_id": "mv-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {},
+              "layouts": {}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "save_run_id_as": "run-1",
+          "pause_during": "session.refresh:matrix-a",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              },
+              {
+                "step_id": "step-3",
+                "command": {"kind": "set_layout", "output": "mv-a/out-1", "mode": "quad", "input": null},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1", "mv-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.cancel",
+          "run_id": "$run-1"
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled_after_step_1_readback",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "cancelled"},
+            {"step_id": "step-3", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_during_final_step_send_completes_all_steps_confirmed_with_cancel_requested_true",
+      "rule": "After a cancel, steps that have not begun are cancelled; the journal refuses to begin them, and that refusal is a cancel, not a failure. A begun send runs to its end.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "save_run_id_as": "run-1",
+          "pause_during": "session.send:matrix-b",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.cancel",
+          "run_id": "$run-1"
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_after_run_already_finished_preserves_confirmed_steps_with_no_extra_sends",
+      "rule": "Stop before the next step. A send that has begun is allowed to finish.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "save_run_id_as": "run-1",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.cancel",
+          "run_id": "$run-1"
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "locks_acquired_in_sorted_port_order_avoiding_reverse_step_order_deadlock",
+      "rule": "It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-b": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.send:matrix-b",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-b/out-1", "matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-2",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-b",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-2", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1", "exec-2"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "exec_1_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "exec_2_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 4,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-2", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "locks_sorted_by_portref_tuple_not_slash_joined_string_for_hyphenated_device_prefix",
+      "rule": "It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-a-2"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-0": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-1": "3000000000000000000000000000000000000000000000000000000000000002",
+            "scene-2": "3000000000000000000000000000000000000000000000000000000000000003"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          },
+          "matrix-a-2": {
+            "device_id": "matrix-a-2",
+            "state": "ready",
+            "binding_id": "bind-a2-1",
+            "observation": {
+              "device_id": "matrix-a-2",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a-2/out-1": "matrix-a-2/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-0",
+          "pause_during": "session.refresh:matrix-a",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-0"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-0",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-1",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-a-2/in-2", "destination": "matrix-a-2/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-a-2/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-2",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000003",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a-2/in-1", "destination": "matrix-a-2/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a-2/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-0", "exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "fences": [],
+        "send_count": 4,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-a-2",
+            "binding_id": "bind-a2-1",
+            "command": {"kind": "route", "source": "matrix-a-2/in-1", "destination": "matrix-a-2/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-a-2",
+            "binding_id": "bind-a2-1",
+            "command": {"kind": "route", "source": "matrix-a-2/in-2", "destination": "matrix-a-2/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap_disjoint_outputs_on_same_device_run_concurrently_without_waiting",
+      "rule": "Outputs the plan sets: one run at a time.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-1": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-2": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {
+                "matrix-a/out-1": "matrix-a/in-3",
+                "matrix-a/out-2": "matrix-a/in-3"
+              },
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.refresh:matrix-a:first",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-1",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-2",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-2"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "completion_order": ["idem-2", "idem-1"],
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap_two_shared_readers_on_same_transit_port_run_concurrently",
+      "rule": "Other outputs the resulting pictures depend on: many readers, no writer.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-1": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-2": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {
+                "matrix-b/out-1": "matrix-b/in-3",
+                "matrix-b/out-2": "matrix-b/in-3"
+              },
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.refresh:matrix-b:first",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-1",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-b/out-1"],
+            "shared": ["matrix-a/out-2"]
+          }
+        },
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-2",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-2"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-b/out-2"],
+            "shared": ["matrix-a/out-2"]
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "completion_order": ["idem-2", "idem-1"],
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-2"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap_exclusive_lock_held_until_entire_multi_step_receipt_is_finished",
+      "rule": "It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-1": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-2": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.send:matrix-b",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-1",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-2",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-2",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1", "exec-2"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "completion_order": ["idem-1", "idem-2"],
+        "fences": [],
+        "send_count": 3,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap_shared_reader_waits_until_exclusive_writer_receipt_finishes",
+      "rule": "It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "matrix-c"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-writer": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-reader": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-2": "matrix-a/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          },
+          "matrix-c": {
+            "device_id": "matrix-c",
+            "state": "ready",
+            "binding_id": "bind-c-1",
+            "observation": {
+              "device_id": "matrix-c",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-c/out-1": "matrix-c/in-3"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-writer",
+          "pause_during": "session.send:matrix-c",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-writer"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-writer",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-c/in-1", "destination": "matrix-c/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-2", "matrix-c/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-reader",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-reader"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-reader",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-b/out-1"],
+            "shared": ["matrix-a/out-2"]
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-writer", "exec-reader"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "completion_order": ["idem-writer", "idem-reader"],
+        "fences": [],
+        "send_count": 3,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-2"}
+          },
+          {
+            "device_id": "matrix-c",
+            "binding_id": "bind-c-1",
+            "command": {"kind": "route", "source": "matrix-c/in-1", "destination": "matrix-c/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap_exclusive_writer_waits_for_active_shared_reader_to_finish",
+      "rule": "Other outputs the resulting pictures depend on: many readers, no writer.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-reader": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-writer": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-2": "matrix-a/in-1"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-reader",
+          "pause_during": "session.refresh:matrix-b",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-reader"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-reader",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-b/out-1"],
+            "shared": ["matrix-a/out-2"]
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-writer",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-writer"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-writer",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-2"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-reader", "exec-writer"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "completion_order": ["idem-reader", "idem-writer"],
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-2"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "overlap_failed_first_run_releases_lock_without_fence_allowing_waiting_second_run",
+      "rule": "It takes all locks of a plan before the first step, in the order of the sorted ports, and holds them until the receipt is finished.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-1": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-2": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-3"},
+              "layouts": {}
+            },
+            "send_reports_sequence": ["refused", "acknowledged"],
+            "echo_sent_route_on_refresh": true
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.send:matrix-a:first",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-1",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-2",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-2",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1", "exec-2"]
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "exec_1_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "policy_rejected"}
+          ]
+        },
+        "exec_2_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-2", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "wait_step_bypasses_gate_ends_confirmed_without_outcome_and_unblocks_dependent",
+      "rule": "A Wait does not go to the gate. It ends confirmed without an outcome. A cancel ends a running wait at once as cancelled.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.600Z",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-wait-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": null,
+                "wait_ms": 250,
+                "after": ["step-1"]
+              },
+              {
+                "step_id": "step-3",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-2"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "receipt": {
+          "finished": true,
+          "cancel_requested": false,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "confirmed", "outcome": null},
+            {"step_id": "step-3", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_during_running_wait_ends_wait_at_once_as_cancelled",
+      "rule": "A Wait does not go to the gate. It ends confirmed without an outcome. A cancel ends a running wait at once as cancelled.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "save_run_id_as": "run-1",
+          "pause_during": "wait:step-2",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-wait-cancel"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": null,
+                "wait_ms": 5000,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.cancel",
+          "run_id": "$run-1"
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1"]
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled_during_wait",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "cancelled", "outcome": null}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "cancel_right_after_begin_attempt_before_gate_send_still_runs_begun_step_and_cancels_next",
+      "rule": "The state of a finished step follows STATE_OF_OUTCOME. A step that sends must begin before it can be confirmed or unknown. A begun step cannot be cancelled.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute_with_hook",
+          "on_after_begin_attempt_step_1": "executor.cancel",
+          "save_run_id_as": "run-1",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-after-begin"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "cancelled_after_begun_step_1",
+        "receipt": {
+          "run_id": "$run-1",
+          "finished": true,
+          "cancel_requested": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "cancelled"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "replan_under_locks_returns_same_plan_and_proceeds_to_send",
+      "rule": "Then, and before the first step begins, it has the scene planned again from a fresh read of the devices. If that is refused, or its request_digest, exclusive or shared differ from the accepted plan, nothing is sent: every step ends failed with the outcome of the refusal, or policy_rejected for a difference.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {"result": "same"},
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.400Z",
+            "refresh_routes": {"matrix-b/out-1": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-replan-same"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "applied",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"},
+            {"step_id": "step-2", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "fences": [],
+        "send_count": 2,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          },
+          {
+            "device_id": "matrix-b",
+            "binding_id": "bind-b-1",
+            "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "replan_under_locks_refused_marks_every_step_failed_with_refusal_outcome_and_sends_nothing",
+      "rule": "Then, and before the first step begins, it has the scene planned again from a fresh read of the devices. If that is refused, or its request_digest, exclusive or shared differ from the accepted plan, nothing is sent: every step ends failed with the outcome of the refusal, or policy_rejected for a difference.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {
+          "result": "refused",
+          "outcome": "authority_conflict"
+        },
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 4},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            }
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-replan-refused"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": []
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "authority_conflict",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "authority_conflict"},
+            {"step_id": "step-2", "state": "failed", "outcome": "authority_conflict"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "replan_under_locks_different_shared_ports_marks_every_step_failed_with_policy_rejected",
+      "rule": "Then, and before the first step begins, it has the scene planned again from a fresh read of the devices. If that is refused, or its request_digest, exclusive or shared differ from the accepted plan, nothing is sent: every step ends failed with the outcome of the refusal, or policy_rejected for a difference.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "replan": {
+          "result": "different",
+          "changed_fields": ["shared"],
+          "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+          "shared": ["matrix-c/out-1", "matrix-c/out-2"]
+        },
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b", "matrix-c"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-a": "3000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            }
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-1": "matrix-b/in-2"},
+              "layouts": {}
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.execute",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-replan-diff"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-a",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              },
+              {
+                "step_id": "step-2",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-1"},
+                "wait_ms": 0,
+                "after": ["step-1"]
+              }
+            ],
+            "exclusive": ["matrix-a/out-1", "matrix-b/out-1"],
+            "shared": ["matrix-c/out-1"]
+          }
+        }
+      ],
+      "expect": {
+        "outcome": "policy_rejected",
+        "receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "policy_rejected"},
+            {"step_id": "step-2", "state": "failed", "outcome": "policy_rejected"}
+          ]
+        },
+        "fences": [],
+        "send_count": 0,
+        "sends": []
+      }
+    },
+    {
+      "id": "two_scenes_safe_alone_but_exposing_private_source_together_second_refused_on_locked_replan",
+      "rule": "Two scenes that are each safe alone could otherwise show a private picture together.",
+      "given": {
+        "now": "2026-12-21T12:00:00Z",
+        "max_observation_age_seconds": 30,
+        "policy": {
+          "private_sources": ["source-priv/out-1"],
+          "capture_inputs": ["sink-capture/in-1"],
+          "protected_inputs": []
+        },
+        "replan": {
+          "idem-safe-1": {"result": "same"},
+          "idem-safe-2": {"result": "refused", "outcome": "policy_rejected"}
+        },
+        "current_state": {
+          "installation_id": "install-a",
+          "authority": {"mode": "standalone", "epoch": 3},
+          "principals": {
+            "principal-a": {
+              "installation_id": "install-a",
+              "principal_id": "principal-a",
+              "revoked": false,
+              "device_ids": ["matrix-a", "matrix-b"]
+            }
+          },
+          "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+          "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+          "scene_revisions": {
+            "scene-stage-private": "3000000000000000000000000000000000000000000000000000000000000001",
+            "scene-open-capture": "3000000000000000000000000000000000000000000000000000000000000002"
+          }
+        },
+        "sessions": {
+          "matrix-a": {
+            "device_id": "matrix-a",
+            "state": "ready",
+            "binding_id": "bind-a-1",
+            "observation": {
+              "device_id": "matrix-a",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-a/out-1": "matrix-a/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.200Z",
+            "refresh_routes": {"matrix-a/out-1": "matrix-a/in-1"}
+          },
+          "matrix-b": {
+            "device_id": "matrix-b",
+            "state": "ready",
+            "binding_id": "bind-b-1",
+            "observation": {
+              "device_id": "matrix-b",
+              "observed_at": "2026-12-21T11:59:55Z",
+              "routes": {"matrix-b/out-2": "matrix-b/in-2"},
+              "layouts": {}
+            },
+            "send_report": "acknowledged",
+            "refresh_observed_at": "2026-12-21T12:00:00.400Z",
+            "refresh_routes": {"matrix-b/out-2": "matrix-b/in-1"}
+          }
+        }
+      },
+      "do": [
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-1",
+          "pause_during": "session.send:matrix-a",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-safe-1"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-stage-private",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000001",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-a/out-1"],
+            "shared": []
+          }
+        },
+        {
+          "call": "executor.start_execute",
+          "handle": "exec-2",
+          "wait_until": "accepted_in_journal",
+          "key": {"installation_id": "install-a", "principal_id": "principal-a", "idempotency_key": "idem-safe-2"},
+          "plan": {
+            "installation_id": "install-a",
+            "scene_id": "scene-open-capture",
+            "scene_revision": "3000000000000000000000000000000000000000000000000000000000000002",
+            "dependency_revisions": [],
+            "topology_revision": "1000000000000000000000000000000000000000000000000000000000000001",
+            "policy_revision": "2000000000000000000000000000000000000000000000000000000000000001",
+            "authority_epoch": 3,
+            "principal_id": "principal-a",
+            "expires_at": "2026-12-21T12:05:00Z",
+            "steps": [
+              {
+                "step_id": "step-1",
+                "command": {"kind": "route", "source": "matrix-b/in-1", "destination": "matrix-b/out-2"},
+                "wait_ms": 0,
+                "after": []
+              }
+            ],
+            "exclusive": ["matrix-b/out-2"],
+            "shared": ["matrix-a/out-1"]
+          }
+        },
+        {
+          "call": "executor.resume_and_await",
+          "handles": ["exec-1", "exec-2"]
+        }
+      ],
+      "expect": {
+        "outcome": "policy_rejected",
+        "exec_1_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "confirmed", "outcome": "applied"}
+          ]
+        },
+        "exec_2_receipt": {
+          "finished": true,
+          "steps": [
+            {"step_id": "step-1", "state": "failed", "outcome": "policy_rejected"}
+          ]
+        },
+        "fences": [],
+        "send_count": 1,
+        "sends": [
+          {
+            "device_id": "matrix-a",
+            "binding_id": "bind-a-1",
+            "command": {"kind": "route", "source": "matrix-a/in-1", "destination": "matrix-a/out-1"}
+          }
+        ]
+      }
+    }
+  ]
+}

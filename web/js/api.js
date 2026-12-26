@@ -277,13 +277,21 @@ class MatrixAPI {
         }
     }
 
+    /**
+     * DELETE request.
+     * @param {string} path
+     * @param {Object} [options]
+     * @param {*} [options.body] - JSON body, for the few DELETE routes that take one
+     * @param {number} [options.timeout]
+     */
     async delete(path, options = {}) {
-        const { timeout } = options;
+        const { timeout, body } = options;
         try {
-            Logger.api('DELETE', path);
+            Logger.api('DELETE', path, body);
             const data = await this._request('DELETE', path, {
+                body,
                 timeout,
-                message: (response) => `HTTP ${response.status}: ${response.statusText}`,
+                message: (response, errorData) => errorData?.error || `HTTP ${response.status}`,
             });
             Logger.apiResponse(path, data);
             return data;
@@ -401,10 +409,6 @@ class MatrixAPI {
         return this.post(`/api/preset/${preset}/save`, routing ? { routing } : {});
     }
 
-    async renamePreset(preset, name) {
-        return this.post(`/api/device-settings/preset/${preset}/name`, { name });
-    }
-
     // ===== Scenes/Profiles =====
     // Note: "scenes" are now called "profiles" — use profiles API directly
     // Legacy scene wrappers removed; use listProfiles(), getProfile(), etc.
@@ -427,8 +431,9 @@ class MatrixAPI {
         return this.put(`/api/profile/${id}`, updates);
     }
 
-    async deleteProfile(id) {
-        return this.delete(`/api/profile/${id}`);
+    /** @param {{current_passcode: string}} [body] - needed for a protected profile */
+    async deleteProfile(id, body) {
+        return this.delete(`/api/profile/${id}`, { body });
     }
 
     async recallProfile(id, { passcode } = {}) {
@@ -785,8 +790,9 @@ class MatrixAPI {
         return this.put(`/api/v2/scenes/${id}`, data);
     }
 
-    async deleteScene(id) {
-        return this.delete(`/api/v2/scenes/${id}`);
+    /** @param {{current_passcode: string}} [body] - needed for a protected scene */
+    async deleteScene(id, body) {
+        return this.delete(`/api/v2/scenes/${id}`, { body });
     }
 
     async executeScene(id, { passcode } = {}) {
@@ -801,12 +807,18 @@ class MatrixAPI {
         return this.post(`/api/v2/scenes/${id}/validate`);
     }
 
+    /** Conflicts of an unsaved scene; the hub stores nothing. */
+    async validateSceneDraft({ steps, overrides }) {
+        return this.post('/api/v2/scenes/validate', { steps, overrides });
+    }
+
     async setOverride(sceneId, { profile_id, output_num, setting_key, disabled = true }) {
         return this.put(`/api/v2/scenes/${sceneId}/override`, { profile_id, output_num, setting_key, disabled });
     }
 
     async clearOverride(sceneId, { profile_id, output_num, setting_key }) {
-        return this.delete(`/api/v2/scenes/${sceneId}/override`, { profile_id, output_num, setting_key });
+        // The route reads the override to clear from the JSON body.
+        return this.delete(`/api/v2/scenes/${sceneId}/override`, { body: { profile_id, output_num, setting_key } });
     }
 
     async addStep(sceneId, step) {

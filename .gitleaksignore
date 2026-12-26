@@ -1,3 +1,48 @@
 # Known false positive: a documentation example with a <PIN> placeholder
 # (docs/DOCKER.md, since changed to prompt for the PIN instead).
 232391822a4d5a56d923f46f87fee7cb787f75d3:docs/DOCKER.md:curl-auth-user:77
+# Known false positives: an option name in code, an API document name and a task ID.
+21452f8b38507ea19355d7b928de9001b3765188:custom_components/hdmi_matrix/config_flow.py:generic-api-key:216
+473e766936d5f1ba91fd2f672212486c69860130:docs/agent-process/state/CAPACITY.jsonl:generic-api-key:15
+49e1ec4543851f99d7095d805615487a5133ae2e:docs/agent-process/phases/execution-pinning-20261101/PROGRAM_V2.md:generic-api-key:5
+82dd4c0f588b0feb9728a63f24da0cd82483328d:docs/agent-process/phases/execution-pinning-20261101/FINAL_PROGRAM.md:generic-api-key:5
+# Known false positives: checksums of repository files with names like password.py.
+# Each value was matched to the file it is the checksum of.
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:165
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:170
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:183
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:194
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:207
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:296
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:35
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:356
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:426
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:431
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:444
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:455
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:468
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/accepted-independent-review.json:generic-api-key:95
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:102
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:105
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:206
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:208
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:254
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:263
+92d463b0c2e9cf5825f47900f2ceb1ceb9fa8d41:docs/validation/runs/runtime-r8b/final-image-input-parity.json:generic-api-key:88
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:102
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:105
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:206
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:208
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:254
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:263
+9f7c32fa4612afe876ea4d5f9c28623cd7458fb4:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:88
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:102
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:105
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:206
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:208
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:254
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:263
+b69a012811c7db13ddb2b1cd9bd0f84199a6954d:docs/validation/runs/runtime/final-image-input-parity.json:generic-api-key:88
+f693b7848c5b973f0c207ae53b8b7dfffc8b5758:docs/production/remediation-20261104/recovery-execution/PRIV_C4_DELIVERY.json:generic-api-key:46
+# Known false positive: a made-up value in a test.
+f216dec54fca1f7453f68fe604e0050df59f964c:tests/test_security_v3_hardening_scenarios.py:generic-api-key:492

@@ -208,6 +208,8 @@ class CecMacroEditor {
         // Test macro button
         this.modal.querySelector('#test-macro-btn').addEventListener('click', () => this.testMacro());
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.modal.getAttribute('aria-hidden') === 'false') {
@@ -223,6 +225,7 @@ class CecMacroEditor {
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
         await this.loadMacros();
         this.showListView();
         if (macroId) await this.editMacro(macroId);
@@ -235,6 +238,7 @@ class CecMacroEditor {
         this.modal.setAttribute('aria-hidden', 'true');
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
+        this.focus?.leave();
         this.currentMacro = null;
         this.isEditing = false;
     }

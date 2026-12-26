@@ -263,22 +263,39 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Lists the commits of a PR to scan.
-      pull-requests: read
+    env:
+      # Not covered by Dependabot: update the version and checksum together.
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # gitleaks-action needs a licence key only for organisation-owned
-      # repositories; this is a personal (User) repository, so none is needed.
-      # The repo-root .gitleaks.toml is picked up automatically.
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITLEAKS_ENABLE_COMMENTS: 'false'
+      - name: Install gitleaks
+        run: |
+          archive="${RUNNER_TEMP}/gitleaks.tar.gz"
+          curl -fsSL --retry 3 -o "${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" gitleaks
+
+      # gitleaks-action reads only the first 30 commits of a PR, so later ones
+      # went unscanned. This scans every commit the checked-out ref contains,
+      # and what each merge commit adds to its parents (remerge).
+      # Verified false positives are listed in .gitleaksignore.
+      # gitleaks exits 0 when git fails, so an error or an empty scan fails here.
+      - name: Scan every commit
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/gitleaks.log"
+          "${RUNNER_TEMP}/gitleaks" git --redact --verbose --no-banner --no-color \
+            --config .gitleaks.toml --log-opts="--diff-merges=remerge HEAD" . 2>&1 | tee "${log}"
+          if grep -qE ' (ERR|FTL) ' "${log}" || ! grep -qE ' [1-9][0-9]* commits scanned' "${log}"; then
+            echo "::error::gitleaks did not scan the history"
+            exit 1
+          fi
 
   # The one image (D11), built once and started for real (WP-D2, V3 deployment):
   # tests/deploy runs it with the integrations off and with the Remote 3
@@ -444,14 +461,11 @@ jobs:
           out=$(bash tools/ui/container-setup.sh | tee /dev/stderr)
           echo "E2E_PYTHON=${out##*E2E_PYTHON=}" >> "$GITHUB_ENV"
 
-      # Report-only until the web/ code is cleaned up (Phase 5): both commands
-      # fail only on findings above the checked-in baselines.
-      - name: ESLint (non-blocking)
-        continue-on-error: true
+      # Blocking UI lint checks against the checked-in baselines.
+      - name: ESLint
         run: npm run lint:js
 
-      - name: Stylelint (non-blocking)
-        continue-on-error: true
+      - name: Stylelint
         run: npm run lint:css
 
       - name: Smoke + visual tests
@@ -511,6 +525,10 @@ jobs:
         run: |
           echo "::error::UI smoke/visual tests failed. Review the ui-review and playwright-report artifacts; approve intended changes with npm run visual:update."
           exit 1
+
+      # A hub of its own with three simulated matrices (tools/multi_matrix_stack.py).
+      - name: Multi-matrix screens
+        run: npx playwright test -c tests/e2e/multi-matrix/playwright.config.ts
 
   # Separate job so only this small script gets a write token.
   ui-comment:
@@ -606,8 +624,10 @@ jobs:
           out=$(bash tools/ui/container-setup.sh | tee /dev/stderr)
           echo "VALIDATE_PYTHON=${out##*E2E_PYTHON=}" >> "$GITHUB_ENV"
 
-      - name: Verify locked validation dependencies
-        run: '"$VALIDATE_PYTHON" -m pip check'
+      - name: Install the hub and verify locked validation dependencies
+        run: |
+          "$VALIDATE_PYTHON" -m pip install --no-deps --no-build-isolation -e .
+          "$VALIDATE_PYTHON" -m pip check
 
       - name: Run scenarios (simulator, api + browser + uc)
         run: >-

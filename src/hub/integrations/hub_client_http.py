@@ -7,10 +7,23 @@ import logging
 from copy import deepcopy
 from typing import Any
 from urllib.parse import quote
+from uuid import uuid4
 
 import aiohttp
 
-from .hub_client import EventPublisher, HubClient, HubEvent, HubSnapshot, apply_status, port_map
+from .hub_client import (
+    EventPublisher,
+    HubClient,
+    HubEvent,
+    HubSnapshot,
+    SharedSceneAnswerLostError,
+    SharedSceneRefusedError,
+    SharedSceneResult,
+    SharedScenes,
+    apply_status,
+    follow_shared_run,
+    port_map,
+)
 
 _LOG = logging.getLogger(__name__)
 
@@ -46,6 +59,8 @@ class HubClientHttp(EventPublisher, HubClient):
         self._ws_ready = False
         self._ws_task: asyncio.Task[None] | None = None
         self._snapshot_lock = asyncio.Lock()
+        #: Whether the hub has shared scenes; None until it was asked.
+        self._has_shared_scenes: bool | None = None
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self._closed:
@@ -172,10 +187,11 @@ class HubClientHttp(EventPublisher, HubClient):
             body["output"] = output_num
         return (await self._post("/api/switch", body)).get("success") is True
 
-    async def cycle_input(self, direction: str, output_num: int = 1) -> bool:
+    async def cycle_input(self, direction: str, output_num: int = 1, *, cycle: bool = True) -> bool:
         if direction not in {"next", "previous"}:
             raise ValueError("direction must be next or previous")
-        return (await self._post(f"/api/input/{direction}?output={output_num}")).get("success") is True
+        query = f"?output={output_num}" + ("&cycle=false" if not cycle else "")
+        return (await self._post(f"/api/input/{direction}{query}")).get("success") is True
 
     async def recall_preset(self, preset: int) -> bool:
         return (await self._post(f"/api/preset/{preset}")).get("success") is True
@@ -194,7 +210,7 @@ class HubClientHttp(EventPublisher, HubClient):
     async def run_action(self, kind: str, action_id: str, *, passcode: str | None = None) -> dict[str, Any]:
         paths = {
             "profile": "/api/profile/{}/recall",
-            "scene": "/api/scene/{}/recall",
+            "scene": "/api/v2/scenes/{}/execute",
             "shortcut": "/api/shortcuts/{}/execute",
             "macro": "/api/cec/macro/{}/execute",
         }
@@ -202,6 +218,52 @@ class HubClientHttp(EventPublisher, HubClient):
             raise ValueError(f"Unknown action kind: {kind}")
         return await self._post(
             paths[kind].format(quote(action_id, safe="")), {"passcode": passcode} if passcode is not None else None
+        )
+
+    async def shared_scenes(self) -> SharedScenes | None:
+        """The shared scenes and their matrices; None when the hub has none, now or in this version.
+
+        A hub without them is asked once, and again only after its live connection was lost.
+        """
+        prefix = "/api/multi-matrix"
+        if self._has_shared_scenes is None:
+            try:
+                self._has_shared_scenes = (await self._get(prefix)).get("running") is True
+            except HubClientError as error:
+                if error.status != 404:
+                    raise
+                self._has_shared_scenes = False  # an older hub has no such address
+        if not self._has_shared_scenes:
+            return None
+        try:
+            scenes, devices, setup = [
+                (await self._request("GET", prefix + path))["data"] for path in ("/scenes", "/devices", "/setup")
+            ]
+        except HubClientError as error:
+            if error.response.get("code") == "not_available":
+                self._has_shared_scenes = None
+            raise
+        return SharedScenes.read(scenes, devices, setup)
+
+    async def run_shared_scene(self, scene_id: str, *, limit: float, key: str | None = None) -> SharedSceneResult:
+        """Run a shared scene once and wait for its end. ``key`` is only for a caller that repeats its own request."""
+        body = {"idempotency_key": key or uuid4().hex}
+
+        async def ask(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+            try:
+                return (await self._request(method, "/api/multi-matrix" + path, body))["data"]
+            except HubClientError as error:
+                code = error.response.get("code")
+                if error.status < 400 or (error.status >= 500 and code not in ("not_available", "storage")):
+                    raise SharedSceneAnswerLostError(str(error)) from error
+                raise SharedSceneRefusedError(
+                    "unauthorized" if error.status in (401, 403) else code or f"http_{error.status}", str(error)
+                ) from error
+
+        return await follow_shared_run(
+            lambda: ask("POST", f"/scenes/{quote(scene_id, safe='')}/run", body),
+            lambda run_id: ask("GET", f"/runs/{run_id}"),
+            limit=limit, interval=1,
         )
 
     @property
@@ -228,6 +290,7 @@ class HubClientHttp(EventPublisher, HubClient):
                     session = await self._ensure_session()
                     async with session.ws_connect(self.ws_url, headers=self._headers, heartbeat=30) as ws:
                         self._ws = ws
+                        self._has_shared_scenes = None  # the hub may have restarted with another setting
                         old = deepcopy(self._snapshot)
                         state = await self.snapshot()  # Full catalog and state resync, every reconnect.
                         self._snapshot = old

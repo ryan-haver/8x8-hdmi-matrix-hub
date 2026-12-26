@@ -531,6 +531,22 @@ def test_hygiene_job_runs_the_guard_on_the_change(ci: dict) -> None:
     assert "github.event.before" in run["env"]["BASE_SHA"]
 
 
+def test_secret_scan_covers_every_commit_and_cannot_pass_unscanned(ci: dict) -> None:
+    job = ci["jobs"]["gitleaks"]
+    assert job["permissions"] == {"contents": "read"}
+    assert not job.get("continue-on-error")
+    checkout = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0, "the scan needs full history"
+    assert re.fullmatch(r"[0-9a-f]{64}", job["env"]["GITLEAKS_SHA256"])
+    install = next(s["run"] for s in job["steps"] if "curl" in s.get("run", ""))
+    assert install.index("sha256sum --check --strict") < install.index("tar -xzf")
+    scan = next(s["run"] for s in job["steps"] if "gitleaks\" git" in s.get("run", ""))
+    assert '--log-opts="--diff-merges=remerge HEAD"' in scan, "merge commits can hold secrets too"
+    # gitleaks exits 0 when git fails.
+    assert scan.startswith("set -o pipefail\n")
+    assert "(ERR|FTL)" in scan and "[1-9][0-9]* commits scanned" in scan
+
+
 def test_publish_needs_every_gate_and_never_runs_for_pull_requests(ci: dict) -> None:
     publish = ci["jobs"]["publish"]
     # Every other job gates the image, except the PR-only review comment (skipped on main/tags).

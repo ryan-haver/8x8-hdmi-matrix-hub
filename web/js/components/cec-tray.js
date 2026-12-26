@@ -742,7 +742,8 @@ class CECTray {
         
         // Handle escape key - close panel
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && this.isExpanded) {
+            // An editor opened from the tray closes first.
+            if (e.key === 'Escape' && this.isExpanded && !document.querySelector('.settings-modal-overlay.visible')) {
                 this.collapse();
             }
         });

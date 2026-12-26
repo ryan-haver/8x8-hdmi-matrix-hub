@@ -132,5 +132,73 @@ class FocusTrap {
     }
 }
 
+/**
+ * Keep Tab inside a modal that can have other dialogs above it.
+ * Unlike FocusTrap it never takes the focus away from such a dialog, and it
+ * leaves Escape to the modal. It works while the modal is not aria-hidden.
+ */
+class ModalFocus {
+    constructor(modal) {
+        this.modal = modal;
+        this.opener = null;
+        this.entering = null;  // what has the focus until the modal can take it
+        modal.tabIndex = -1;
+        modal.style.outline = 'none';
+        document.addEventListener('keydown', (event) => this.handleTab(event));
+    }
+
+    isOpen() {
+        return this.modal.getAttribute('aria-hidden') === 'false';
+    }
+
+    /** Whether the focus is in the modal, on its way there, or nowhere. */
+    hasFocus() {
+        const active = document.activeElement;
+        return active === document.body || active === this.entering || this.modal.contains(active);
+    }
+
+    handleTab(event) {
+        if (event.key !== 'Tab' || event.defaultPrevented || !this.isOpen() || !this.hasFocus()) return;
+        const items = new FocusTrap(this.modal).getFocusableElements().filter((item) => item !== this.modal);
+        if (!items.length) return;
+        const index = items.indexOf(document.activeElement);
+        if (index === -1 || index === (event.shiftKey ? 0 : items.length - 1)) {
+            event.preventDefault();
+            items[event.shiftKey ? items.length - 1 : 0].focus();
+        }
+    }
+
+    /** Call when the modal was opened: moves the focus from the page into it. */
+    enter() {
+        const before = document.activeElement;
+        if (!this.modal.contains(before)) this.opener = before;
+        this.entering = before;
+        // A visibility transition can still hide the dialog on a slow first
+        // frame. Retry briefly, but never take focus back from another dialog.
+        clearTimeout(this.timer);
+        let attempts = 20;
+        const focusWhenVisible = () => {
+            if (this.isOpen() && document.activeElement === before && !this.modal.contains(before)) {
+                this.modal.focus();
+                if (document.activeElement === before && --attempts > 0) {
+                    this.timer = setTimeout(focusWhenVisible, 50);
+                    return;
+                }
+            }
+            this.entering = null;
+        };
+        this.timer = setTimeout(focusWhenVisible, 50);
+    }
+
+    /** Call when the modal was closed: gives the focus back to what opened it. */
+    leave() {
+        if (this.opener && this.hasFocus()) this.opener.focus();
+        this.opener = null;
+        this.entering = null;
+        clearTimeout(this.timer);
+    }
+}
+
 // Export for use
 window.FocusTrap = FocusTrap;
+window.ModalFocus = ModalFocus;

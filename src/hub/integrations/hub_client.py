@@ -9,10 +9,10 @@ signals/cables/displays are absent, rather than reported as false.
 import asyncio
 import inspect
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 _LOG = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class HubEvent:
 class HubClient(Protocol):
     async def snapshot(self) -> HubSnapshot: ...
     async def switch(self, input_num: int, output_num: int | None = None) -> bool: ...
-    async def cycle_input(self, direction: str, output_num: int = 1) -> bool: ...
+    async def cycle_input(self, direction: str, output_num: int = 1, *, cycle: bool = True) -> bool: ...
     async def recall_preset(self, preset: int) -> bool: ...
     async def save_preset(self, preset: int) -> bool: ...
     async def power(self, on: bool) -> bool: ...
@@ -193,3 +193,130 @@ class EventPublisher:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self._tasks.clear()
+
+
+# ---------------------------------------------------------------- shared scenes
+#
+# Scenes that span several matrices (docs/api/MULTI_MATRIX_API_V1.md). They are kept apart
+# from the profiles, presets and scenes above, whose IDs may be the same.
+
+#: How often one start is sent, always with the same key, before the client gives up.
+START_ATTEMPTS = 3
+
+
+@dataclass(frozen=True)
+class SharedScenes:
+    """The shared scenes and the matrices they run on, as last read."""
+
+    #: ``{"id", "name"}``
+    scenes: list[dict[str, str]]
+    #: ``{"id", "name", "state", "problem"}``; ``state`` is that of the API, or ``unknown``.
+    matrices: list[dict[str, str | None]]
+
+    @classmethod
+    def read(cls, scenes: list[Any], devices: list[Any], setup: dict[str, Any]) -> "SharedScenes":
+        """From the data of ``GET /scenes``, ``/devices`` and ``/setup``."""
+        names = {device["device_id"]: device["name"] for device in setup["setup"]["devices"]}
+        return cls(
+            [{"id": item["scene"]["scene_id"], "name": item["scene"]["name"]} for item in scenes],
+            [{"id": item["device_id"], "name": names.get(item["device_id"], item["device_id"]),
+              "state": item["state"], "problem": item["problem"]} for item in devices],
+        )
+
+
+@dataclass(frozen=True)
+class SharedSceneResult:
+    """How a press ended. Only ``confirmed`` is done."""
+
+    #: ``refused``: nothing was sent. ``failed``: some steps were not done. ``unknown``: nobody can tell.
+    result: Literal["confirmed", "refused", "failed", "unknown"]
+    #: What happened and what to do next, for the user.
+    message: str
+    #: Why the hub refused it: the ``code`` of the API, or ``unauthorized``.
+    code: str | None = None
+    run_id: str | None = None
+    steps: list[dict[str, Any]] = field(default_factory=list)
+
+
+class SharedSceneRefusedError(Exception):
+    """The hub answered that it did not start the scene."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class SharedSceneAnswerLostError(Exception):
+    """No usable answer came. The hub may have done what was asked."""
+
+
+async def follow_shared_run(
+    start: Callable[[], Awaitable[dict[str, Any]]],
+    look: Callable[[str], Awaitable[dict[str, Any]]],
+    *,
+    limit: float,
+    interval: float,
+    attempts: int = START_ATTEMPTS,
+) -> SharedSceneResult:
+    """Start a run and wait at most ``limit`` seconds for its end.
+
+    ``start`` sends the same key every time, so it may be repeated after a lost answer.
+    ``attempts`` is how often. Each has the same part of the time.
+    """
+    loop = asyncio.get_running_loop()
+    end = loop.time() + limit
+    run: dict[str, Any] | None = None
+    lost = 0
+    while True:
+        try:
+            async with asyncio.timeout_at(min(end, loop.time() + limit / attempts)):
+                run = await (start() if run is None else look(run["run_id"]))
+        except SharedSceneRefusedError as refusal:
+            if run is None and not lost:
+                return _refused(refusal)
+            if run is None:  # the lost start may have worked, whatever the hub says to this one
+                return _unknown(f"The hub's first answer was lost, and then it said: {refusal}.")
+        except (TimeoutError, SharedSceneAnswerLostError):
+            lost += run is None
+        if run is not None and run["finished"]:
+            return _ended(run)
+        if run is None and (lost >= attempts or loop.time() + interval >= end):
+            return _unknown("The hub did not answer, so the scene may or may not have started.")
+        if run is not None and loop.time() + interval >= end:
+            return _unknown(f"The scene was not over after {limit:g} seconds and may still be running.", run)
+        await asyncio.sleep(interval)
+
+
+def _refused(refusal: SharedSceneRefusedError) -> SharedSceneResult:
+    advice = {
+        "not_found": "It was deleted; load the list of scenes again.",
+        "unauthorized": "Give this client an API key of the hub.",
+        "not_available": "Turn on multi-matrix control on the hub, or look into the hub's log.",
+        "storage": "Look into the hub's log.",
+    }.get(refusal.code, "Look at the scene on the hub's page for all matrices.")
+    return SharedSceneResult("refused", f"The hub did not start the scene: {refusal}. {advice}", refusal.code)
+
+
+def _unknown(what: str, run: dict[str, Any] | None = None) -> SharedSceneResult:
+    return SharedSceneResult(
+        "unknown", f"{what} Look at the hub's page for all matrices before you start it again.",
+        run_id=run["run_id"] if run else None, steps=run["steps"] if run else [],
+    )
+
+
+def _ended(run: dict[str, Any]) -> SharedSceneResult:
+    open_steps = [step for step in run["steps"] if step["state"] != "confirmed"]
+    if not open_steps:
+        return SharedSceneResult("confirmed", "Every step is confirmed.", run_id=run["run_id"], steps=run["steps"])
+    named = [
+        f"{step['step_id']} {step['state']}" + (f" ({why})" if (why := step["detail"] or step["outcome"]) else "")
+        for step in open_steps
+    ]
+    more = f" and {len(named) - 5} more" if len(named) > 5 else ""
+    text = f"{len(open_steps)} of {len(run['steps'])} steps are not confirmed: {', '.join(named[:5])}{more}."
+    if any(step["state"] not in ("failed", "skipped", "cancelled") for step in open_steps):
+        return _unknown(text, run)
+    return SharedSceneResult(
+        "failed", f"{text} What was done before stays. Correct the cause, then start the scene again.",
+        run_id=run["run_id"], steps=run["steps"],
+    )
