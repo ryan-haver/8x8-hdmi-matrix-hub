@@ -1,6 +1,68 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from './support';
 
+test('a startup retry recovers the requested section after a lost answer', async ({ page }) => {
+  await page.route('**/api/multi-matrix', (route) => route.abort(), { times: 1 });
+  await page.goto('/ui/multi-matrix#setup');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('#mm-problem')).toBeHidden();
+  await expect(page.getByRole('heading', { name: 'Cables', exact: true })).toBeVisible();
+  await expect(page.locator('#mm-tabs a[aria-current]')).toHaveText('Setup');
+});
+
+test('live cards drop stale state on failure and recover with edits made elsewhere', async ({ page, bench }) => {
+  let offline = false;
+  await page.route('**/api/multi-matrix/setup', (route) => offline ? route.abort() : route.continue());
+  await page.goto('/ui/multi-matrix');
+  const pc = page.locator('[data-device="bk-pc"]');
+  await expect(pc.getByRole('heading')).toHaveText('PC matrix');
+  offline = true;
+  await expect(page.getByText('Matrix status is unavailable.', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.mm-card')).toHaveCount(0);
+  const { revision, setup } = await bench.api('get', '/setup');
+  const device = setup.devices.find((d: { device_id: string }) => d.device_id === 'bk-pc');
+  device.name = 'Renamed desk';
+  device.ports.find((p: { port_id: string }) => p.port_id === 'out3').name = 'Projector';
+  await bench.api('put', '/setup', { revision, setup });
+  offline = false;
+  await expect(pc.getByRole('heading')).toHaveText('Renamed desk', { timeout: 15_000 });
+  await expect(pc.locator('[data-port="out3"] th')).toHaveText('Projector');
+  await expect(page.locator('#mm-problem')).toBeHidden();
+});
+
+test('polling releases completed timers and stops immediately on leaving', async ({ page }) => {
+  await page.goto('/ui/multi-matrix');
+  const counts = await page.evaluate(async () => {
+    const { pause, repeat } = (window as any).MultiMatrix;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const listeners = new Set();
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = (type, listener, options) => {
+      listeners.add(listener);
+      add(type, listener, options);
+    };
+    signal.removeEventListener = (type, listener, options) => {
+      listeners.delete(listener);
+      remove(type, listener, options);
+    };
+    let polls = 0;
+    let peak = 0;
+    await repeat(0, signal, async () => {
+      peak = Math.max(peak, listeners.size);
+      if (++polls === 25) controller.abort();
+    });
+    const next = new AbortController();
+    const pending = pause(60_000, next.signal);
+    next.abort();
+    await pending;
+    await pause(60_000, next.signal);
+    return { polls, peak, remaining: listeners.size };
+  });
+  expect(counts).toEqual({ polls: 25, peak: 0, remaining: 0 });
+});
+
 test('shows every matrix and what its outputs show', async ({ page }) => {
   await page.goto('/ui/multi-matrix');
   await expect(page.locator('.mm-card')).toHaveCount(3);
@@ -31,11 +93,16 @@ test('a blocked output is allowed again only after the matrix was switched off a
   await expect(warning.first()).toBeVisible({ timeout: 30_000 });
   await bench.faults('bk-pc', { hang_http: false });
   const blocked = await warning.count();
+  const allow = warning.first().getByRole('button', { name: 'Allow again' });
+  await allow.focus();
+  const before = await allow.elementHandle();
+  await page.waitForFunction((button) => !button.isConnected, before);
+  await expect(allow).toBeFocused();
   page.once('dialog', async (dialog) => {
     expect(dialog.message()).toContain('Looking at the picture is not enough');
     await dialog.accept('switched off and on');
   });
-  await warning.first().getByRole('button', { name: 'Allow again' }).click();
+  await page.keyboard.press('Enter');
   await expect(warning).toHaveCount(blocked - 1);
 });
 

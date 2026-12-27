@@ -3,7 +3,7 @@
  * questions to the user, and requests that must not be carried out twice.
  */
 const multiMatrixWords = (() => {
-    const { el } = MultiMatrix;
+    const { el, pause } = MultiMatrix;
 
     // ---------------------------------------------------------- reasons
 
@@ -114,11 +114,6 @@ const multiMatrixWords = (() => {
         notes.set(name, made);
         return made;
     }
-
-    const pause = (milliseconds, signal) => new Promise((resolve) => {
-        const timer = setTimeout(resolve, milliseconds);
-        signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
-    });
 
     /**
      * Send again when the answer got lost. `send` must carry the same key each time.

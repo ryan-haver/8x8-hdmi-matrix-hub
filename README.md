@@ -203,6 +203,10 @@ What that means for the user:
 
 ## 🚀 Quick start
 
+**Using several matrices?** Follow [First shared scene](docs/FIRST_SHARED_SCENE.md)
+to try three simulated matrices without hardware, then check storage, backups
+and protection rules before enabling the feature. Shared scenes are off by default.
+
 ### Docker (recommended)
 
 ```bash
@@ -260,6 +264,7 @@ aliases.
 | `API_PORT`      | `8080`                                        | REST API + web UI + kiosk                               |
 | `DATA_DIR`      | image: `/data`                                | Writable config path and default Remote config home; data may be separate |
 | `UC_ENABLED`    | `false`                                       | Add the Remote 3 adapter to the shared runtime |
+| `MULTI_MATRIX_ENABLED` | `false` | Enable All matrices, shared scenes, buttons and schedules |
 | `LOG_LEVEL`     | `INFO`                                        | Logging verbosity                                        |
 | `OREI_VERIFY_SSL` | `false`                                     | Verify the matrix's TLS certificate                      |
 

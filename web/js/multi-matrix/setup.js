@@ -112,7 +112,9 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
 
     function ask(question, stay, go) {
         return new Promise((resolve) => {
+            const close = () => dialog.close();
             const dialog = el('dialog', { class: 'mm-ask', 'aria-labelledby': 'mm-ask', onclose: () => {
+                page.signal.removeEventListener('abort', close);
                 dialog.remove();
                 resolve(dialog.returnValue === 'go');
             } },
@@ -121,7 +123,7 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
                         el('button', { class: 'btn btn-primary', value: 'stay' }, stay),
                         el('button', { class: 'btn btn-secondary', value: 'go' }, go))));
             document.body.append(dialog);
-            page.signal.addEventListener('abort', () => dialog.close(), { once: true });
+            page.signal.addEventListener('abort', close, { once: true });
             dialog.showModal();
         });
     }

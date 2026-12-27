@@ -4,8 +4,8 @@ MultiMatrix.section('devices', 'Matrices', async (view, page) => {
     const STATES = {
         ready: 'Connected', connecting: 'Connecting', offline: 'Not reachable', not_connected: 'No address saved',
     };
-    const { setup } = await multiMatrixApi.setup();
-    const devices = new Map(setup.devices.map((device) => [device.device_id, device]));
+    let latest = 0;
+    view.append(el('p', { role: 'status' }, 'Reading matrices…'));
     const portName = (device, portId) => device.ports.find((port) => port.port_id === portId)?.name ?? portId;
 
     async function release(device, fence) {
@@ -16,10 +16,10 @@ MultiMatrix.section('devices', 'Matrices', async (view, page) => {
         );
         if (!reason?.trim()) return;
         await multiMatrixApi.release(device.device_id, fence, reason.trim());
-        await refresh();
+        if (!page.signal.aborted) await refresh();
     }
 
-    function card(state) {
+    function card(state, devices) {
         const device = devices.get(state.device_id);
         if (!device) return null;
         const outputs = device.ports.filter((port) => port.direction === 'output');
@@ -41,17 +41,40 @@ MultiMatrix.section('devices', 'Matrices', async (view, page) => {
                                 'Blocked, because the result of the last command is unknown. ',
                                 el('button', {
                                     type: 'button', class: 'btn btn-sm btn-secondary',
-                                    onclick: () => release(device, fence).catch(MultiMatrix.showProblem),
+                                    'data-block': JSON.stringify([device.device_id, fence.port_id, fence.run_id, fence.step_id]),
+                                    onclick: () => release(device, fence).catch((error) => {
+                                        if (!page.signal.aborted) MultiMatrix.showProblem(error);
+                                    }),
                                 }, 'Allow again'))));
                 }))));
     }
 
     async function refresh() {
-        const states = await multiMatrixApi.devices();
-        if (page.signal.aborted) return;
-        view.replaceChildren(states.length
-            ? el('div', { class: 'mm-cards' }, states.map(card))
-            : el('p', {}, 'No matrix is set up yet. Add one under ', el('a', { href: '#setup' }, 'Setup'), '.'));
+        // A release may refresh while a slow poll is in flight. Discard the older reply.
+        const request = ++latest;
+        try {
+            const [{ setup }, states] = await Promise.all([multiMatrixApi.setup(), multiMatrixApi.devices()]);
+            if (page.signal.aborted || request !== latest) return;
+            const devices = new Map(setup.devices.map((device) => [device.device_id, device]));
+            if (states.some((state) => !devices.has(state.device_id))) {
+                throw new Error('The setup changed during the update.');
+            }
+            const focused = document.activeElement?.dataset.block;
+            const onSetup = view.querySelector('a[href="#setup"]:focus');
+            view.replaceChildren(states.length
+                ? el('div', { class: 'mm-cards' }, states.map((state) => card(state, devices)))
+                : el('p', {}, 'No matrix is set up yet. Add one under ', el('a', { href: '#setup' }, 'Setup'), '.'));
+            if (focused) {
+                const same = [...view.querySelectorAll('button[data-block]')].find((button) => button.dataset.block === focused);
+                same?.focus({ preventScroll: true });
+            } else if (onSetup) {
+                view.querySelector('a[href="#setup"]')?.focus({ preventScroll: true });
+            }
+        } catch (error) {
+            if (page.signal.aborted || request !== latest) return;
+            view.replaceChildren(el('p', { role: 'status' }, 'Matrix status is unavailable. Retrying in five seconds…'));
+            throw error;
+        }
     }
 
     MultiMatrix.repeat(5, page.signal, refresh);

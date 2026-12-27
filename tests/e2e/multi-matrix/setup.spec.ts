@@ -395,6 +395,11 @@ test('a lost answer is not called saved, and saving again settles it', async ({ 
 test('leaving with unsaved changes asks first', async ({ page, bench }) => {
   await open(page);
   await card(page, 'room-1').getByLabel('Name', { exact: true }).fill('Draft');
+  await page.getByRole('link', { name: 'Skip to main content' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#mm-view')).toBeFocused();
+  await expect(page).toHaveURL(/#setup$/);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('link', { name: 'Matrices' }).click();
   const question = page.getByRole('dialog');
   await expect(question).toContainText('You have unsaved changes.');

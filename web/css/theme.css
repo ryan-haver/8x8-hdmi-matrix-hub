@@ -1022,6 +1022,8 @@
 .confirm-dialog {
   position: fixed;
   inset: 0;
+  /* Initial focus is on the full viewport. Keep focus rings on the buttons. */
+  outline-offset: 2px;
   z-index: var(--z-modal-nested);
   display: flex;
   align-items: center;

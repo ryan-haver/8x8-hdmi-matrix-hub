@@ -266,11 +266,12 @@ const multiMatrixRuns = (() => {
                     if (signal.aborted) return;
                     try {
                         run.receipt = await multiMatrixApi.runState(run.receipt.run_id);
+                        if (signal.aborted) return;
                         MultiMatrix.showProblem(null);
                     } catch (error) {
+                        if (signal.aborted) return;
                         MultiMatrix.showProblem(new Error(`${explain(error, wiring)} The run may be going on. Trying again.`));
                     }
-                    if (signal.aborted) return;
                 }
                 finish(run);
             }

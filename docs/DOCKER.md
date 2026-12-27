@@ -13,6 +13,9 @@ recipe from installing to going back, with the published image.
 
 ## Quick start (Docker Compose)
 
+For shared scenes, start with [First shared scene](FIRST_SHARED_SCENE.md).
+It covers the simulator, the local build and the backup required before enabling the registry.
+
 ```bash
 git clone https://github.com/ryan-haver/8x8-hdmi-matrix-hub.git && cd 8x8-hdmi-matrix-hub
 mkdir -p data && sudo chown 1000:1000 data     # Linux: the container runs as UID 1000

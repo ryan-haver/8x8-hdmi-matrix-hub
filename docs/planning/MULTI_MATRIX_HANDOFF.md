@@ -1,7 +1,8 @@
 # Multi-matrix handoff
 
-Updated 2026-12-25. The reviewed baseline for this follow-up is `037f6897` on
-`wp-runtime-completion` (draft PR #38). See the verification history and pending work below.
+Updated 2026-12-26. The reviewed baseline for this follow-up is `7907ed89` on
+`wp-runtime-completion` (draft PR #38). For setup and recovery see
+[First shared scene](../FIRST_SHARED_SCENE.md).
 
 ## Where it stands
 
@@ -66,5 +67,9 @@ python tools/multi_matrix_stack.py                        # a demo with simulate
   The legacy connection remains separate. Back up the complete installation before upgrading.
 - Home Assistant can use shared scenes during a single-matrix outage. Enter activates the focused dialog button.
 - Executor tests cover cancellation at turn acquisition and two runs sharing a matrix during journal failure.
-- The implementation needs independent review at the exact candidate commit. The CI results above cover earlier work.
+- The runtime integration and subsequent CI fixes received independent Gemini Neon High review.
+  [CI 52015584395](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/52015584395)
+  passed at `7907ed89` with 199/199 routes, 1,107 general browser tests and 70 multi-matrix
+  tests. The scenario job needed a retry after a dependency download failed. Check the
+  exact head of PR #38 for later results.
 - The Companion and UHD/multiview adapters are outside the approved plan and need a new decision.

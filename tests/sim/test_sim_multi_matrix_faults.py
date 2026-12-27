@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import random
 import sqlite3
 import subprocess
 import sys
@@ -19,10 +20,11 @@ from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -726,6 +728,38 @@ def records(monkeypatch):
     made = Records(monkeypatch)
     yield made
     made.heal()
+
+
+async def test_stress_snapshot_waits_for_a_schedule_due_on_restart(rig, tmp_path, records, monkeypatch):
+    from tools.multi_matrix_stress import Stress
+
+    stress = Stress(random.Random(42), rig, tmp_path, records)
+    await stress.prepare()
+    now = datetime.now(UTC)
+    tomorrow = (now + timedelta(days=1)).astimezone(ZoneInfo("America/New_York"))
+    stress.offset = tomorrow.replace(hour=12, minute=0, second=1) - now
+    # Pause the first automatic check just before it claims the noon scene.
+    started, resume = asyncio.Event(), asyncio.Event()
+    tick = multi_matrix.TriggerScheduler.tick
+
+    async def paused(scheduler):
+        started.set()
+        await resume.wait()
+        return await tick(scheduler)
+
+    monkeypatch.setattr(multi_matrix.TriggerScheduler, "tick", paused)
+    async with stress.monitored_hub() as service:
+        await ready(service)
+        await until(started.is_set)
+        checking = asyncio.create_task(stress.compare(service, restarted=True))
+        await asyncio.sleep(0)  # let the comparison try to read the empty journal
+        resume.set()
+        await checking
+        assert rig.sent(DESK) == [(1, 2)]
+        assert len(stress.settled) == 1
+        await service._scheduler.tick()
+        await stress.compare(service, restarted=False)
+        assert rig.sent(DESK) == [(1, 2)]
 
 
 #: The journal call at which the disk breaks: the commands sent by then, and what the restart makes of the steps.

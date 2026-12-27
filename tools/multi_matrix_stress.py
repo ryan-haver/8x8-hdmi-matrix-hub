@@ -9,8 +9,8 @@ cancel scenes. After every round it compares what the matrices received with the
 broken promise with exit code 1, and prints the seed and the last events. The seed repeats every decision, but not
 the exact timing of the network and the disk, so a rare failure may need a few attempts.
 
-Two things are left out because they are known to break a promise: matrices that swap their addresses between two
-readings, and somebody else who switches on the way to the capture input. Both have a test in ``tests/sim``.
+Address swaps between readings have dedicated tests in ``tests/sim``. External switches on the way to the capture
+input are excluded here: the hub cannot control other writers.
 
 ``--hub`` is for the tests and for this program itself: a hub in a process of its own that runs one scene, so that
 it can be killed.
@@ -30,11 +30,12 @@ import threading
 import time
 import traceback
 from collections import Counter, deque
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
@@ -123,6 +124,7 @@ class Stress:
         self.settled: dict[str, dict[str, Any]] = {}
         self.released: set[tuple[str, str]] = set()
         self.seen: Counter[str] = Counter()
+        self._snapshot = asyncio.Lock()
 
     def note(self, what: str) -> None:
         self.events.append(f"{time.strftime('%H:%M:%S')} {what}")
@@ -236,19 +238,41 @@ class Stress:
         except (SceneRefusedError, SceneJournalError, OccurrenceStoreError, ConflictError, NotFoundError) as error:
             self.seen[type(error).__name__] += 1
 
-    async def round(self) -> None:
+    @asynccontextmanager
+    async def monitored_hub(self) -> AsyncIterator[Any]:
+        """Keep the background scheduler out of receipt comparisons, including its first tick on restart."""
+        from hub.runtime import multi_matrix
         from tests.sim import test_sim_multi_matrix_faults as rigging
 
+        snapshot = self._snapshot
+
+        class Scheduler(multi_matrix.TriggerScheduler):
+            watcher: asyncio.Task[Any] | None = None
+
+            async def serve(self) -> None:
+                self.watcher = asyncio.current_task()
+                await super().serve()
+
+            async def tick(self) -> Any:
+                if asyncio.current_task() is not self.watcher:  # explicit concurrent looks during a round
+                    return await super().tick()
+                async with snapshot:
+                    return await super().tick()
+
+        with patch.object(multi_matrix, "TriggerScheduler", Scheduler):
+            async with rigging.hub(self.folder, clock=self.clock) as service:
+                yield service
+
+    async def round(self) -> None:
         actions = [self.run_scene] * 6 + [self.press, self.look, self.change_clock, self.switch_by_hand,
                                           self.change_setup, self.break_disk] + [self.break_matrix] * 3
-        async with rigging.hub(self.folder, clock=self.clock) as service:
+        async with self.monitored_hub() as service:
             await self.compare(service, restarted=True)
             await asyncio.gather(*(self.attempt(self.chance.choice(actions), service, self.chance.uniform(0, 0.6))
                                    for _ in range(self.chance.randint(4, 16))))
             if self.chance.random() < 0.3:
                 self.note("the hub stops")
             else:
-                await self.settle(service)
                 await self.compare(service, restarted=False)
         await self.quiet()
         if self.chance.random() < 0.4:
@@ -256,10 +280,8 @@ class Stress:
 
     async def finish(self) -> None:
         """One more start, because the last round may have ended with a stop or a kill that nobody has looked at."""
-        from tests.sim import test_sim_multi_matrix_faults as rigging
-
         self.records.heal()
-        async with rigging.hub(self.folder, clock=self.clock) as service:
+        async with self.monitored_hub() as service:
             await self.compare(service, restarted=True)
         await self.quiet()
 
@@ -293,6 +315,13 @@ class Stress:
         await self.quiet()
 
     async def compare(self, service: Any, *, restarted: bool) -> None:
+        # A tick can add a run after SELECT and send its switch while we await an older receipt.
+        # Drain claims already in flight and prevent new ones until the last fence check is over.
+        async with self._snapshot:
+            await self.settle(service)
+            await self._compare_settled(service, restarted=restarted)
+
+    async def _compare_settled(self, service: Any, *, restarted: bool) -> None:
         """All receipts of the journal against all commands. Then some blocks are released.
 
         That is allowed here because ``quiet`` made sure that no command can arrive any more.

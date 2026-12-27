@@ -1,5 +1,21 @@
 # Agent allocation and execution ledger
 
+## MVP browser readiness — 2026-12-26
+
+Gemini Neon High approved `7907ed89` over `11ab2882` (task `task_bf05681f6abd`,
+dispatch `ctx_f829b14339a9`, normal capacity). [CI 52015584395](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/52015584395)
+passed all 14 executed checks after a retry of the scenario job following a
+dependency download failure. The reviewer identified initial focus as a
+separate gap in the dialog itself.
+
+Codex continues as sole writer from `7907ed894e79e5bfde6f5f2cc559c8e07c271c5e`
+under Run `run_37205f6095b3`, parent `task_8af84c5e8373`. Scope covers dialog
+focus, live dashboard recovery, polling cleanup, browser regression tests,
+operator instructions and a consistent simulator receipt check when a
+schedule comes due on restart. Verify on simulators, retain the existing visual
+references and require independent review of the exact commit before push.
+Hardware, soak, field use, merge and release remain separate.
+
 ## Confirmation dialog keyboard check — 2026-12-26
 
 Gemini Neon High approved `11ab2882` over `0bb07a09` (task `task_8e61bbd185f0`,

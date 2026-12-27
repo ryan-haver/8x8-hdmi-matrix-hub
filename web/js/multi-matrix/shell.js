@@ -29,6 +29,20 @@ const MultiMatrix = (() => {
         box.hidden = !error;
     }
 
+    /** Release the listener as soon as each wait ends, even on a screen left open for days. */
+    function pause(milliseconds, signal) {
+        if (signal.aborted) return Promise.resolve();
+        return new Promise((resolve) => {
+            const finish = () => {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', finish);
+                resolve();
+            };
+            const timer = setTimeout(finish, milliseconds);
+            signal.addEventListener('abort', finish, { once: true });
+        });
+    }
+
     /** Run `work` now and every `seconds` until the user leaves the section. Never twice at a time. */
     async function repeat(seconds, signal, work) {
         while (!signal.aborted) {
@@ -38,10 +52,7 @@ const MultiMatrix = (() => {
             } catch (error) {
                 if (!signal.aborted) showProblem(error);
             }
-            await new Promise((resolve) => {
-                const timer = setTimeout(resolve, seconds * 1000);
-                signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
-            });
+            await pause(seconds * 1000, signal);
         }
     }
 
@@ -79,8 +90,12 @@ const MultiMatrix = (() => {
     async function start() {
         // theme-drawer.js applies the user's colours, but this page has no button for its drawer.
         for (const part of document.querySelectorAll('.theme-drawer, .theme-drawer-backdrop')) part.remove();
+        const view = document.getElementById('mm-view');
+        view.replaceChildren(el('p', { role: 'status' }, 'Connecting to the hub…'));
+        showProblem(null);
         try {
             const state = await multiMatrixApi.state();
+            view.replaceChildren();
             if (!state.running) {
                 showProblem(new Error(state.enabled
                     ? 'Control of several matrices did not start. The log of the hub says why.'
@@ -90,8 +105,14 @@ const MultiMatrix = (() => {
             MultiMatrix.models = state.models;
         } catch (error) {
             showProblem(error);
+            view.replaceChildren(el('button', { type: 'button', class: 'btn btn-secondary', onclick: start }, 'Try again'));
             return;
         }
+        // The fragment chooses the section. Skipping navigation must leave the draft open.
+        document.querySelector('a[href="#mm-view"]').addEventListener('click', (event) => {
+            event.preventDefault();
+            view.focus();
+        });
         document.getElementById('mm-tabs').replaceChildren(
             ...[...sections].map(([name, { title }]) => el('li', {}, el('a', { href: `#${name}` }, title))),
         );
@@ -102,6 +123,7 @@ const MultiMatrix = (() => {
     return {
         models: {},
         el,
+        pause,
         repeat,
         showProblem,
         start,

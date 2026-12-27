@@ -45,6 +45,31 @@ async function mainTab(page: Page, name: 'matrix' | 'dashboard' | 'inputs' | 'ou
 }
 
 test.describe('WP-E1 UI flows', () => {
+  test('a confirmation starts neutral, keeps Tab inside and returns focus on Escape', async ({ page }) => {
+    await openUi(page);
+    const opener = page.locator('#menu-toggle');
+    await opener.focus();
+    await expect(opener).toBeFocused();
+    const answer = page.evaluate(() => {
+      const dialog = (window as unknown as { ConfirmDialog: { confirm(options: object): Promise<boolean> } }).ConfirmDialog;
+      return dialog.confirm({ title: 'Delete?', message: 'This cannot be undone.', variant: 'danger' });
+    });
+    const dialog = page.getByRole('alertdialog', { name: 'Delete?' });
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('button', { name: 'Confirm' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    expect(await answer).toBe(false);
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+
   test('Enter activates only the focused confirmation dialog button', async ({ page }) => {
     await openUi(page);
     for (const button of ['cancel', 'confirm']) {
@@ -1390,6 +1415,12 @@ test.describe('WP-E1 UI flows', () => {
     expect(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.confirm-dialog')!).zIndex))).toBe(550);
     expect(await isTopmost('.confirm-dialog__content')).toBe(true);
     await page.locator('.confirm-dialog__cancel').click();
+    await page.locator('#hardware-reboot-btn').click();
+    await expect(page.locator('.confirm-dialog--visible')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.confirm-dialog')).toHaveCount(0);
+    await expect(page.locator('#hardware-drawer.open')).toBeVisible();
+    await expect(page.locator('#hardware-reboot-btn')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('#hardware-drawer.open')).toHaveCount(0);
     await expect(page.locator('#side-nav-drawer.open')).toBeVisible();

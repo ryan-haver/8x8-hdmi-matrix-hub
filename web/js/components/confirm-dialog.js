@@ -70,7 +70,7 @@ class ConfirmDialog {
         const variant = this.getVariantClasses();
         
         return `
-            <div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+            <div class="confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" tabindex="-1">
                 <div class="confirm-dialog__backdrop"></div>
                 <div class="confirm-dialog__content glass-heavy">
                     <div class="confirm-dialog__header">
@@ -99,11 +99,23 @@ class ConfirmDialog {
             const wrapper = document.createElement('div');
             wrapper.innerHTML = this.render();
             this.element = wrapper.firstElementChild;
+            this.opener = document.activeElement;
             document.body.appendChild(this.element);
             
-            // Animate in
-            requestAnimationFrame(() => {
-                this.element.classList.add('confirm-dialog--visible');
+            // Start on the dialog so Enter cannot select an action accidentally.
+            // Visibility can still be hidden on the first frame.
+            const dialog = this.element;
+            let attempts = 12;
+            const focusDialog = () => {
+                if (!this.isTop() || (document.activeElement !== this.opener && document.activeElement !== document.body)) return;
+                dialog.focus({ preventScroll: true });
+                if (document.activeElement !== dialog && --attempts > 0) {
+                    this.frame = requestAnimationFrame(focusDialog);
+                }
+            };
+            this.frame = requestAnimationFrame(() => {
+                dialog.classList.add('confirm-dialog--visible');
+                focusDialog();
             });
             
             // Setup event listeners
@@ -116,19 +128,34 @@ class ConfirmDialog {
             backdrop.addEventListener('click', () => this.handleCancel());
             
             // Keyboard support
-            document.addEventListener('keydown', this.handleKeydown);
-            
-            // Focus confirm button
-            confirmBtn.focus();
+            document.addEventListener('keydown', this.handleKeydown, true);
         });
+    }
+
+    isTop() {
+        const open = document.querySelectorAll('.confirm-dialog:not(.confirm-dialog--closing)');
+        return this.element?.isConnected && open[open.length - 1] === this.element;
     }
 
     /**
      * Handle keydown events
      */
     handleKeydown = (e) => {
+        if (!this.isTop()) return;
+        // Keep shortcuts and Escape from reaching the drawer behind the dialog.
+        e.stopImmediatePropagation();
         if (e.key === 'Escape') {
+            e.preventDefault();
             this.handleCancel();
+        } else if (e.key === 'Tab') {
+            e.preventDefault();
+            const cancel = this.element.querySelector('.confirm-dialog__cancel');
+            const confirm = this.element.querySelector('.confirm-dialog__confirm');
+            const active = document.activeElement;
+            if (active === cancel || (active !== confirm && e.shiftKey)) confirm.focus();
+            else cancel.focus();
+        } else if (!this.element.contains(e.target) && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
         }
     };
 
@@ -136,6 +163,7 @@ class ConfirmDialog {
      * Handle confirm action
      */
     handleConfirm() {
+        if (!this.isTop()) return;
         this.close();
         this.onConfirm();
         if (this.resolvePromise) {
@@ -147,6 +175,7 @@ class ConfirmDialog {
      * Handle cancel action
      */
     handleCancel() {
+        if (!this.isTop()) return;
         this.close();
         this.onCancel();
         if (this.resolvePromise) {
@@ -160,10 +189,13 @@ class ConfirmDialog {
     close() {
         if (!this.element) return;
         
-        document.removeEventListener('keydown', this.handleKeydown);
+        cancelAnimationFrame(this.frame);
+        document.removeEventListener('keydown', this.handleKeydown, true);
+        const restore = this.element.contains(document.activeElement);
         
         this.element.classList.remove('confirm-dialog--visible');
         this.element.classList.add('confirm-dialog--closing');
+        if (restore && this.opener?.isConnected) this.opener.focus({ preventScroll: true });
         
         setTimeout(() => {
             this.element?.remove();
