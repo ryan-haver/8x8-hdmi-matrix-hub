@@ -62,8 +62,11 @@
     "agent_storage_disposition": "Finished payloads close disposable with supported tool7-day quarantine; compliant, no raw purge/global sweep"
   },
   "planning": {
-    "debate_minimum_distinct_families": 3,
-    "debate_rounds": 3,
+    "debate_minimum_distinct_families": 0,
+    "debate_rounds": 0,
+    "direct_development": true,
+    "native_background_agents": true,
+    "coordinator_required": false,
     "capacity_limited_debate_status": "provisional",
     "missing_provider_does_not_stop_unrelated_ready_work": true,
     "reassess_models_every_phase_and_wave": true,
@@ -97,7 +100,8 @@
         "evidence": "SW-API-READ-02 corrected report; not core protocol reviewer qualification."
       }
     ],
-    "independent_review_requires_different_family": true,
+    "independent_review_requires_different_family": false,
+    "independent_background_review_before_every_commit": true,
     "qualification_history_imported_from_source_repo": false,
     "unavailable_routes": [
       {
@@ -124,7 +128,7 @@
     ],
     "below_30_percent_is": "task_routing_signal_requires_suitable_verified_fallback_with_own_checked_headroom_under_stricter_local_policy",
     "unknown_quota_policy": "unknown_is_not_headroom; hold_only_affected_creation_or_dispatch_without_verified_fallback; reroute_independent_ready_work",
-    "review_and_correction_reserve_policy": "Record task-sized demand and reserve qualified different-family review plus material-correction/re-review capacity before dispatch. No unsupported numeric token/cost forecast.",
+    "review_and_correction_reserve_policy": "Reserve independent pre-commit review and correction capacity. Same-family reviewers are allowed. No unsupported numeric token/cost forecast.",
     "other_host_commitments": "unknown",
     "persistent_monitor_status": "not_implemented_by_this_kit"
   },

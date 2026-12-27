@@ -1,5 +1,27 @@
 # Repository instructions for agents
 
+## Owner direction for direct development, 2026-12-27
+
+This section supersedes conflicting staffing, planning and review rules in
+this repository, including older protocol documents and configuration. It
+applies prospectively. Keep original attribution for historical work.
+
+- Take development requests directly. No coordinator relay, external worker
+  service, three-provider planning panel or separate staffing approval is
+  required. Write the plan, then keep implementing and verifying it.
+- Native background agents are authorized. Select a suitable available model
+  and reasoning effort for each task. Same-family review is allowed. Keep one
+  writer in the integration checkout. Give other authors isolated work and
+  keep reviewers read-only. Retain the existing concurrency ceiling.
+- Make regular scoped commits. **Before every commit**, spawn a fresh,
+  independent background reviewer who authored none of that change. Review
+  the exact staged tree against its base. Record the verdict, address blockers
+  and recheck changed content before committing the reviewed tree. Verify
+  the resulting commit tree. Do not skip hooks or silently self-approve.
+- Existing safety, privacy, storage, spending, testing and publication limits
+  still apply. External Orca procedures below apply when using Orca workers.
+  They do not require launching one for native background work.
+
 Read the [standing orchestration protocol](docs/ORCHESTRATION_PROTOCOL.md) and
 maintain the [agent allocation ledger](docs/production/AGENT_ALLOCATION.md).
 Technical scope and release acceptance remain in the
@@ -28,16 +50,14 @@ Technical scope and release acceptance remain in the
 - Capacity is a routing constraint, not a project-wide stop. Per the owner's
   2026-10-20 direction, redistribute ready work across available, task-qualified
   providers and continue independent packages when one route is constrained.
-  Preserve cross-family review, honest quota observations and the concurrency
+  Preserve independent review, honest quota observations and the concurrency
   ceiling; never wait for a preferred provider while a suitable route is ready.
-- Use real Orca `orchestration worker-start` sessions in dedicated worktrees.
+- For external workers use Orca `orchestration worker-start` in dedicated worktrees.
   Record Task/Dispatch authority, exact base, exclusive paths and acceptance.
   Keep shared APIs/contracts, root manifests, lockfiles and integration under
   coordinator ownership. Never silently substitute models or duplicate writers.
-- Every new implementation package, including tests, fixtures and tooling,
-  needs qualified independent review from a **different underlying model family**
-  at the exact commit. Sol/Astra/Luna are one family. Historical reviews keep
-  their original attribution; they do not establish this new review requirement.
+- Every change, including tests, fixtures, tooling and instructions, needs
+  independent pre-commit review under the owner direction above.
 - Audit boundaries, verify acceptance, review, integrate sequentially and run
   the applicable combined pipeline. For REST changes update
   `docs/validation/features.yaml`, `tests/sim/test_sim_rest_reads.py` and run
@@ -100,10 +120,8 @@ configured current handoff and latest baseline before taking over coordination.
 - Reuse this repo's existing Orca Run; load installed version-matched Orca skills,
   inspect live Git/binding, every worker-list page and inbox before dispatch.
   Never import another repo's Run, protected resources or qualification state.
-- Prepare program direction and each phase with three genuine model providers
-  across three rounds: independent assessment, peer challenge, then explicit
-  decisions on one hashed final plan and staffing allocation. Incomplete provider
-  coverage remains provisional; keep unrelated technically ready work moving.
+- Record program direction, phase order, risks, acceptance and recovery
+  in the plan. Use background specialists for additional checks as needed.
 - Reevaluate task/model/worktree matches every phase and before each wave.
   Record exact selections/supported effort, evidence, alternatives, independent
   reviewer, capacity/demand and accepted fallback author/reviewer combinations.
@@ -115,11 +133,11 @@ configured current handoff and latest baseline before taking over coordination.
 - Handovers preserve source, dirty files, findings and actual authorship. Prove
   prior-writer settlement/recovery before replacement; never duplicate an active
   or uncertain writer. Apply existing material-change/fallback review rules.
-- Use genuine Orca-supervised workers in isolated worktrees, at most three plus
-  coordinator, no nesting. Pin bases, dependencies, exclusive paths and acceptance.
-  Coordinator alone owns shared contracts/APIs, root manifests/locks and integration.
-- Every new implementation, test or tooling deliverable needs qualified
-  independent different-family review. Authors fix; reviewers report. No self-
+- Use at most three background agents plus the lead, no nesting. Pin bases,
+  dependencies, exclusive paths and acceptance. The lead owns shared
+  contracts/APIs, root manifests/locks and integration.
+- Every new deliverable needs independent pre-commit review.
+  Authors fix and reviewers report. No self-
   review, authorship relabeling or automatic failed-qualification retries.
 - Integrate accepted packages sequentially and verify combined behavior. Release
   settled workers immediately; preserve artifacts/transcripts/verified bundles,

@@ -1,5 +1,11 @@
 # Phase and wave coordination protocol
 
+For this repository the [owner direction of 2026-12-27](../../AGENTS.md)
+overrides earlier staffing and review requirements below. Direct development
+can use native background agents without a coordinator or provider panel.
+Before each commit a fresh non-author reviews the proposed tree. Same-family
+reviewers are allowed.
+
 Version 1.0.0. Apply with the receiving repository's `REPO_CONFIG.json`, current
 user instructions and live state. Preserve stricter compatible target controls;
 record conflicts for resolution before affected actions. This kit formalizes an

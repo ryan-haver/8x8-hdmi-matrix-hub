@@ -1,5 +1,22 @@
 # Agent allocation and execution ledger
 
+## Windows HDMI client preparation — 2026-12-27
+
+Gemini Neon High approved `82d50efc` over `7907ed89` in task
+`task_e5ad558931b3`, dispatch `ctx_d799b4a4f12a`. All 14 executed checks in
+[CI 52052502750](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/52052502750)
+passed. The integration ref matches that head.
+
+Codex remains the sole writer under Run `run_37205f6095b3`, parent
+`task_8af84c5e8373`. The owner requested Windows 10/11 desktop participation,
+source selection, scene preapproval and invitations. See the
+[program input](../planning/WINDOWS_HDMI_CLIENT.md). The owner authorized
+direct execution, native background agents and independent same-family
+pre-commit reviews. No panel consensus is claimed. The lead integrates the
+hub and desktop packages. Isolate display configuration and presentation
+work from each other. No live display changes, install, deployment or release.
+Review the staged tree before each commit and verify its identity afterward.
+
 ## MVP browser readiness — 2026-12-26
 
 Gemini Neon High approved `7907ed89` over `11ab2882` (task `task_bf05681f6abd`,

@@ -1,5 +1,10 @@
 # Standing Orca coordination and staffing protocol
 
+**Owner update, 2026-12-27.** The [direct development rules](../AGENTS.md)
+supersede conflicting requirements below. Native background agents may work
+without an external coordinator or provider panel. A fresh non-author reviews
+the staged tree before every commit. Same-family reviewers are allowed.
+
 ## Authority and scope
 
 This is the operating protocol for autonomous coordination of **authorized**
