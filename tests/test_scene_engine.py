@@ -186,8 +186,8 @@ async def test_scenes_of_both_matrices_run_together_and_a_repeated_press_sends_n
     assert len(bench.sent) == 2
 
 
-@pytest.mark.parametrize(("age", "shown", "runs"), [(8, "in2", True), (8, "in1", False), (12, "in2", False)])
-async def test_a_busy_matrix_beside_the_scene_counts_with_its_last_reading_if_that_is_recent(tmp_path, age, shown, runs):
+@pytest.mark.parametrize(("age", "shown", "planned"), [(8, "in2", True), (8, "in1", False), (12, "in2", False)])
+async def test_a_recent_cached_read_can_plan_but_never_authorize_capture(tmp_path, age, shown, planned):
     """The capture input gets its picture through the console matrix, where input 1 is private."""
     bench = Bench(tmp_path, PRIVATE)
     bench.save("stream", route("bk-pc/in2", "bk-pc/out1"))  # names both matrices and switches one
@@ -199,12 +199,39 @@ async def test_a_busy_matrix_beside_the_scene_counts_with_its_last_reading_if_th
     console.reading = "hangs"
     hub = await bench.start()
     async with asyncio.timeout(5):
-        if runs:
-            assert outcomes(await hub.run("stream", press("1"))) == ["applied"]
+        if planned:
+            assert outcomes(await hub.run("stream", press("1"))) == ["policy_rejected"]
         else:
             with pytest.raises(SceneRefusedError):
                 await hub.run("stream", press("1"))
-    assert len(bench.sent) == runs and console.reads == 2, "one waiting reading is enough for all scenes"
+    assert not bench.sent and console.reads == 2, "one waiting reading is enough for all scenes"
+
+
+@pytest.mark.parametrize("change", ["protected", "stale", "missing", "replaced"])
+async def test_watched_path_must_still_be_safe_when_the_session_grants_the_send(tmp_path, monkeypatch, change):
+    bench = Bench(tmp_path, Policy(protected_inputs=frozenset({port("monitor/in")})))
+    pc, console = bench.matrices["bk-pc"], bench.matrices["bk-console"]
+    pc.routes[port("bk-pc/out2")] = port("bk-pc/in1")
+    bench.save("play", route("bk-console/in1", "bk-console/out1"))
+    hub = await bench.start()
+    send = console.send
+
+    async def while_waiting(command, permit):
+        if change == "stale":
+            bench.time += timedelta(seconds=11)
+        elif change == "replaced":
+            bench.matrices["bk-pc"] = Matrix(bench, "bk-pc")
+        else:
+            if change == "missing":
+                del pc.routes[port("bk-pc/out2")]
+            else:
+                pc.routes[port("bk-pc/out2")] = port("bk-pc/in2")
+            await pc.refresh()
+        return await send(command, permit)
+
+    monkeypatch.setattr(console, "send", while_waiting)
+    assert outcomes(await hub.run("play", press("1"))) == ["policy_rejected"]
+    assert not bench.sent and not await hub.fenced_outputs()
 
 
 async def test_a_picture_comes_through_both_matrices_in_one_scene(tmp_path):

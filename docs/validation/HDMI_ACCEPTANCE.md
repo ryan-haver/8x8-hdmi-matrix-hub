@@ -96,6 +96,7 @@ isolation nor correct routing.
 | Consent | Test requester-only control, decline, valid 24-hour preapproval, expired approval, revoked access, changed wiring and scene, changed local display and stale responses. No switch until every sender is ready. |
 | Content | Test extended desktop, mirror and one chosen window. Use a conspicuous unrelated test background and unrelated test audio. Avoid sensitive content. An independent guard must survive app failure. Check resize, minimization, overlays, lock, suspend, window closure and presenter termination. |
 | Isolation | Test unintended fan-out, a newly enabled audio extractor, missing output, stale observation, protected sink and wrong device binding with simulators first. Each case must block activation or stop the session. Never create unsafe live paths to demonstrate a failure. |
+| Changes during a wait | Simulator only. Move an upstream selector to a private source during a pause. The following capture switch must be refused with no send. Repeat with unchanged selectors and confirm the intended test route. |
 | Recovery | Test lost network, stopped client, hub restart, unknown delivery and early off acknowledgment. Require physical disconnection before recovery clearance. Inspect the held participants, fences and readback. Never replay an uncertain send. |
 
 Abort on any unintended frame or audio, local layout change, unverified

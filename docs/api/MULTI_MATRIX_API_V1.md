@@ -5,7 +5,8 @@ Remote, Home Assistant, Flic and the MCP server use. How a scene is planned and 
 [MULTI_MATRIX_SCENE_ENGINE_V1.md](MULTI_MATRIX_SCENE_ENGINE_V1.md).
 
 It is off by default. `MULTI_MATRIX_ENABLED=true` turns it on. The existing single-matrix
-API does not change either way.
+API remains available in mixed mode. Paired PCs require the exclusive
+controller described in the [Windows guide](../../desktop/windows/README.md).
 
 ## Before you use it with real matrices
 
@@ -14,8 +15,10 @@ API does not change either way.
   input. Do not rely on the rules while something else controls the same matrix.
 - **A capture card in a PC is a separate device** from the PC's own outputs. Otherwise the
   hub reads the PC as a splitter that passes the captured picture on.
-- **Somebody at a front panel can get past the rules.** The hub reads the matrices before a
-  scene, not again during its pauses.
+- **Keep private sources physically isolated from capture equipment.** Before each
+  switch on a protected or private recording path the hub refreshes the affected
+  selectors, including after a pause. A stale or incomplete path blocks the switch.
+  A front panel or another controller can still switch between a read and a write.
 - **No live updates yet.** A client reads the state again when it needs it: every second
   while a run goes on, every five seconds otherwise.
 

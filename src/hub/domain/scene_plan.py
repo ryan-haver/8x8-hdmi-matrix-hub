@@ -482,6 +482,41 @@ def _observed_state(wiring: _Wiring, observations: Iterable[DeviceObservation]) 
     return state
 
 
+class PictureGuard:
+    """Recheck one command against all cable paths to the sinks it could affect."""
+
+    def __init__(self, topology: Topology, policy: Policy, command: Command) -> None:
+        self._command = command
+        wiring = self._wiring = _Wiring(topology)
+        captures, protected = set[PortRef](), set[PortRef]()
+        self.outputs: set[PortRef] = set()
+        for sink in (policy.capture_inputs | policy.protected_inputs) & wiring.feed.keys():
+            # Follow even unselected cables. A selector can move during a wait.
+            path = wiring.upstream([wiring.feed[sink]], {})
+            if command.output not in path:
+                continue
+            if sink in policy.capture_inputs and path & policy.private_sources:
+                captures.add(sink)
+            if sink in policy.protected_inputs:
+                protected.add(sink)
+            if sink in captures or sink in protected:
+                self.outputs.update(out for out in path if wiring.switches(out.device_id))
+        self._policy = Policy(policy.private_sources, frozenset(captures), frozenset(protected))
+
+    def check(self, observations: Iterable[DeviceObservation], fenced: Collection[PortRef],
+              under_way: Iterable[Command]) -> None:
+        wiring, command = self._wiring, self._command
+        observed = _observed_state(wiring, observations)
+        if not self.outputs <= observed.keys() or not self.outputs.isdisjoint(fenced):
+            _refuse("policy_rejected", "the picture path is not verified")
+        pending = [
+            (other.output, _view(wiring, other)) for other in under_way
+            if other.output in self.outputs and other.output != command.output
+        ]
+        changes = {command.output: _view(wiring, command)}
+        _add_safe_order(wiring, self._policy, [command], observed, observed, pending, changes, [set()])
+
+
 def _scene_order(wiring: _Wiring, actions: list[Command | Wait], before: State, final: State) -> list[set[int]]:
     """For every action the earlier ones it must follow: on its path, or on the other side of a wait."""
     outputs = [action.output for action in actions if not isinstance(action, Wait)]

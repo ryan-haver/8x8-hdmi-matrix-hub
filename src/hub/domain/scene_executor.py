@@ -175,6 +175,10 @@ class Executor:
     async def fenced_outputs(self) -> frozenset[PortRef]:
         """Outputs that an earlier send may still change at any time, also those whose fence could not be written."""
         fenced = frozenset(fence.output for fence in await self._journal.fences())
+        return self.include_unrecorded(fenced)
+
+    def include_unrecorded(self, fenced: frozenset[PortRef]) -> frozenset[PortRef]:
+        """Include failed journal writes even in the final synchronous send check."""
         return fenced | self._unrecorded
 
     @contextmanager

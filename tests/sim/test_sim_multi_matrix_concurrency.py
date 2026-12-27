@@ -364,8 +364,8 @@ async def test_somebody_who_switches_the_same_matrices_changes_no_promise(rig, t
         assert len(await fences(service)) <= sum(states(item).count("unknown") for item in runs)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="known limit: after the start of a run the hub does not look at the way to the capture input again")
-async def test_a_private_picture_that_somebody_put_on_the_way_is_not_captured_by_a_running_scene(rig, tmp_path):  # noqa: F811
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_private_picture_that_somebody_put_on_the_way_is_not_captured_by_a_running_scene(rig, tmp_path, changed):  # noqa: F811
     async with hub(tmp_path) as service:
         await set_up(service, rig, "hall-pc")
         slow = with_pause("slow", "desk-game", "live", milliseconds=300)
@@ -378,8 +378,11 @@ async def test_a_private_picture_that_somebody_put_on_the_way_is_not_captured_by
         await save_scenes(service, rig, [slow])
         started = await service.run("slow", "operator", "k", None)
         await until(lambda: rig.sent(DESK) == [(1, 2)])
-        rig.by_hand(DESK, 8, 1)
-        await finished(service, started["run_id"])
+        if changed:
+            rig.by_hand(DESK, 8, 1)
+        ended = await finished(service, started["run_id"])
+        assert outcomes(ended) == ["applied", None, "policy_rejected" if changed else "applied"]
+        assert rig.sent(LIVE) == ([] if changed else [(1, 8)])
     assert rig.leaks == []
 
 

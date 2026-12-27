@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -32,6 +32,8 @@ from ..domain.scene_types import (
     SessionStatus,
 )
 
+PictureCheck = Callable[[frozenset[Fence]], None]
+
 
 @dataclass
 class _Attempt:
@@ -42,6 +44,7 @@ class _Attempt:
     withdrawn: bool = False
     #: The session got its permit to send; from here on something may have been sent.
     begun: bool = False
+    check_picture: PictureCheck | None = None
 
 
 class Gate:
@@ -54,7 +57,9 @@ class Gate:
         journal: SceneJournal,
         clock: Callable[[], datetime],
         max_observation_age: timedelta,
+        prepare_picture: Callable[[Command], Awaitable[PictureCheck | None]] | None = None,
     ) -> None:
+        self._prepare_picture = prepare_picture
         self._state = state
         self._sessions = sessions
         self._journal = journal
@@ -104,6 +109,12 @@ class Gate:
                 refusal = await self._refusal(attempt, command)
             if refusal is not None:
                 return refusal
+            if self._prepare_picture is not None:
+                # Refresh outside the session lock. A permit cannot re-enter its own session.
+                try:
+                    attempt.check_picture = await self._prepare_picture(command)
+                except Exception:
+                    return _refused("policy_rejected", "fresh picture path")
             session = self._sessions.session(command.device_id)
             if session is None:
                 return _refused("unreachable_before_send", "ready session")
@@ -193,6 +204,12 @@ class Gate:
                 outcome = "policy_rejected"
             if outcome is not None:
                 return _refused(outcome, name)
+        if attempt.check_picture is not None:
+            try:
+                assert fences is not None  # the fence check above passed
+                attempt.check_picture(fences)
+            except Exception:
+                return _refused("policy_rejected", "picture path")
         return None
 
     async def _deliver(self, session: DeviceSession, attempt: _Attempt, command: Command) -> SendResult:

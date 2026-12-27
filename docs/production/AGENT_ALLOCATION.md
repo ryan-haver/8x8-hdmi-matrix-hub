@@ -1,5 +1,14 @@
 # Agent allocation and execution ledger
 
+## Shared scene send checks — 2026-12-27
+
+Independent reviewers `audit_stage_pc` and `audit_stage_runtime` approved
+tree `f072ed22` at `90165c1c` after a lost-reply correction. The full local
+check reported one expected failure involving a selector changed during
+a wait. The integration lead owns the per-command picture check, a paired
+positive and negative simulator test and the operating limits. Require
+separate read-only review of this change. No hardware was used.
+
 ## Acceptance audit — 2026-12-27
 
 The native reviewers `pc_stage`, `hub_stage` and `api_stage` approved tree

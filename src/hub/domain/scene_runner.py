@@ -14,13 +14,15 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from weakref import WeakKeyDictionary
 
-from ..runtime.command_gate import Gate
+from ..runtime.command_gate import Gate, PictureCheck
 from .scene_executor import Executor
 from .scene_permissions import Authority, Principal
-from .scene_plan import plan_scene, request_basis, switched_devices
+from .scene_plan import PictureGuard, plan_scene, request_basis, switched_devices
 from .scene_types import (
+    Command,
     DeviceObservation,
     DeviceSession,
+    Fence,
     Policy,
     PortRef,
     Receipt,
@@ -100,7 +102,7 @@ class Runner:
         self._clock = clock
         self._max_observation_age = max_observation_age
         self._plan_valid_for = plan_valid_for
-        gate = Gate(_Current(installation), sessions, journal, clock, max_observation_age)
+        gate = Gate(_Current(installation), sessions, journal, clock, max_observation_age, self._prepare_picture)
         #: The latest reading of a device for a scene that does not change it.
         self._readings: WeakKeyDictionary[DeviceSession, asyncio.Task[SessionStatus]] = WeakKeyDictionary()
         self._executor = Executor(journal, gate, sleep, self._plan_again)
@@ -214,6 +216,53 @@ class Runner:
             under_way=under_way,
         )
         return replace(plan, pressed_by=pressed_by)
+
+    async def _prepare_picture(self, command: Command) -> PictureCheck | None:
+        """Read the affected switches after the intent is claimed, then check again at permit."""
+        saved = self._installation()
+        guard = PictureGuard(saved.topology, saved.policy, command)
+        if not guard.outputs:
+            return None
+        verified: dict[str, tuple[DeviceSession, str]] = {}
+
+        async def refresh(device_id: str) -> None:
+            session = self._sessions.session(device_id)
+            if session is None:
+                return
+            previous = session.status()
+            if previous.state != "ready" or previous.binding_id is None:
+                return
+            # A pending background read started before this check. Never substitute its cached value.
+            reading = self._readings.get(session)
+            if reading is not None and not (await asyncio.wait({reading}, timeout=OTHER_DEVICE_SECONDS))[0]:
+                return
+            current = await session.refresh()
+            if (current.state == "ready" and current.binding_id == previous.binding_id
+                    and current.observation is not None and current.observation is not previous.observation):
+                verified[device_id] = session, previous.binding_id
+
+        devices = {out.device_id for out in guard.outputs}
+        async with asyncio.timeout(3), asyncio.TaskGroup() as reads:
+            for device_id in devices:
+                reads.create_task(refresh(device_id))
+        if verified.keys() != devices:
+            raise SceneRefusedError("policy_rejected", "the picture path could not be refreshed")
+
+        def check(fences: frozenset[Fence]) -> None:
+            observations = []
+            for device_id, (session, binding) in verified.items():
+                current = session.status()
+                view = current.observation
+                if (self._sessions.session(device_id) is not session or current.state != "ready"
+                        or current.binding_id != binding or view is None or view.device_id != device_id
+                        or not timedelta(0) <= self._clock() - view.observed_at <= min(RECENT, self._max_observation_age)):
+                    raise SceneRefusedError("policy_rejected", "the picture path is no longer current")
+                observations.append(view)
+            blocked = self._executor.include_unrecorded(frozenset(fence.output for fence in fences))
+            with self._executor.commands_under_way() as pending:
+                guard.check(observations, blocked, pending)
+
+        return check
 
     async def _observe(self, own: frozenset[str]) -> list[DeviceObservation]:
         """What each device shows now. What cannot be read or is too old is left out, so it is unknown.
