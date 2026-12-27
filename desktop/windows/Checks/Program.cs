@@ -1,0 +1,2 @@
+DisplayChecks.Run();
+AudioChecks.Run();

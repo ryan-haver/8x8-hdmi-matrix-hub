@@ -1,0 +1,155 @@
+# Matrix Hub for Windows
+
+This is a development build for interactive Windows 10 (build 19041 or
+later) and Windows 11 desktops. Use a dedicated secondary HDMI output.
+No production PC or physical matrix is qualified by the offline tests.
+Keep private paths physically disconnected during commissioning.
+
+## Build and install
+
+From this directory in PowerShell with the .NET 10 SDK and Windows Desktop
+runtime installed, run `.\Build.ps1`. It compiles the app and runs the
+display, presenter, audio and protocol checks without touching your displays.
+The portable folder is `build\package`. Keep the files together. An installed
+.NET 10 Windows Desktop runtime of the matching architecture is required.
+The package is unsigned.
+
+Use `.\Install.ps1` **inside the package** for a per-user Start menu entry.
+The installer does not start the app. For an upgrade, choose **Stop and exit**
+before running the newer installer. Only enable sign-in launch after pairing
+and proving Stop works. Boot firmware and the pre-login screen are outside
+the client's control.
+
+## Commission a computer
+
+1. Back up the entire installation using the [upgrade procedure](../../docs/planning/MULTI_MATRIX_UPGRADE.md).
+   Deploy this same version of the hub with shared control enabled, set both
+   admin and control PINs and configure authenticated HTTPS on the LAN.
+   A local test may use numeric loopback over HTTP. For TLS termination,
+   restrict the backend to a trusted local reverse proxy on loopback,
+   allow only the intended Host and Origin, disable request-body and token
+   logging and reject plaintext requests at the proxy. The hub does not
+   trust forwarded protocol headers from remote peers.
+2. Under **Setup**, create one HDMI source per sending PC and represent
+   any capture device separately. Define every physical matrix output and
+   document every cable including splitters,
+   configure private sources and recording inputs and save. Ensure no other
+   controller, legacy API or front panel can switch the same paths.
+3. Make a shared scene using **Add a picture** for each sender. Wait steps
+   are supported. Every source in a computer scene must be a paired sender.
+   Use explicit destinations and choose a path through multiple matrices.
+   Ordinary matrix scenes still work independently when no PC session is held.
+4. Open **Computers** with admin access. Issue a code for one name, one
+   wired source port and only the intended scenes. The code works once
+   for five minutes. Revoke abandoned invitations before issuing replacements.
+5. On the PC open **Matrix Hub HDMI**. Choose the actual HDMI connector
+   and verify the matrix input by cable, separately from any monitor label.
+   Set your preferred timing in Windows first. Pairing an active connector
+   saves its exact signal timing. Pairing an inactive connector uses its
+   preferred timing. Unsupported timing fails without a lower fallback. Enter the controller URL and
+   code, verify the identity, then confirm. The client will disable that
+   output immediately and on subsequent launches. A missing or ambiguous
+   connector needs local attention. The primary screen and last local
+   display must stay connected.
+6. Test with nonprivate patterns. Confirm timing, color, audio and visible
+   recipients, then try emergency Stop and a lost network. Verify the physical
+   receivers. Only commission a computer for unattended use after these checks.
+
+## Share or invite
+
+Choose a scene and **Request scene**. Any authorized paired computer can
+request a scene shared with it, including one where it only invites other
+computers. The hub operator can start the same process from **Computers**.
+Each required sender receives an invitation listing the other participants
+and destinations. Reject it with **Stop sharing**.
+
+- **Extended desktop** sends that entire HDMI desktop. Applications can
+  render directly on it, including fullscreen projector outputs.
+- **Mirror** clones the selected local screen when Windows supports the exact
+  same desktop size on the paired adapter. It refuses scaling or unexpected
+  local layout changes.
+- **One application window** selects one local window and uses Windows
+  Graphics Capture and a Direct3D flip swap chain. It requires the HDMI
+  desktop to be isolated from all recipients while preparing. It cannot
+  inherit automatic approval from an earlier window. See the
+  [presenter limits](Presenter/README.md) before using it. Never use a
+  sensitive desktop as the underlying surface. A presenter crash can expose
+  it. This mode requires a separate, verified external guard for privacy.
+
+HDMI audio is a separate choice. To share video without system audio,
+disable the HDMI audio endpoints before use. The check is conservative and
+can also reject active digital outputs on another connector. It does not
+mute speakers or reroute playback. Never assume silence from a software
+volume slider. System audio requires explicit consent and is unavailable
+in window mode. No automatic codec, EDID change, scaling or frame cap is
+applied. Test HDR and variable refresh on each physical path separately.
+A window can have a lower frame rate than the signal.
+
+For a dedicated desktop or mirror, **Allow for 24 hours** remembers just
+that requester, installation, scene, source, recipients, audio choice and
+timing after a successful run. A repeat matching request can start without
+a prompt. **Clear approvals** removes stored approvals. After an emergency
+stop, re-enable invitations locally before starting again. Stop and exit
+also saves a pause. Press **Enable invitations** after reopening the app.
+
+Use **Stop sharing** or **Ctrl+Alt+F12** even if the hub is unreachable.
+Check the tray if Windows could not register the shortcut. Stop detaches the
+dedicated HDMI output. Matrix switches already made remain in place. Route
+ownership is released after every sender confirms off. If the hub restarts
+or a PC cannot confirm off, physically disconnect all affected sources and
+only then clear the hold under **Computers**. An unknown switch result still
+requires the hub's separate [blocked-output procedure](../../docs/FIRST_SHARED_SCENE.md).
+Never clear either hold based only on the image displayed.
+
+### Before a repeat silent or window share
+
+Windows can add a new audio endpoint when it enables a display. The client
+therefore checks silent audio **after** enabling HDMI and before routing
+to any receiver. A previous route to the same PC still counts as a receiver.
+After confirming every sender is off and the session is closed, use the
+ordinary shared scene editor to save a separate reset scene. For each
+affected output choose a verified nonprivate standby source. Preview all
+hops, run that scene and check the matrix readback before inviting the PC
+again. Do not reset unrelated outputs. If no safe standby source exists,
+keep the feed stopped. A desktop or mirror with explicit system audio consent
+can instead wait to enable HDMI until the exact recipients are confirmed.
+If any existing receiver falls outside the approved group, reset its route
+first even with system audio enabled.
+
+## Participant protocol
+
+All requests are JSON POSTs below `/api/multi-matrix/computers/`. Both
+PINs must be configured. Use a protected connection. Never put a code or
+credential in a URL. Replies have the normal `success`, `data`, `error`
+envelope with caching disabled.
+
+| Endpoint | Authority | Operations |
+| --- | --- | --- |
+| `admin` | Hub admin session | `list`, `issue` with name, source and scene_ids, `grant` with client_id and scene_ids, `revoke`, `request`, `stop`, `clear` after physical verification |
+| `pair` | Single-use code in body | Exchange for client_id, installation_id, source, name and token |
+| `session` | `X-Computer-Token` | `poll`, `request` with scene_id and request_id, `accept` with session_id, scope, mode and audio, `ready`, `stop`, `off` |
+
+Send an `action` field except for pairing. Both issue and grant require
+`setup_revision` and a `scene_revisions` map keyed by the selected scene
+IDs from the reviewed form. Session actions other than
+poll and request identify the exact session. The initiating client uses
+a fresh request ID for a new user action. Poll once per second and stop
+on loss of the grant or lease. The normal sequence is invited, preparing,
+routing, live, stopping and finally no session. The hub permits one group
+at a time. Permissions do not transfer across a setup edit. Re-pair after
+wiring changes and review grants after scene edits.
+
+The hub stores enrollment verifiers, access rules, recent request IDs and a
+recovery hold in `computers.json` in the shared installation. Include it
+and the companion `computers.required` marker in
+the backup. Never restore stale credentials. A PC stores its own protected
+settings under the user's local application data in `MatrixHub\Desktop`.
+No video frames, desktop names or application titles are posted to the hub.
+
+## Remove
+
+Stop and verify physical disconnection. Revoke the pairing in **Computers**.
+Unpair locally, uncheck sign-in launch and choose **Stop and exit**. Run
+`.\Install.ps1 -Uninstall` from the package to remove the per-user executable,
+shortcut, its startup entry and local pairing. This leaves the hub's own
+installation, journals and scene history intact.

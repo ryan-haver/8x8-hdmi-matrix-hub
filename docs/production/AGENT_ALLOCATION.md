@@ -1,5 +1,17 @@
 # Agent allocation and execution ledger
 
+## Paired HDMI senders — 2026-12-27
+
+Independent native reviewer `plan_review` approved the planning and workflow
+tree `05817fde` committed as `822fa6f6`. The full offline hook passed.
+Isolated contributors `display`, `present` and `computers_ui` supplied Windows
+display and audio support, GPU presentation and the hub access page. The lead
+integrated those components with the Windows client, installation, CI and
+controller. Early independent reviews by `review_pc` and `review_hub` identified
+fixes for recipient isolation, display restriction, consent, recovery and Stop.
+Review the exact combined tree separately. Physical acceptance, publication
+and release remain outstanding. No production hardware was used.
+
 ## Windows HDMI client preparation — 2026-12-27
 
 Gemini Neon High approved `82d50efc` over `7907ed89` in task

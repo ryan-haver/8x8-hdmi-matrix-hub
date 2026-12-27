@@ -1543,6 +1543,13 @@ The hub streams live matrix state and action notifications over `GET /ws` (Proto
 Several matrices in one hub, with shared scenes, buttons and schedules. Off by default. See
 [api/MULTI_MATRIX_API_V1.md](api/MULTI_MATRIX_API_V1.md).
 
+The [paired computer protocol](../desktop/windows/README.md#participant-protocol)
+requires HTTPS or local loopback and both configured PINs. Exchange a
+single-use code in the JSON body. Send the returned credential only as
+`X-Computer-Token` (`ComputerTokenHeader`) on the session endpoint. Keep
+credentials out of URLs, logs and screenshots. General control API keys
+cannot authorize these operations.
+
 ---
 
 ## Complete OpenAPI 3.1 Route Catalog
@@ -1677,6 +1684,9 @@ Every route registered by `src/rest_api/app.py::create_rest_app()` and emitted b
 | `POST /api/input/{input}/edid` | `matrix` | `admin` | `post_api_input_input_edid` | Set EDID mode for a specific input. |
 | `POST /api/input/{input}/name` | `matrix` | `admin` | `post_api_input_input_name` | Set the name of an input (sends to matrix and updates local cache). |
 | `POST /api/integrations/flic/register` | `integrations` | `admin` | `post_api_integrations_flic_register` | Register Flic buttons reported by the Flic Hub SDK script. |
+| `POST /api/multi-matrix/computers/admin` | `multi-matrix` | `admin` | `post_api_multi_matrix_computers_admin` | Manage computers, scene access and group sessions. |
+| `POST /api/multi-matrix/computers/pair` | `multi-matrix` | `pairing-code` | `post_api_multi_matrix_computers_pair` | Exchange a single-use code for a computer credential. |
+| `POST /api/multi-matrix/computers/session` | `multi-matrix` | `computer` | `post_api_multi_matrix_computers_session` | Read authorized scenes or participate in a session. |
 | `POST /api/multi-matrix/devices/identify` | `multi-matrix` | `admin` | `post_api_multi_matrix_devices_identify` | POST /api/multi-matrix/devices/identify - Read which matrix answers at an address. Saves nothing. |
 | `POST /api/multi-matrix/devices/{device_id}/release` | `multi-matrix` | `admin` | `post_api_multi_matrix_devices_device_id_release` | POST /api/multi-matrix/devices/{device_id}/release - Allow an output again after its result was unknown. |
 | `POST /api/multi-matrix/preview` | `multi-matrix` | `public` | `post_api_multi_matrix_preview` | POST /api/multi-matrix/preview - What an unsaved scene would do now. Sends nothing. |

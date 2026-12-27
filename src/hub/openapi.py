@@ -402,6 +402,12 @@ def security_schemes() -> dict[str, Any]:
             "name": "orei_device_token",
             "description": "Remembered-device cookie grants control access, never admin access.",
         },
+        "ComputerTokenHeader": {
+            "type": "apiKey",
+            "in": "header",
+            "name": "X-Computer-Token",
+            "description": "Paired sender credential. Only for the computer session endpoint.",
+        },
         "ControlApiKeyHeader": {
             "type": "apiKey",
             "in": "header",
@@ -579,6 +585,25 @@ def _operation(route: RouteInfo, security: Sequence[dict[str, Any]]) -> dict[str
                     "required": False,
                     "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True}}},
                 }
+    if route.method == "POST" and route.path.startswith("/api/multi-matrix/computers/"):
+        action = route.path.rsplit("/", 1)[1]
+        operation["x-auth-condition"] = "Requires HTTPS or local loopback and both PINs configured."
+        operation["summary"] = {
+            "admin": "Manage computers, scene access and group sessions.",
+            "pair": "Exchange a single-use code for a computer credential.",
+            "session": "Read authorized scenes or participate in a session.",
+        }[action]
+        body = operation["requestBody"]
+        body["required"] = True
+        schema = body["content"]["application/json"]["schema"]
+        schema["required"] = ["action"]
+        if action == "pair":
+            operation["x-required-access"] = "pairing-code"
+            schema["required"] = ["code"]
+            schema["properties"] = {"code": {"type": "string", "writeOnly": True}}
+        elif action == "session":
+            operation["x-required-access"] = "computer"
+            operation["security"] = [{"ComputerTokenHeader": []}]
     return operation
 
 

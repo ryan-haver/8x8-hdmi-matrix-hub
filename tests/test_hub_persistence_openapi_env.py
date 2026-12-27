@@ -688,9 +688,24 @@ def test_every_operation_carries_security_and_a_tag(spec):
                 from rest_api.security import route_level
 
                 level = route_level(method.upper(), path)
-                assert operation["x-required-access"] == (level or "public")
+                credentials = {
+                    "/api/multi-matrix/computers/pair": "pairing-code",
+                    "/api/multi-matrix/computers/session": "computer",
+                }
+                assert operation["x-required-access"] == credentials.get(path, level or "public")
                 schemes = {name for alternative in operation["security"] for name in alternative}
-                if level == "admin":
+                if path in credentials:
+                    assert level is None
+                    body = operation["requestBody"]
+                    assert body["required"]
+                    schema = body["content"]["application/json"]["schema"]
+                    if credentials[path] == "computer":
+                        assert schemes == {"ComputerTokenHeader"} and schema["required"] == ["action"]
+                        assert spec["components"]["securitySchemes"]["ComputerTokenHeader"]["name"] == "X-Computer-Token"
+                    else:
+                        assert operation["security"] == [] and schema["required"] == ["code"]
+                        assert schema["properties"]["code"]["writeOnly"]
+                elif level == "admin":
                     assert schemes == {"AdminSessionCookie", "AdminPinHeader"}
                 elif level == "control":
                     assert schemes == {

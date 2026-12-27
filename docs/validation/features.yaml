@@ -6175,6 +6175,9 @@ features:
     - 'GET /api/multi-matrix/devices'
     - 'POST /api/multi-matrix/devices/identify'
     - 'POST /api/multi-matrix/devices/{device_id}/release'
+    - 'POST /api/multi-matrix/computers/admin'
+    - 'POST /api/multi-matrix/computers/pair'
+    - 'POST /api/multi-matrix/computers/session'
     env: [MULTI_MATRIX_ENABLED]
   target: V3
   current: V2

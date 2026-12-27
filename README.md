@@ -203,6 +203,11 @@ What that means for the user:
 
 ## 🚀 Quick start
 
+**Want to share from Windows?** The [Windows 10/11 client](desktop/windows/README.md)
+supports pairing, scene invitations and a dedicated HDMI connector. Follow its
+commissioning checklist before using it. Physical output and privacy behavior
+still require hardware qualification.
+
 **Using several matrices?** Follow [First shared scene](docs/FIRST_SHARED_SCENE.md)
 to try three simulated matrices without hardware, then check storage, backups
 and protection rules before enabling the feature. Shared scenes are off by default.

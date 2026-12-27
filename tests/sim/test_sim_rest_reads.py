@@ -36,6 +36,15 @@ async def _get(client, path, status=200):
     return envelope
 
 
+@pytest.mark.parametrize("path", ["admin", "pair", "session"])
+async def test_computer_endpoints_fail_closed_without_shared_control(data_hub, simulator, path):
+    response = await data_hub.post(f"/api/multi-matrix/computers/{path}", json={})
+    assert response.status == 503
+    assert (await response.json())["data"] is None
+    assert response.headers["Cache-Control"] == "no-store"
+    assert sim_writes(simulator) == []
+
+
 async def test_setup_lists_retired_ids_after_restart_without_exposing_imported_settings(tmp_path, simulator, aiohttp_client):
     from types import SimpleNamespace
 

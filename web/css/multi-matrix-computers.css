@@ -1,0 +1,31 @@
+/* Keep controls, long installation IDs and HDMI labels inside narrow screens. */
+.mm-computers { max-width: 72rem; overflow-wrap: anywhere; }
+.mm-computers .mm-actions { align-items: center; }
+.mm-computers .btn { white-space: normal; max-width: 100%; }
+.mm-computers .mm-status { margin: 0.5rem 0; }
+.mm-computers .mm-title { margin-top: 1.5rem; }
+.mm-computers .mm-title h3 { margin: 0; }
+.mm-computers .mm-switch input { flex: none; }
+.mm-computers .mm-switch small { display: block; color: var(--text-secondary); }
+.mm-computers .mm-choices { min-width: 0; margin: 0.75rem 0; }
+.mm-computers .mm-field { grid-template-columns: minmax(0, 1fr); }
+.mm-computers :is(input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mm-computers .mm-dialog { width: min(34rem, calc(100vw - 2rem)); }
+.mm-pc-session { max-width: 44rem; margin: 1rem 0; }
+.mm-pc-session ul { padding-left: 1.25rem; margin: 0.5rem 0; }
+.mm-pc-session .mm-note { margin-bottom: 0.75rem; }
+.mm-pc-session [data-session="live"] { border-left: 4px solid var(--color-success); }
+.mm-pc-session [data-session="uncertain"],
+.mm-pc-session [data-session="stopping"] { border-left: 4px solid var(--color-warning); }
+
+.mm-pair-code {
+  max-width: 34rem;
+  padding: 1rem;
+  margin-bottom: 1rem;
+  background: var(--bg-secondary);
+  border-left: 4px solid var(--accent);
+}
+
+.mm-computers .mm-pair-code h3 { margin-top: 0; }
+.mm-pair-code code { display: block; margin: 0.75rem 0; font-size: 1.5rem; user-select: all; }
+.mm-pair-code .btn { margin-top: 0.75rem; }

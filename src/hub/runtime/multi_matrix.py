@@ -53,6 +53,7 @@ from ..persistence.occurrences import Occurrence, OccurrenceStore
 from ..persistence.scene_journal import FileSceneJournal
 from ..persistence.startup import PersistencePaths
 from .bk808_transport import Bk808Transport, bound_to
+from .computers import Computers, read_registry
 from .device_sessions import DeviceSessions, SessionTiming
 
 _LOG = logging.getLogger(__name__)
@@ -194,6 +195,9 @@ class MultiMatrix:
 
     async def _start(self) -> None:
         self._saved = await asyncio.to_thread(self._load)
+        registry_path = self._folder / "computers.json"
+        self.computers = Computers(self, registry_path, await asyncio.to_thread(
+            read_registry, registry_path, self.installation_id))
         self._logins = await asyncio.to_thread(self._load_logins)
         await asyncio.to_thread(self._check_records)
         # No journal recovery or record-loss acknowledgement before a valid import.
@@ -245,12 +249,15 @@ class MultiMatrix:
         if startup is not None:
             await asyncio.gather(startup, return_exceptions=True)
         if self._scheduler_task is not None:
+            self.computers.halt("Hub stopping")
             self._scheduler_task.cancel()
             await asyncio.wait({self._scheduler_task})
             await self._runner.stop()
             await self._scheduler.wait_for_runs()
             while self._changes:
                 await asyncio.wait(set(self._changes))
+            if self.computers.worker:
+                await asyncio.gather(self.computers.worker, return_exceptions=True)
         # Session creation may have succeeded even if scheduler construction failed.
         if hasattr(self, "_sessions"):
             await self._sessions.close()
@@ -464,6 +471,7 @@ class MultiMatrix:
 
     async def _save_setup(self, setup: object, revision: object, logins: Mapping[str, tuple[str, str]]) -> dict[str, Any]:
         async with self._saving:
+            self._allow_changes()
             old = self._saved
             self._check_revision(revision, self._setup_state())
             parsed = parse_setup(setup, self.installation_id)
@@ -669,7 +677,11 @@ class MultiMatrix:
     def _installation(self) -> Installation:
         saved = self._saved
         return Installation(saved.setup.topology, saved.setup.policy, Authority("standalone", 1), saved.scenes,
-                            saved.setup.principals)
+                            self.computers.principals(saved.setup.principals))
+
+    def _allow_changes(self) -> None:
+        if self.computers.reserved:
+            raise ConflictError("Stop computer sharing and verify outputs first", "blocked")
 
     def principal_for(self, client_id: str | None) -> str:
         """The caller an API key stands for. A key without an entry in the setup acts as the operator, as before."""
@@ -695,6 +707,7 @@ class MultiMatrix:
 
     async def _put(self, document: dict[str, Any]) -> None:
         """Check all of it, write it, and only then use it. A failed write changes nothing."""
+        self._allow_changes()
         saved = _read(document)
         await asyncio.to_thread(atomic_write_json, self._folder / "installation.json", document)
         self._saved = saved

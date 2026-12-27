@@ -20,6 +20,8 @@ from hub.persistence.scene_journal import SceneJournalError
 from hub.runtime.multi_matrix import ConflictError, MultiMatrix, NotFoundError
 from telnet_client import validate_matrix_target_syntax
 
+from .computers import PREFIX as COMPUTERS_PREFIX
+from .computers import add_computer_routes
 from .security import manager
 
 _LOG = logging.getLogger("rest_api.multi_matrix")
@@ -257,6 +259,8 @@ def access_level(method: str, path: str) -> str | None:
     """Who may do it: running needs the control level, and every other change the admin level."""
     if method not in ("POST", "PUT", "DELETE", "PATCH"):
         return None
+    if method == "POST" and path in (COMPUTERS_PREFIX + "pair", COMPUTERS_PREFIX + "session"):
+        return None  # These require a single-use code or a scoped PC credential in their own handler.
     last = path.rstrip("/").rsplit("/", 1)[-1]
     if method == "POST" and last == "preview":
         return None
@@ -264,6 +268,7 @@ def access_level(method: str, path: str) -> str | None:
 
 
 def add_multi_matrix_routes(app: web.Application) -> None:
+    add_computer_routes(app)
     add = app.router.add_route
     add("GET", _PREFIX, handle_state)
     for method, path, handler, status in (

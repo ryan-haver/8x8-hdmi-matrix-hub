@@ -37,6 +37,11 @@ The access guard answers 401, 403, 415, 421 and 429 as it does for every other r
 
 ## Access
 
+Paired Windows senders use [separate computer credentials and a restricted
+catalog](../../desktop/windows/README.md#participant-protocol). Their three
+POST endpoints have their own access checks. The rules below apply to the
+general API.
+
 Reading and previews need no PIN. `run`, `cancel` and `press` need the control level.
 Everything else needs the admin level.
 
