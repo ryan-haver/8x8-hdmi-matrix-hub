@@ -9,7 +9,7 @@ internal sealed class Feed
     public readonly WindowsDisplays Displays = new();
     public WindowPresenter? Window { get; private set; }
     public string? WindowKey { get; private set; }
-    public bool PrepareBeforeRoute => selection is { Mode: "window" } or { Audio: false };
+    public DisplayColor? Color => active?.Color;
     public string? SourceMode => selection?.Mode;
     public string Signal => active?.Summary ?? "Off";
     public bool WindowReady => Window?.IsReady == true;
@@ -18,6 +18,7 @@ internal sealed class Feed
     private DisplayTarget? active;
     private Selection? selection;
     private DisplayPlan? pending;
+    private DisplayPlan? applied;
     private bool presenting;
     public bool Arming => pending != null;
 
@@ -39,7 +40,7 @@ internal sealed class Feed
         presenting = false;
     }
 
-    public DisplayPlan Preview(Connector output, Selection source, DisplayTiming? timing)
+    public DisplayPlan Preview(Connector output, Selection source, DisplayTiming? timing, DisplayColor? color = null)
     {
         if (Enabled || Uncertain || Arming) throw new InvalidOperationException("Verify the output is off first.");
         if (source.Mode == "window" && (Window?.MatchesSelection != true || source.WindowKey != WindowKey || source.Audio))
@@ -51,7 +52,7 @@ internal sealed class Feed
             "extend" or "window" => DisplayAction.Extend,
             _ => throw new InvalidOperationException("Choose a source.")
         };
-        return Displays.Preview(output, action, source.Mirror, timing: timing);
+        return Displays.Preview(output, action, source.Mirror, requiredColor: color, timing: timing);
     }
 
     public void Arm(DisplayPlan plan, Selection choice)
@@ -69,6 +70,7 @@ internal sealed class Feed
         pending = null;
         Uncertain = true;
         active = Displays.Apply(plan);
+        applied = plan;
         Check();
         if (!permitted()) throw new InvalidOperationException("Sharing permission expired.");
         if (selection!.Mode == "window")
@@ -76,30 +78,30 @@ internal sealed class Feed
             var bounds = new Rectangle(active.Left, active.Top, checked((int)active.DesktopWidth),
                                        checked((int)active.DesktopHeight));
             presenting = true;
-            Window!.Start(bounds, permitted, () => { }, failed);
+            // Failure may be reported synchronously inside Start. Only Off may clear
+            // uncertainty once a callback begins stopping this output.
+            bool failedDuringStart = false;
+            Window!.Start(bounds, permitted, () => { }, message =>
+            {
+                failedDuringStart = true;
+                failed(message);
+            });
+            if (failedDuringStart || selection == null || applied != plan) return;
         }
         Uncertain = false;
     }
 
     public void Check()
     {
-        if (active == null || selection == null) throw new InvalidOperationException("Not sharing.");
+        if (active == null || selection == null || applied == null) throw new InvalidOperationException("Not sharing.");
         if (!selection.Audio) AudioGuard.RequireSilentHdmi();
-        var paths = Displays.List();
-        var current = active.Connector.Resolve(paths);
-        if (current != active || !current.Active)
-            throw new InvalidOperationException("Display mode or connector changed.");
-        if (selection.Mirror is Connector mirror &&
-            !paths.Any(p => p.Connector == mirror && p.Active && p.DeviceName == current.DeviceName))
-            throw new InvalidOperationException("Mirror source changed.");
-        if (selection.Mode != "mirror" &&
-            paths.Any(p => p.Active && p.Connector != current.Connector && p.DeviceName == current.DeviceName))
-            throw new InvalidOperationException("Unexpected clone.");
+        Displays.VerifyActive(applied, active);
     }
 
     public void Off(Connector output)
     {
         pending = null;
+        applied = null;
         selection = null;
         Uncertain = true;
         try

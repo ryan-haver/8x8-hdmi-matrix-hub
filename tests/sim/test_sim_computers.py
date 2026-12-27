@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -20,6 +23,9 @@ DESK = scene("desk", ("pc/out", "monitor/in"))
 
 
 async def call(api, endpoint, status=200, token=None, **body):
+    if body.get("action") == "request":
+        body.setdefault("setup_revision", api.service.setup()["revision"])
+        body.setdefault("revision", api.service.scene(body["scene_id"])["revision"])
     if body.get("action") in ("issue", "grant"):
         body.setdefault("setup_revision", api.service.setup()["revision"])
         body.setdefault("scene_revisions", {sid: api.service.scene(sid)["revision"] for sid in body["scene_ids"]})
@@ -34,8 +40,10 @@ async def call(api, endpoint, status=200, token=None, **body):
     return result["data"]
 
 
-async def start(api, units, *scenes):
+async def start(api, units, *scenes, protect=False):
     config = setup(units)
+    if protect:
+        config["policy"]["protected_inputs"] = [port("monitor/in")]
     for device in config["devices"]:
         if device["device_id"] in ("pc", "console-1"):
             device["model_id"] = "hdmi-source"
@@ -103,14 +111,16 @@ async def test_invite_every_sender_and_verify_switches_before_live(tmp_path, mat
         request = {"scene_id": "together", "request_id": "press"}
         session = (await sender(api, a, "request", **request))["session"]
         assert (await sender(api, a, "request", **request))["session"] == session
-        assert (await sender(api, b))["session"] == session
+        assert session["self_requested"] and (await sender(api, a))["session"] == session
+        assert (await sender(api, b))["session"] == {**session, "self_requested": False}
         sid = session["session_id"]
         assert (await accept(api, a, session))["session"]["state"] == "invited"
         await sender(api, a, "ready", 409, session_id=sid)
         assert (await accept(api, b, session, "window"))["session"]["state"] == "preparing"
-        await sender(api, a, "ready", session_id=sid)
+        await sender(api, a, "ready", 409, session_id=sid)
+        await sender(api, a, "ready", session_id=sid, source_active=True)
         assert all(routes(unit) == [5] * 8 for unit in matrices.values())
-        await sender(api, b, "ready", session_id=sid)
+        await sender(api, b, "ready", session_id=sid, source_active=True)
         await wait_for(api, a, "live")
         assert all(routes(unit)[0] == 1 for unit in matrices.values())
         with pytest.raises(SceneRefusedError, match="caller is unknown"):
@@ -194,6 +204,37 @@ async def test_stale_permissions_and_registry_loss(tmp_path, matrices):
         read_registry(path, identity)
 
 
+async def test_protected_sink_cannot_receive_a_waking_pc(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK, protect=True)
+        pc = await enroll(api)
+        matrices["bk-pc"].state.outputs[0].source = 1
+        await sender(api, pc, "request", 409, scene_id="desk", request_id="protected")
+        assert (await sender(api, pc))["session"] is None
+
+
+async def test_mixed_runtime_cannot_enroll(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        api.service.exclusive = False
+        await call(api, "admin", 409, action="issue", name="pc", source=port("pc/out"), scene_ids=["desk"])
+
+
+async def test_wrong_kind_of_status_cannot_verify_a_route():
+    from types import SimpleNamespace
+
+    from hub.runtime.bk808_transport import Bk808Transport
+
+    async def wrong_kind(command, retry_on_failure):
+        assert not retry_on_failure and command["comhead"] == "get video status"
+        return True, {"comhead": "get ext-audio status", "allsource": [1] * 8}
+
+    driver = SimpleNamespace(connected=True, _send_command=wrong_kind)
+    transport = Bk808Transport(SimpleNamespace(device_id="unit", ports=()), driver, lambda: None, bool)
+    with pytest.raises(ConnectionError):
+        await transport.read()
+
+
 async def test_preparing_drift_and_early_off(tmp_path, matrices):
     async with hub(tmp_path) as api:
         await start(api, matrices, DESK)
@@ -228,7 +269,7 @@ async def test_controller_invites_but_cannot_join_or_start_a_sender(tmp_path, ma
         assert routes(matrices["bk-pc"]) == [5] * 8
 
 
-async def test_audio_consented_repeat_and_silent_isolation(tmp_path, matrices):
+async def test_audio_consented_repeat_requires_standby_route(tmp_path, matrices):
     async with hub(tmp_path) as api:
         await start(api, matrices, DESK)
         pc = await enroll(api)
@@ -236,10 +277,16 @@ async def test_audio_consented_repeat_and_silent_isolation(tmp_path, matrices):
             g = (await sender(api, pc, "request", scene_id="desk", request_id=rid))["session"]
             sid = g["session_id"]
             await sender(api, pc, "accept", session_id=sid, mode="mirror", scope=g["scope"], audio=True)
-            await sender(api, pc, "ready", session_id=sid)
+            await sender(api, pc, "ready", session_id=sid, source_active=True)
             await wait_for(api, pc, "live")
             await sender(api, pc, "stop", session_id=sid)
             assert not (await sender(api, pc, "off", session_id=sid))["session"]
+            if rid == "first":
+                blocked = (await sender(api, pc, "request", scene_id="desk", request_id="still-routed"))["session"]
+                await sender(api, pc, "accept", 409, session_id=blocked["session_id"], mode="mirror",
+                             scope=blocked["scope"], audio=True)
+                await sender(api, pc, "off", session_id=blocked["session_id"])
+                matrices["bk-pc"].state.outputs[0].source = 5
         g = (await sender(api, pc, "request", scene_id="desk", request_id="silent"))["session"]
         await accept(api, pc, g, status=409)
         assert (await sender(api, pc))["session"]["state"] == "stopping"
@@ -260,6 +307,88 @@ async def test_pairing_is_atomic_and_revocation_keeps_live_hold(tmp_path, matric
         await accept(api, pc, g)
         await call(api, "admin", action="revoke", client_id=pc["client_id"])
         await sender(api, pc, status=401)
-        assert (await call(api, "admin", action="list"))["session"]["state"] == "uncertain"
+        held = (await call(api, "admin", action="list"))["session"]
+        assert held["state"] == "uncertain"
+        assert held["participants"][0]["source"] == port("pc/out")
         with pytest.raises(SceneRefusedError):
             await api.service.run("desk", "operator", "blocked", None)
+
+
+@pytest.mark.parametrize("change", ["audio-input", "audio-independent", "stream", "power"])
+async def test_unverified_signal_paths_never_switch(tmp_path, matrices, change):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        await sender(api, pc, "request", 409, scene_id="desk", request_id="old", revision="old")
+        g = (await sender(api, pc, "request", scene_id="desk", request_id="new"))["session"]
+        state = matrices["bk-pc"].state
+        if change.startswith("audio"):
+            state.ext_audio["mode"] = 0 if change == "audio-input" else 2
+            state.outputs[0].ext_audio_enabled = 1
+        elif change == "stream":
+            state.outputs[0].stream = 0
+        else:
+            state.system["power"] = 0
+        await accept(api, pc, g, status=409)
+        assert (await sender(api, pc))["session"]["state"] == "stopping"
+        assert routes(matrices["bk-pc"]) == [5] * 8
+
+
+async def test_send_permit_checks_other_matrices_during_wait(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        service = api.service.computers
+        g = await call(api, "admin", action="request", scene_id="desk", request_id="wait")
+        await accept(api, pc, g)
+        service.group["state"] = "routing"
+        assert service.principals({})
+        matrices["bk-rooms"].state.outputs[3].ext_audio_enabled = 1
+        await api.service._sessions.session("bk-rooms").refresh()
+        assert not service.principals({})
+        assert routes(matrices["bk-pc"]) == [5] * 8
+
+
+async def test_proxy_operator_cookie_and_separate_poll_allowances(tmp_path, matrices, monkeypatch):
+    from rest_api import utils
+
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        a, b = await enroll(api), await enroll(api, "console-1")
+        monkeypatch.setenv("ALLOWED_HOSTS", "hub.example.test")
+        monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://hub.example.test")
+        proxy = {"Host": "hub.example.test", "Origin": "https://hub.example.test"}
+        unlocked = await api.client.post("/api/auth/unlock", json={"pin": PIN, "level": "admin"}, headers=proxy)
+        assert unlocked.status == 200
+        session = unlocked.cookies["orei_session"].value
+        url = API + "/computers/admin"
+        headers = {**proxy, "Cookie": f"orei_session={session}"}
+        assert (await api.client.post(url, json={"action": "list"}, headers=headers)).status == 200
+        headers["Origin"] = "https://unrelated.example.test"
+        assert (await api.client.post(url, json={"action": "list"}, headers=headers)).status == 403
+        utils.reset_rate_limiter()
+        monkeypatch.setattr(utils, "RATE_LIMIT_REQUESTS", 2)
+        for _ in range(2):
+            await sender(api, a)
+            await sender(api, b)
+        assert (await api.client.post(API + "/computers/session", json={"action": "poll"},
+                                      headers={"X-Computer-Token": a["token"]})).status == 429
+        assert len((await call(api, "admin", action="list"))["computers"]) == 2
+        utils.reset_rate_limiter()
+
+
+@pytest.mark.skipif(os.environ.get("CHECK_WINDOWS_CLIENT") != "1" or os.name != "nt",
+                    reason="Opt in after building the offline Windows checks")
+async def test_windows_client_contract_with_running_hub(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        invite = await call(api, "admin", action="issue", name="pc", source=port("pc/out"), scene_ids=["desk"])
+        checks = Path(__file__).resolve().parents[2] / "desktop/windows/ClientChecks/bin/Release/net10.0-windows"
+        assert api.client.server.host == "127.0.0.1"
+        result = await asyncio.to_thread(
+            subprocess.run, [str(checks / "ClientChecks.exe"), "--simulator", str(api.client.server.port)],
+            input=invite["code"] + "\n", text=True, timeout=20, capture_output=True, check=False,
+        )
+        assert result.returncode == 0 and "Loopback client contract passed" in result.stdout
+        assert routes(matrices["bk-pc"])[0] == 1
+        assert not api.service.computers.reserved

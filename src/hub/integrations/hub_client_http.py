@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from copy import deepcopy
 from typing import Any
 from urllib.parse import quote
@@ -61,6 +62,7 @@ class HubClientHttp(EventPublisher, HubClient):
         self._snapshot_lock = asyncio.Lock()
         #: Whether the hub has shared scenes; None until it was asked.
         self._has_shared_scenes: bool | None = None
+        self._probe_after = 0.0
 
     async def _ensure_session(self) -> aiohttp.ClientSession:
         if self._closed:
@@ -223,16 +225,17 @@ class HubClientHttp(EventPublisher, HubClient):
     async def shared_scenes(self) -> SharedScenes | None:
         """The shared scenes and their matrices; None when the hub has none, now or in this version.
 
-        A hub without them is asked once, and again only after its live connection was lost.
+        Retry an absent capability after a minute even if a restart fell between polls.
         """
         prefix = "/api/multi-matrix"
-        if self._has_shared_scenes is None:
+        if self._has_shared_scenes is None or (not self._has_shared_scenes and time.monotonic() >= self._probe_after):
             try:
                 self._has_shared_scenes = (await self._get(prefix)).get("running") is True
             except HubClientError as error:
                 if error.status != 404:
                     raise
                 self._has_shared_scenes = False  # an older hub has no such address
+            self._probe_after = time.monotonic() + 60
         if not self._has_shared_scenes:
             return None
         try:

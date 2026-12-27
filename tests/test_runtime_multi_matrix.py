@@ -10,8 +10,34 @@ import pytest
 
 import run
 from hub.runtime.composition import build_runtime
+from hub.runtime.config import MatrixAddress
 
 from .test_runtime_composition_r1 import MatrixDouble
+
+
+@pytest.mark.parametrize("marker", [None, "computers.required", "computers.json"])
+async def test_computer_installation_never_constructs_a_legacy_writer(tmp_path, marker):
+    if marker:
+        (tmp_path / "multi_matrix").mkdir()
+        (tmp_path / "multi_matrix" / marker).write_text("{}", encoding="utf-8")
+    env = {"DATA_DIR": str(tmp_path), "MULTI_MATRIX_ENABLED": "true",
+           "MATRIX_HOST": "unused.invalid", "MULTI_MATRIX_ONLY": "true" if marker is None else "false"}
+    runtime = build_runtime(run.load_settings(env), environ=env,
+                            matrix_factory=lambda *_a, **_kw: pytest.fail("legacy client created"))
+    assert runtime.api_host == "127.0.0.1"
+    assert runtime.address is None and runtime.multi_matrix.exclusive
+    assert not await runtime.connect()
+    assert not await runtime.commands.switch(1)
+    assert not await runtime.commands.recall_preset(1)
+    assert not await runtime.commands.send_cec("output", 1, "on")
+    assert not (await runtime.reconfigure(MatrixAddress("unused.invalid", password="test"))).success
+    await runtime.stop()
+
+
+def test_exclusive_mode_requires_shared_control(tmp_path):
+    env = {"DATA_DIR": str(tmp_path), "MULTI_MATRIX_ONLY": "true"}
+    with pytest.raises(ValueError, match="MULTI_MATRIX_ENABLED"):
+        build_runtime(run.load_settings(env), environ=env, matrix_factory=MatrixDouble)
 
 
 async def state_of(tmp_path: Path, enabled: str) -> tuple[dict, int, bool]:

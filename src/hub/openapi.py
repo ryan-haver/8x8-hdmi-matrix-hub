@@ -496,6 +496,9 @@ def _responses(route: RouteInfo) -> dict[str, Any]:
         }
     if route.method == "POST" and route.path == "/api/v2/scenes":
         responses["201"] = responses.pop("200")
+    if route.method == "POST" and route.path == "/api/multi-matrix/scenes/{scene_id}/run":
+        responses["202"] = responses.pop("200")
+        responses["202"]["description"] = "Accepted. Follow the run receipt to learn the outcome."
     if route.method == "POST" and route.path == "/api/v2/scenes/{scene_id}/execute":
         responses["207"] = {
             "description": "Partial execution; data records completed steps and errors.",
@@ -585,6 +588,15 @@ def _operation(route: RouteInfo, security: Sequence[dict[str, Any]]) -> dict[str
                     "required": False,
                     "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True}}},
                 }
+    if route.method == "POST" and route.path == "/api/multi-matrix/scenes/{scene_id}/run":
+        operation["requestBody"] = {
+            "required": True,
+            "content": {"application/json": {"schema": {
+                "type": "object", "required": ["idempotency_key"], "additionalProperties": False,
+                "properties": {"idempotency_key": {"type": "string", "minLength": 1},
+                               "preview_digest": {"type": ["string", "null"]}},
+            }}},
+        }
     if route.method == "POST" and route.path.startswith("/api/multi-matrix/computers/"):
         action = route.path.rsplit("/", 1)[1]
         operation["x-auth-condition"] = "Requires HTTPS or local loopback and both PINs configured."

@@ -416,6 +416,8 @@ class DeviceObservation:
     observed_at: datetime
     routes: Mapping[PortRef, PortRef | None] = field(default_factory=dict)
     layouts: Mapping[PortRef, SetLayout] = field(default_factory=dict)
+    audio_isolated: bool = False
+    streaming: frozenset[PortRef] = frozenset()
 
     def __post_init__(self) -> None:
         _require_utc(self.observed_at)

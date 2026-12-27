@@ -1,5 +1,9 @@
 # Multi-matrix handoff
 
+For the current Windows participation and hardware gates, use the
+[acceptance checklist](../validation/HDMI_ACCEPTANCE.md). The historical
+results below predate computer sharing.
+
 Updated 2026-12-26. The reviewed baseline for this follow-up is `7907ed89` on
 `wp-runtime-completion` (draft PR #38). For setup and recovery see
 [First shared scene](../FIRST_SHARED_SCENE.md).

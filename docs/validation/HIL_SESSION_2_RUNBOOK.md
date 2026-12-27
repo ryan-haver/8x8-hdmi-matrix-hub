@@ -1,5 +1,9 @@
 # Hardware session 2: runbook
 
+**Historical setup only.** Addresses, wiring, branch, credentials and write
+permissions in this document do not apply to the current installation.
+Start with the [current acceptance checklist](HDMI_ACCEPTANCE.md).
+
 This session gets the v0.2.0 hardware proof (V4) for routing, presets, matrix power and TV CEC power,
 on your BK-808 at `192.168.0.100`. You run every command in your own PowerShell, so the hardware
 results are attested by you (`--operator "Ryan Haver"`). Allow about 60-90 minutes.

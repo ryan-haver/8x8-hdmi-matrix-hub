@@ -1550,6 +1550,11 @@ single-use code in the JSON body. Send the returned credential only as
 credentials out of URLs, logs and screenshots. General control API keys
 cannot authorize these operations.
 
+The running Flic integration also exposes `GET /api/integrations/flic/shared-scenes`
+and `POST /api/integrations/flic/shared-scenes/{scene_id}/run`. Its run action waits
+for completion. The general scene run endpoint returns HTTP 202 with a receipt
+and requires an `idempotency_key`. Follow the run ID to check completion.
+
 ---
 
 ## Complete OpenAPI 3.1 Route Catalog

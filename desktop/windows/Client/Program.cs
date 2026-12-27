@@ -174,7 +174,8 @@ internal sealed partial class Tray : Form
         start.Click += async (_, _) =>
         {
             if (scenes.SelectedItem is Scene scene && armed)
-                await Exchange(new { action = "request", scene.SceneId, RequestId = Guid.NewGuid().ToString("N") });
+                await Exchange(new { action = "request", scene.SceneId, scene.Revision, scene.SetupRevision,
+                    RequestId = Guid.NewGuid().ToString("N") });
         };
         accept.Click += async (_, _) => await Consent(false);
         approve.Click += async (_, _) => await Consent(true);
@@ -262,6 +263,8 @@ internal sealed partial class Tray : Form
     private void State(string message)
     {
         if (IsDisposed) return;
+        if (feed.Uncertain && !message.StartsWith("CHECK HDMI NOW", StringComparison.Ordinal))
+            message = "CHECK HDMI NOW · " + message;
         state.Text = message;
         icon.Text = message[..Math.Min(60, message.Length)];
         icon.Icon = feed.Uncertain ? SystemIcons.Warning : feed.Enabled ? SystemIcons.Error : SystemIcons.Application;

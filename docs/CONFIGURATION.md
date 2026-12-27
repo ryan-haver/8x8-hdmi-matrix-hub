@@ -145,6 +145,8 @@ As documented in `src/hub/env.py`, several low-level transport, security, and mo
 | `OREI_AUTO_RECONNECT` | `"true"` | Boolean (`true`/`false`) | `false` | Automatically reconnect to the matrix when the connection drops. |
 | `OREI_USE_TELNET_CEC` | `"false"` | Boolean (`true`/`false`) | `false` | Prefer Telnet (`s cec ...!`) over HTTP for CEC commands when Telnet is connected. |
 | `MULTI_MATRIX_ENABLED` | `"false"` | Boolean (`true`/`false`) | `false` | Several matrices with shared scenes, buttons and schedules ([api/MULTI_MATRIX_API_V1.md](api/MULTI_MATRIX_API_V1.md)). |
+| `MULTI_MATRIX_ONLY` | `"false"` | Boolean (`true`/`false`) | `false` | Requires shared control. Disable the legacy matrix connection and its reconfiguration, bind the REST server to IPv4 loopback and permit [computer enrollment](../desktop/windows/README.md). Existing computer records keep this isolation on restart, including failed shared startup. |
+| `API_LOOPBACK_ONLY` | `"false"` | Boolean (`true`/`false`) | `false` | Bind the REST UI and API to 127.0.0.1. Used by local read-only API hardware validation. Other listeners such as Remote 3 have separate settings. |
 | `OREI_MAX_RETRIES` | `"5"` | Integer (`1`–`20`) | `false` | Maximum connection/command retry attempts (clamped to `1..20`). |
 | `OREI_RETRY_DELAY` | `"1.0"` | Float (`0.1`–`30.0`) | `false` | Initial backoff delay in seconds between retries (clamped to `0.1..30.0`). |
 | `OREI_MAX_RETRY_DELAY` | `"60.0"` | Float (`1.0`–`300.0`) | `false` | Maximum backoff delay in seconds between retries (clamped to `1.0..300.0`). |

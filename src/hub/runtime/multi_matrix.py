@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Collection, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -156,9 +156,11 @@ class MultiMatrix:
         driver: Callable[[Link, Login | None], OreiMatrix] = open_driver,
         timing: SessionTiming = SessionTiming(),
         legacy: PersistencePaths | None = None,
+        exclusive: bool = True,
     ) -> None:
         self._folder = folder
         self._legacy = legacy
+        self.exclusive = exclusive
         self._registry: InstallationRegistry | None = None
         self._owner = ProcessLock(folder / "installation.lock")
         self._lifecycle = asyncio.Lock()
@@ -378,7 +380,8 @@ class MultiMatrix:
 
     def _open(self, device_id: str, endpoint: str) -> DeviceTransport:
         target = self._by_endpoint[endpoint]
-        return Bk808Transport(target.device, self._driver(target.link, target.login), self._clock, write_verdict)
+        return Bk808Transport(target.device, self._driver(target.link, target.login), self._clock, write_verdict,
+                              check_audio=lambda: self.computers.reserved)
 
     async def _verify(self, device_id: str, endpoint: str, transport: DeviceTransport) -> bool:
         expected = self._by_endpoint[endpoint].link.hardware_address
@@ -414,7 +417,9 @@ class MultiMatrix:
 
     async def devices(self) -> list[dict[str, Any]]:
         """The state of every device that can be controlled, from the last regular reading."""
-        fences = await self._journal.fences()
+        return self._device_states(await self._journal.fences())
+
+    def _device_states(self, fences: Collection[Fence]) -> list[dict[str, Any]]:
         found = []
         for device in self._saved.setup.topology.devices:
             if not device.capabilities:

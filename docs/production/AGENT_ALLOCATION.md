@@ -1,5 +1,17 @@
 # Agent allocation and execution ledger
 
+## Acceptance audit — 2026-12-27
+
+The native reviewers `pc_stage`, `hub_stage` and `api_stage` approved tree
+`6e74c888` at `efed151b`. [CI 52161889269](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/52161889269)
+passed after retry. The owner requested a deeper acceptance review. Read-only
+reviewers `native_audit`, `routing_audit` and `clients_audit` inspected that
+baseline. The integration lead owns fixes for controller exclusivity, physical
+route and audio checks, Windows readiness, client contracts and the simulator
+rehearsal. Recheck the exact staged tree before commit. Use the
+[acceptance checklist](../validation/HDMI_ACCEPTANCE.md). No live acceptance,
+physical isolation, deployment, visual approval or release is claimed.
+
 ## Paired HDMI senders — 2026-12-27
 
 Independent native reviewer `plan_review` approved the planning and workflow

@@ -151,7 +151,8 @@ internal sealed partial class Tray
             };
             var keep = remember && source.Mode != "window";
             var scene = scenes.Items.Cast<Scene>().Single(s => s.SceneId == group.SceneId && s.Role == "send");
-            var question = $"{Describe(group, scene)}\n\n{details}\n{preview.Width} × {preview.Height} at {preview.Refresh}\n" +
+            var question = $"{Describe(group, scene)}\n\n{details}\n{preview.Width} × {preview.Height} at {preview.Refresh} " +
+                $"({preview.Refresh.Numerator}/{preview.Refresh.Denominator} Hz)\n" +
                 $"{audio}\n\n" + (keep ? "Allow automatic starts for this exact request for 24 hours?" : "Share once?");
             busy = true;
             bool yes;
@@ -276,9 +277,10 @@ internal sealed partial class Tray
         if (g.State == "invited" && member.Status == "invited" && approvedSession == null)
         {
             if (a.Approvals.TryGetValue(g.Scope, out var known) && known.Selection.Mode is "extend" or "mirror" &&
+                g.AllowsSavedSource(known.Selection, Selected) &&
                 known.Until > DateTimeOffset.UtcNow && Interactive())
             {
-                var plan = feed.Preview(a.Output, known.Selection, a.Timing);
+                var plan = feed.Preview(a.Output, known.Selection, a.Timing, known.Color);
                 if (known.Covers(g.Scope, known.Selection, plan.EffectiveTiming, DateTimeOffset.UtcNow))
                 {
                     Begin(g, plan, known.Selection);
@@ -295,25 +297,27 @@ internal sealed partial class Tray
         if (g.State == "preparing" && member.Status == "accepted" && !readySent)
         {
             if (member.Mode != feed.SourceMode) throw new InvalidOperationException("Source mode changed.");
-            if (feed.Arming && feed.PrepareBeforeRoute)
+            if (feed.Arming)
             {
                 State("Preparing · activating HDMI behind isolated routes");
                 feed.Enable(Permitted, message => StopLocal(message));
+                if (feed.Uncertain || !Permitted()) return null;
                 if (feed.Enabled) State("Preparing · HDMI on · waiting for routing");
             }
             if (!Permitted() || (member.Mode == "window" && !feed.WindowReady)) return null;
+            feed.Check();
+            if (!Permitted() || !Interactive()) throw new InvalidOperationException("Preparation expired.");
             readySent = true;
-            return new { action = "ready", g.SessionId };
+            return new { action = "ready", g.SessionId, SourceActive = true };
         }
         if (g.State == "live")
         {
             if (!readySent) throw new InvalidOperationException("Unexpected route confirmation.");
-            if (feed.Arming) feed.Enable(Permitted, message => StopLocal(message));
-            if (!Permitted() || !feed.Enabled) return null;
+            if (!Permitted() || !feed.Enabled || feed.Uncertain) throw new InvalidOperationException("Output not ready.");
             feed.Check();
             if (pendingApproval is Approval approved)
             {
-                a.Approvals[approved.Scope] = approved;
+                a.Approvals[approved.Scope] = approved with { Color = feed.Color };
                 a.Save();
                 pendingApproval = null;
             }
@@ -321,4 +325,5 @@ internal sealed partial class Tray
         }
         return null;
     }
+
 }

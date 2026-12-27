@@ -171,7 +171,8 @@ test('two senders can decline or report ready, live and stopping. Recovery requi
   await request();
   const sent = hub.calls.filter((call) => call.action === 'request');
   expect(sent).toHaveLength(2);
-  expect(sent[0]).toEqual({ action: 'request', scene_id: 'group-show', request_id: expect.stringMatching(/^[a-z0-9]+$/) });
+  expect(sent[0]).toEqual({ action: 'request', scene_id: 'group-show', request_id: expect.stringMatching(/^[a-z0-9]+$/),
+    revision: expect.any(String), setup_revision: expect.any(String) });
   expect(sent[0].request_id).not.toBe(sent[1].request_id);
   hub.session!.state = 'preparing';
   hub.session!.participants[0].status = 'ready';

@@ -42,6 +42,7 @@ async def test_computer_endpoints_fail_closed_without_shared_control(data_hub, s
     assert response.status == 503
     assert (await response.json())["data"] is None
     assert response.headers["Cache-Control"] == "no-store"
+    assert not response.cookies
     assert sim_writes(simulator) == []
 
 

@@ -105,7 +105,8 @@ jobs:
   test:
     name: Tests (pytest)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The full suite reached 99% at the old 15-minute limit on a hosted runner.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:

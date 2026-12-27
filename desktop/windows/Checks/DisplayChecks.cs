@@ -141,6 +141,15 @@ internal static class DisplayChecks
         var extended = display.Apply(plan);
         Expect(fake.Calls.SequenceEqual([true, true, false]));
         Expect(extended.Active && !extended.Primary && extended.DeviceName == "secondary");
+        display.VerifyActive(plan, extended);
+        var active = fake.Active[1];
+        fake.Active[1] = active with { Signal = active.Signal with { TotalWidth = active.Signal.TotalWidth + 1 } };
+        Throws<InvalidOperationException>(() => display.VerifyActive(plan, extended));
+        fake.Active[1] = active;
+        fake.OutputColor = null;
+        Throws<InvalidOperationException>(() => display.VerifyActive(plan, extended));
+        fake.OutputColor = Sdr;
+        display.VerifyActive(plan, extended);
         Expect(extended.Left == 3840 && extended.Top == 0 && extended.DesktopWidth == 3840 && extended.DesktopHeight == 2160);
         Throws<InvalidOperationException>(() => display.Apply(plan));
         Throws<InvalidOperationException>(() => display.Preview(Hdmi, DisplayAction.Extend));

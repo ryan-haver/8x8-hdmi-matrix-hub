@@ -622,6 +622,19 @@ async def rate_limit_middleware(request: web.Request, handler):
     client_ip = _get_client_ip(request)
 
     bucket = "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write"
+    if path == "/api/multi-matrix/computers/session" and request.method == "POST":
+        # Several clients can share a trusted loopback proxy. Only a verified
+        # enrollment gets an independent bounded bucket. Never key by the raw token.
+        from hub.runtime.computers import ComputerError
+
+        hub = getattr(request.app.get("hub_runtime"), "multi_matrix", None)
+        if hub and hub.running:
+            try:
+                client_id = hub.computers.authorize(request.headers.get("X-Computer-Token", ""))
+            except ComputerError:
+                pass  # invalid or absent credentials still consume the normal peer allowance
+            else:
+                client_ip = "paired-" + client_id
     if not await _check_rate_limit(client_ip, bucket):
         _LOG.warning(f"Rate limit exceeded for {client_ip}")
         return _json_response(False, error="Rate limit exceeded. Please slow down.", status=429)

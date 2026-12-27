@@ -369,6 +369,9 @@ async def test_a_hub_without_shared_scenes_is_asked_once(tmp_path, component, ki
                 hub.requests.clear()
                 assert [await client.shared_scenes() for _ in range(3)] == [None] * 3
                 assert hub.asked() == [("GET", API)]
+                client._probe_after = 0
+                assert await client.shared_scenes() is None
+                assert hub.asked() == [("GET", API)] * 2
         assert await hub.local().shared_scenes() is None
         assert (await hub.ask("GET", FLIC))[1]["data"] == {"scenes": [], "matrices": []}
         for client in CLIENTS:

@@ -125,6 +125,19 @@ public sealed class WindowsDisplays
         }
     }
 
+    public void VerifyActive(DisplayPlan plan, DisplayTarget active)
+    {
+        lock (Gate)
+        {
+            if (plan.Owner != this || plan.Action == DisplayAction.Detach || !active.Active)
+                throw new InvalidOperationException("Missing active HDMI plan.");
+            var current = api.Query();
+            plan.Before.Verify(current, plan.Routes, plan.Key, after: true);
+            if (current.Resolve(plan.Output).Target != active)
+                throw new InvalidOperationException("HDMI connector or color mode changed.");
+        }
+    }
+
     public DisplayTarget Apply(DisplayPlan plan)
     {
         lock (Gate)

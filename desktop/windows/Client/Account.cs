@@ -8,15 +8,24 @@ namespace MatrixHub.Client;
 
 internal sealed record Port(string DeviceId, string PortId);
 internal sealed record Pairing(string InstallationId, string ClientId, string Token, string Name, Port Source);
-internal sealed record Scene(string SceneId, string Name, string Role)
+internal sealed record Scene(string SceneId, string Name, string Role, string Revision, string SetupRevision)
 {
     public override string ToString() => $"{Name}   ·   {(Role == "send" ? "Send from this PC" : "Invite senders")}";
 }
 internal sealed record Participant(string ClientId, string Name, string Status, string? Mode);
 internal sealed record Receiver(string ClientId, string Name, string Port, bool Capture);
 internal sealed record Session(string SessionId, string SceneId, string State, string Requester, string Scope,
-                               Receiver[] Destinations, Participant[] Participants, string Reason)
+                               Receiver[] Destinations, Participant[] Participants, string Reason, bool? SelfRequested)
 {
+    // A poll can be the first reply after a lost request. Unknown origin is never
+    // permission to override the source selected on this computer.
+    public bool AllowsSavedSource(Selection saved, Func<Selection> local)
+    {
+        if (SelfRequested == false) return true;
+        try { return SelfRequested == true && local() == saved; }
+        catch (InvalidOperationException) { return false; }
+    }
+
     // A restarted process must cancel its previous participation. Polls alone renew a lease.
     public bool RequiresStop(Session? approved, string clientId) =>
         State != "stopping" && approved?.SessionId != SessionId &&
@@ -35,10 +44,10 @@ internal sealed record Status(string InstallationId, string ClientId, int LeaseS
 internal sealed record Envelope<T>(bool Success, T? Data, string? Error);
 internal sealed record Selection(string Mode, Connector? Mirror, bool Audio, string? WindowKey);
 internal sealed record Approval(string Scope, Selection Selection, DisplayTiming Timing,
-                                DateTimeOffset Until)
+                                DateTimeOffset Until, DisplayColor? Color = null)
 {
     public bool Covers(string scope, Selection source, DisplayTiming timing, DateTimeOffset now) =>
-        Scope == scope && Selection == source && Until > now && Timing == timing &&
+        Color != null && Scope == scope && Selection == source && Until > now && Timing == timing &&
         source.Mode is "extend" or "mirror";
 }
 

@@ -79,6 +79,24 @@ def test_catalog_scenario_is_read_only_and_proves_v4_on_a_matrix(tmp_path: Path,
     check = next(c for c in record["checks"] if "every slot" in c["description"])
     assert check["result"] == "pass" and "8 slots agree" in check["detail"]
 
+    # The hardware adapter has no command log. Verify the entire simulated wire
+    # history too, including launch, sync, independent reads and teardown.
+    async def wire_log():
+        async with SimDevice(fake_matrix.control_url) as dev:
+            return await dev.log()
+
+    log = asyncio.run(wire_log())
+    http = {"login", "get status", "get system status", "get input status", "get output status",
+            "get video status", "get cec status", "get ext-audio status", "get network"}
+    presets = {f"r preset {n}" for n in range(1, 9)}
+    allowed = {"http": http, "telnet": {"<connect>", "status", *presets}}
+    assert all(not row.get("mutated") and row["command"] in allowed[row["channel"]] for row in log)
+    assert presets <= {row["command"] for row in log if row["channel"] == "telnet"}
+    assert "get video status" in {row["command"] for row in log if row["channel"] == "http"}
+    env = record["environment"]["hub"]["env"]
+    assert env["API_LOOPBACK_ONLY"] == "true"
+    assert env["MULTI_MATRIX_ENABLED"] == env["FLIC_ENABLED"] == "false"
+
 
 def test_preset_routing_verdict():
     slot = [4] * 8

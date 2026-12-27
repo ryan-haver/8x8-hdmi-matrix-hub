@@ -23,18 +23,22 @@ the client's control.
 ## Commission a computer
 
 1. Back up the entire installation using the [upgrade procedure](../../docs/planning/MULTI_MATRIX_UPGRADE.md).
-   Deploy this same version of the hub with shared control enabled, set both
+   Use a dedicated host-native hub with `MULTI_MATRIX_ENABLED=true` and
+   `MULTI_MATRIX_ONLY=true`. Upgrade all PCs and the hub together. Set both
    admin and control PINs and configure authenticated HTTPS on the LAN.
    A local test may use numeric loopback over HTTP. For TLS termination,
    restrict the backend to a trusted local reverse proxy on loopback,
    allow only the intended Host and Origin, disable request-body and token
    logging and reject plaintext requests at the proxy. The hub does not
-   trust forwarded protocol headers from remote peers.
+   trust forwarded protocol headers from remote peers. See the proxy settings below.
 2. Under **Setup**, create one HDMI source per sending PC and represent
    any capture device separately. Define every physical matrix output and
    document every cable including splitters,
    configure private sources and recording inputs and save. Ensure no other
    controller, legacy API or front panel can switch the same paths.
+   Verify the matrix is on, the required output streams are enabled and all
+   eight external audio outputs are disabled on every configured matrix.
+   A private or protected path cannot be overridden by a PC approval.
 3. Make a shared scene using **Add a picture** for each sender. Wait steps
    are supported. Every source in a computer scene must be a paired sender.
    Use explicit destinations and choose a path through multiple matrices.
@@ -101,7 +105,7 @@ only then clear the hold under **Computers**. An unknown switch result still
 requires the hub's separate [blocked-output procedure](../../docs/FIRST_SHARED_SCENE.md).
 Never clear either hold based only on the image displayed.
 
-### Before a repeat silent or window share
+### Before any repeat share
 
 Windows can add a new audio endpoint when it enables a display. The client
 therefore checks silent audio **after** enabling HDMI and before routing
@@ -111,10 +115,37 @@ ordinary shared scene editor to save a separate reset scene. For each
 affected output choose a verified nonprivate standby source. Preview all
 hops, run that scene and check the matrix readback before inviting the PC
 again. Do not reset unrelated outputs. If no safe standby source exists,
-keep the feed stopped. A desktop or mirror with explicit system audio consent
-can instead wait to enable HDMI until the exact recipients are confirmed.
-If any existing receiver falls outside the approved group, reset its route
-first even with system audio enabled.
+keep the feed stopped. All modes, including desktop and mirror with audio,
+must prove activation behind isolation before the hub can switch. A saved
+approval cannot replace a route reset. Live means the senders reported
+ready and the matrix selectors and streams verified. Check the actual
+receiver separately.
+
+### Controller and proxy
+
+Use a separate data directory and one hub process for the entire installation.
+Exclusive mode binds the REST server to IPv4 loopback and disables the legacy
+single-matrix connection. The presence of either computer registry file keeps
+both restrictions on restart, even if shared control fails. Keep that data
+together. To return to single-matrix operation, first stop and physically
+disconnect every sender, resolve holds, revoke all computers, stop the hub
+and restore a verified pre-enrollment installation backup. Keep the newer
+data for recovery. Never remove a marker to bypass a hold.
+
+For a remote client use a TLS reverse proxy on the same host and in the
+same network namespace as the hub. For a controller named `hub.example.test`,
+set `ALLOWED_HOSTS=hub.example.test` and
+`CORS_ALLOWED_ORIGINS=https://hub.example.test` on the hub. Substitute the
+actual name and include the port on the origin for nonstandard HTTPS.
+Forward the original Host, Origin, cookies and computer header to the IPv4
+loopback REST port. Support WebSocket upgrades. Reject unexpected hostnames
+and plaintext at the proxy, strip untrusted forwarding headers, use a
+certificate trusted by every PC and keep both PINs configured. Restrict
+access to authorized devices. The default Docker bridge does not provide
+the required loopback peer. Do not publish a plaintext backend port.
+Check HTTPS from a second PC first. Pair on the isolated bench with the
+intended connector attached and production receivers and capture paths
+physically disconnected. Pairing requires an available display.
 
 ## Participant protocol
 
@@ -131,9 +162,15 @@ envelope with caching disabled.
 
 Send an `action` field except for pairing. Both issue and grant require
 `setup_revision` and a `scene_revisions` map keyed by the selected scene
-IDs from the reviewed form. Session actions other than
+IDs from the reviewed form. A request also requires the saved scene
+`revision` and `setup_revision` from the current catalog. A ready event must
+include `source_active: true` after local verification. Session actions other than
 poll and request identify the exact session. The initiating client uses
-a fresh request ID for a new user action. Poll once per second and stop
+a fresh request ID for a new user action. Each visible session includes
+`self_requested` for this client, including on polls after a lost reply.
+Require the current local selection to match before applying a saved
+approval to a self-request. A missing flag requires fresh consent.
+Poll once per second and stop
 on loss of the grant or lease. The normal sequence is invited, preparing,
 routing, live, stopping and finally no session. The hub permits one group
 at a time. Permissions do not transfer across a setup edit. Re-pair after

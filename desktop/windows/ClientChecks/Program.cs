@@ -8,6 +8,37 @@ static void Check(bool truth)
     if (!truth) throw new Exception("Client contract mismatch");
 }
 
+// Only the simulator fixture may supply a one-time code on stdin. No tray,
+// display calls, local account or startup registration are involved.
+if (args is ["--simulator", var rawPort])
+{
+    using var smoke = new Hub($"http://127.0.0.1:{ushort.Parse(rawPort)}");
+    var pc = await smoke.Pair(Console.ReadLine() ?? throw new InvalidDataException());
+    var poll = await smoke.Send(pc, new { action = "poll" });
+    var desk = poll.Scenes.Single();
+    Check(desk.SceneId == "desk" && desk.Role == "send");
+    var requested = await smoke.Send(pc, new { action = "request", desk.SceneId, desk.Revision, desk.SetupRevision,
+        RequestId = Guid.NewGuid().ToString("N") });
+    var group = requested.Session!;
+    var recovered = (await smoke.Send(pc, new { action = "poll" })).Session!;
+    Check(recovered.SelfRequested == true && recovered.SessionId == group.SessionId);
+    Check(!recovered.AllowsSavedSource(new("mirror", null, true, null), () => new("window", null, false, "window")));
+    Check(group.State == "invited" && group.Destinations.Single().ClientId == pc.ClientId);
+    var accepted = await smoke.Send(pc, new { action = "accept", group.SessionId, group.Scope, mode = "extend", audio = false });
+    Check(accepted.Session!.Permits(group, pc.ClientId, "extend", true, true, 1, 2));
+    var next = await smoke.Send(pc, new { action = "ready", group.SessionId, SourceActive = true });
+    for (int i = 0; i < 80 && next.Session?.State == "routing"; i++)
+    {
+        await Task.Delay(50);
+        next = await smoke.Send(pc, new { action = "poll" });
+    }
+    Check(next.Session?.State == "live" && next.Session.Permits(group, pc.ClientId, "extend", true, true, 1, 2));
+    await smoke.StopAndConfirm(pc, group.SessionId);
+    Check((await smoke.Send(pc, new { action = "poll" })).Session == null);
+    Console.WriteLine("Loopback client contract passed.");
+    return;
+}
+
 foreach (var url in new[] { "http://example.org", "https://x/key", "https://name:password@example.org",
                             "https://x/?key", "file:///a", "http://localhost:8000" })
 {
@@ -22,6 +53,8 @@ var timing = new DisplayTiming(target, 1, 1, 148500000, new(67500, 1), new(60, 1
 var now = DateTimeOffset.UtcNow;
 var selection = new Selection("extend", null, false, null);
 var grant = new Approval("approved", selection, timing, now.AddDays(1));
+Check(!grant.Covers("approved", selection, timing, now));
+grant = grant with { Color = new(false, 0, 8, 0) };
 Check(grant.Covers("approved", selection, timing, now));
 Check(!grant.Covers("another", selection, timing, now));
 Check(!grant.Covers("approved", selection with { Audio = true }, timing, now));
@@ -40,6 +73,9 @@ var status = await client.Send(identity, new { action = "poll" });
 Check(status.Scenes.Single().SceneId == "games" && status.Session?.State == "invited");
 Check(status.Session!.Participants.Single().Mode == null && status.Session.Destinations.Single().Capture);
 var invited = status.Session;
+Check(!invited.AllowsSavedSource(selection, () => selection));
+Check((invited with { SelfRequested = true }).AllowsSavedSource(selection, () => selection));
+Check((invited with { SelfRequested = false }).AllowsSavedSource(selection, () => throw new InvalidOperationException()));
 var preparing = invited with { State = "preparing", Participants = [new("pc", "PC", "accepted", "extend")] };
 bool MayEnable(Session s) => s.Permits(invited, "pc", "extend", true, true, 10, 20);
 Check(!MayEnable(invited) && MayEnable(preparing));
@@ -101,7 +137,7 @@ internal sealed class SimulatedHub : HttpMessageHandler
              json.GetProperty("scene_id").GetString() != "games")) throw new Exception();
         return Reply("""
             {"installation_id":"home","client_id":"pc","lease_seconds":15,"stale":false,
-             "scenes":[{"scene_id":"games","name":"Games","role":"send"}],
+             "scenes":[{"scene_id":"games","name":"Games","role":"send","revision":"scene","setup_revision":"setup"}],
              "session":{"session_id":"123","scene_id":"games","state":"invited","scope":"approved",
              "requester":"User","destinations":[{"client_id":"pc","name":"Sink","port":"in","capture":true}],
              "participants":[{"client_id":"pc","name":"PC","status":"invited"}],"reason":""}}

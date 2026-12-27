@@ -44,7 +44,21 @@ def _redact(value):
 class HubRuntime:
     def __init__(self, settings, *, environ, prepared, managers, address, matrix_factory):
         self.settings, self.environ = settings, dict(environ)
-        self.api_host = "0.0.0.0"
+        enabled = {"1", "true", "yes", "on"}
+        only = self.environ.get("MULTI_MATRIX_ONLY", "").strip().lower() in enabled
+        shared = self.environ.get("MULTI_MATRIX_ENABLED", "").strip().lower() in enabled
+        folder = prepared.paths.data_dir / "multi_matrix"
+        # A restart with lost environment settings must not bring the legacy writer back
+        # while an enrollment or recovery hold may exist, even if shared startup fails.
+        enrolled = any((folder / file).exists() or (folder / file).is_symlink()
+                       for file in ("computers.required", "computers.json"))
+        if only and not shared:
+            raise ValueError("MULTI_MATRIX_ONLY requires MULTI_MATRIX_ENABLED")
+        self.shared_only = only or enrolled
+        if self.shared_only:
+            address = None
+        local = self.environ.get("API_LOOPBACK_ONLY", "").strip().lower() in enabled
+        self.api_host = "127.0.0.1" if local or self.shared_only else "0.0.0.0"
         self.prepared, self.managers = prepared, managers
         self.address, self.matrix_factory = address, matrix_factory
         self.bus = EventBus()
@@ -74,10 +88,10 @@ class HubRuntime:
         self.loader = build_integration_loader(self.environ)
         self.server = None
         self.multi_matrix = None
-        if self.environ.get("MULTI_MATRIX_ENABLED", "").strip().lower() in ("1", "true", "yes", "on"):
+        if shared:
             from .multi_matrix import MultiMatrix
 
-            self.multi_matrix = MultiMatrix(prepared.paths.data_dir / "multi_matrix", legacy=prepared.paths)
+            self.multi_matrix = MultiMatrix(folder, legacy=prepared.paths, exclusive=self.shared_only)
         self.driver_metadata = driver_metadata_path()
         self._temporary_metadata = None
         self._process_lock = None
@@ -249,12 +263,16 @@ class HubRuntime:
 
     async def command(self, method, *args, **kwargs):
         async with self.operation():
+            if self.shared_only:
+                return False
             result = await method(*args, **kwargs)
             self.request_refresh()
             return result
 
     async def protocol(self, name, *args, **kwargs):
         async with self.operation():
+            if self.shared_only:
+                return None if name.startswith("get_") else False
             result = await getattr(self.service.client, name)(*args, **kwargs)
             if not name.startswith(("get_", "is_")):
                 self.request_refresh()
@@ -510,6 +528,8 @@ class HubRuntime:
             atomic_write_json(path, updated)
 
     async def reconfigure(self, address: MatrixAddress, *, persist=False) -> ReconfigureResult:
+        if self.shared_only:
+            return ReconfigureResult(False, "disabled", False)
         async with self._reconfigure_lock:
             if self._stopping:
                 raise RuntimeError("Hub runtime is stopping")

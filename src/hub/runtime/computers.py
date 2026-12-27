@@ -70,7 +70,8 @@ def read_registry(path: Path, installation: str) -> Doc:
 
 
 def validate_routes(setup: Doc, states: list[Doc], destinations: dict[Port, set[Port]],
-                    changes: list[Doc], isolated: set[Port], *, switching: bool = False) -> None:
+                    changes: list[Doc], isolated: set[Port], *, switching: bool = False,
+                    streaming: set[Port] | None = None) -> None:
     """Check every existing and possible new recipient, including fan-out on untouched outputs."""
     cables: dict[Port, list[Port]] = {}
     for cable in setup["connections"]:
@@ -112,6 +113,8 @@ def validate_routes(setup: Doc, states: list[Doc], destinations: dict[Port, set[
             if plug[0] in matrices:
                 for out, inputs in mapping.items():
                     if plug in inputs:
+                        if streaming is not None:
+                            require(out in streaming, "Verify that every selected matrix output stream is enabled")
                         found.update(sinks(out, mapping, path | {output}))
             else:
                 require(all(p["direction"] == "input" for p in devices[plug[0]]["ports"]),
@@ -121,7 +124,7 @@ def validate_routes(setup: Doc, states: list[Doc], destinations: dict[Port, set[
 
     for source, wanted in destinations.items():
         if source in isolated and not switching:
-            require(not sinks(source, before, frozenset()), "Route receivers away from this PC before silent or window preparation")
+            require(not sinks(source, before, frozenset()), "Route receivers away from this PC before preparation")
         require(sinks(source, after, frozenset()) == wanted, "The signal could reach an unintended receiver")
         require(sinks(source, routes, frozenset()) <= wanted, "A transient route could reach another receiver")
 
@@ -150,6 +153,13 @@ class Computers:
         g = self.group
         if not g or g["state"] not in ("preparing", "routing") or self.expired(g):
             return {}
+        if g["state"] == "routing":
+            # The gate invokes this synchronously at the actual send. Check every matrix,
+            # including downstream devices which this particular step will not switch.
+            try:
+                self.check_paths(g, g["plan"]["steps"], preparing=True)
+            except ComputerError:
+                return {}
         return {g["principal"]: Principal(self.hub.installation_id, g["principal"], frozenset(g["matrices"]))}
 
     def expired(self, g: Doc) -> bool:
@@ -202,6 +212,7 @@ class Computers:
                 continue
             sources = [s["source"] for s in scene["steps"] if s["kind"] == "show_source"]
             result.append({"scene_id": scene["scene_id"], "name": scene["name"], "revision": item["revision"],
+                           "setup_revision": c["setup"],
                            "role": "send" if c["source"] in sources else "control"})
         return result
 
@@ -226,7 +237,7 @@ class Computers:
         g = self.group
         if not g:
             hold = self.data["hold"]
-            return {**hold, "state": "uncertain", "participants": []} if hold else None
+            return {"participants": [], **hold, "state": "uncertain"} if hold else None
         return {"session_id": g["session_id"], "scene_id": g["scene_id"], "state": g["state"],
                 "requester": g["requester"], "scope": g["scope"], "destinations": g["labels"],
                 "participants": [{"client_id": cid, "name": self.data["clients"][cid]["name"], "status": member["status"], "mode": member.get("mode")}
@@ -295,6 +306,7 @@ class Computers:
                 return {}
             require(not self.reserved and self.group is None, "Stop sharing before changing permissions")
             require(action in ("issue", "grant"), "Unknown action", 400)
+            require(self.hub.exclusive, "Start the hub with MULTI_MATRIX_ONLY=true before enrolling computers")
             setup = self.hub.setup()
             base = {"grants": self.grants(body.get("scene_ids")), "setup": setup["revision"]}
             require(body.get("setup_revision") == base["setup"] and body.get("scene_revisions") == base["grants"],
@@ -321,6 +333,7 @@ class Computers:
             return {"client_id": cid, "code": code, "expires_in": PAIR_SECONDS}
 
     async def request(self, body: Doc, caller: str) -> Doc:
+        require(self.hub.exclusive, "Start the hub with MULTI_MATRIX_ONLY=true before sharing")
         sid = text(body, "scene_id")
         rid = text(body, "request_id")
         key = digest([caller, rid])
@@ -335,6 +348,8 @@ class Computers:
         grants = self.grants([sid])
         scene = self.hub.scene(sid)["scene"]
         setup = self.hub.setup()
+        require(body.get("setup_revision") == setup["revision"] and body.get("revision") == grants[sid],
+                "The requested scene or wiring changed. Refresh the catalog.")
         names = {d["device_id"]: d["name"] for d in setup["setup"]["devices"]}
         recorders = {d["device_id"] for d in setup["setup"]["devices"] if d["model_id"] == "hdmi-capture"}
         labels: list[Doc] = []
@@ -344,6 +359,8 @@ class Computers:
             if step["kind"] == "wait":
                 continue
             source, dest = step["source"], step["destination"]
+            require(dest not in setup["setup"]["policy"]["protected_inputs"],
+                    "Activating a computer could change a protected picture")
             matches = [cid for cid, c in clients.items() if c["source"] == source and c.get("token")
                        and sid in c["grants"] and self.current(c)]
             require(len(matches) == 1, "Each sender must be paired and authorized for this scene")
@@ -368,9 +385,6 @@ class Computers:
         return self.view() or {}
 
     async def verify(self, g: Doc, changes: list[Doc], preparing: bool = False, *, fresh: bool = False) -> None:
-        isolated = {port(self.data["clients"][cid]["source"]) for cid, m in g["members"].items()
-                    if preparing and (m["mode"] == "window" or not m["audio"])}
-        states = await self.hub.devices()
         if fresh:
             async def refresh(device_id: str) -> None:
                 active = self.hub._sessions.session(device_id)
@@ -381,24 +395,37 @@ class Computers:
                 require(updated.observation is not None and updated.observation is not previous,
                         "Could not obtain a new matrix reading")
 
-            await asyncio.gather(*(refresh(state["device_id"]) for state in states))
-            states = await self.hub.devices()
+            await asyncio.gather(*(refresh(state["device_id"]) for state in self.hub._device_states(())))
         require(not await self.hub._runner.fenced_outputs(), "Resolve all uncertain outputs before sharing")
+        self.check_paths(g, changes, preparing)
+
+    def check_paths(self, g: Doc, changes: list[Doc], preparing: bool) -> None:
+        isolated = set(g["destinations"]) if preparing else set()
+        streaming: set[Port] = set()
+        states = self.hub._device_states(())
+        require(states, "No matrix is available")
         for state in states:
             session = self.hub._sessions.session(state["device_id"])
             status = session.status() if session else None
             observed = status.observation if status else None
             require(observed and 0 <= (self.hub._clock() - observed.observed_at).total_seconds() <= LEASE_SECONDS,
                     "A matrix reading is missing or too old")
+            require(observed and observed.audio_isolated, "Verify matrix power and disable external audio extraction")
+            if observed:
+                streaming.update((output.device_id, output.port_id) for output in observed.streaming)
         validate_routes(self.hub.setup()["setup"], states, g["destinations"], changes, isolated,
-                        switching=g["state"] == "routing")
+                        switching=g["state"] == "routing", streaming=streaming)
 
     async def prepare(self, g: Doc) -> None:
         async with self.hub._saving, self.hub._runner.paused():
             require(g["revision"] == self.hub.setup()["revision"] and all(
                 self.current(self.data["clients"][cid]) for cid in g["members"]), "Setup or permissions changed")
             require(g["principal"] not in self.hub._saved.setup.principals, "Principal conflict")
-            await self.save(hold={"session_id": g["session_id"], "scene_id": g["scene_id"]})
+            participants = [{"client_id": cid, "name": self.data["clients"][cid]["name"],
+                             "source": self.data["clients"][cid]["source"], "status": "verify physically"}
+                            for cid in g["members"]]
+            await self.save(hold={"session_id": g["session_id"], "scene_id": g["scene_id"],
+                                  "participants": participants})
             g["state"] = "preparing"
         try:
             plan = await self.hub.preview(g["scene_id"], g["principal"])
@@ -462,6 +489,7 @@ class Computers:
                         await self.prepare(g)
                 elif action == "ready":
                     require(g["state"] == "preparing" and member["status"] == "accepted", "Not preparing")
+                    require(body.get("source_active") is True, "Update the sender and verify HDMI before routing")
                     member["status"] = "ready"
                     if all(m["status"] == "ready" for m in g["members"].values()):
                         try:
@@ -478,6 +506,9 @@ class Computers:
                     await self.check()
             g = self.group
             visible = g and (cid in g["members"] or cid == g["caller"])
+            view = self.view() if visible else None
+            if view and g:
+                view["self_requested"] = g["caller"] == cid
             return {"installation_id": self.hub.installation_id, "client_id": cid, "lease_seconds": LEASE_SECONDS,
-                    "scenes": self.catalog(cid), "session": self.view() if visible else None,
+                    "scenes": self.catalog(cid), "session": view,
                     "stale": not self.current(self.data["clients"][cid])}

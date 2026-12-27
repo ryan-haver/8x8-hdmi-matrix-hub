@@ -359,6 +359,10 @@ class Runner:
             matrix_user=self.o.matrix_user,
             matrix_password=self.o.matrix_password,
             external_url=self.o.hub_url,
+            extra_env={"API_LOOPBACK_ONLY": "true", "MULTI_MATRIX_ENABLED": "false",
+                       "MULTI_MATRIX_ONLY": "false", "FLIC_ENABLED": "false", "TRUST_PROXY_HEADERS": "false",
+                       "ALLOWED_HOSTS": "", "CORS_ALLOWED_ORIGINS": ""}
+            if self.o.target == "hardware" and mode == "api" and not self.o.allow_writes else {},
             mode=mode,
             polling_interval=2 if mode == "uc" else 30,
         )

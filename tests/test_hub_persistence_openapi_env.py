@@ -673,6 +673,10 @@ def test_the_web_ui_and_websocket_are_not_forced_into_the_envelope(spec):
 
 
 def test_write_operations_document_a_request_body_and_the_auth_failures(spec):
+    run = spec["paths"]["/api/multi-matrix/scenes/{scene_id}/run"]["post"]
+    assert "202" in run["responses"] and "200" not in run["responses"]
+    assert run["requestBody"]["required"] is True
+    assert run["requestBody"]["content"]["application/json"]["schema"]["required"] == ["idempotency_key"]
     operation = spec["paths"]["/api/profile"]["post"]
     assert "application/json" in operation["requestBody"]["content"]
     assert {"401", "403"} <= set(operation["responses"])

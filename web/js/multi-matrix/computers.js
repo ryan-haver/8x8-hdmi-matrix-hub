@@ -159,6 +159,7 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
         const plan = el('div');
         const request = button('Request scene', () => run({
             action: 'request', scene_id: picker.value, request_id: newKey(),
+            setup_revision: catalog.revision, revision: catalog.revisions.get(picker.value),
         }, 'Scene requested. Refresh status to check the responses.'), { kind: 'primary', single: true, disabled: true });
         const picker = select('mm-pc-scene', shared.map((scene) => [scene.scene_id, `${scene.name} (${scene.scene_id})`]),
             '', 'Choose a scene', (id) => {
@@ -192,7 +193,8 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
             el('h3', {}, catalog?.sceneName(scene_id) ?? scene_id),
             el('strong', { class: blocked ? 'mm-warning' : '' }, `Last reported state: ${state}`),
             current.reason && el('p', { class: 'mm-warning' }, current.reason),
-            el('ul', {}, participants.map((pc) => el('li', {}, `${pc.name} — ${pc.status}`))),
+            el('ul', {}, participants.map((pc) => el('li', {},
+                `${pc.name}${pc.source ? ' (' + keyOf(pc.source) + ')' : ''} — ${pc.status}`))),
             blocked && el('p', { class: 'mm-warning' }, 'Output may still be active. Stop sharing on every computer and check each connection.'),
             el('div', { class: 'mm-actions' },
                 button('Stop session', () => run({ action: 'stop', session_id }, 'Stop requested. Check each computer.'),

@@ -55,12 +55,15 @@ class Bk808Transport:
         driver: Bk808Driver,
         clock: Callable[[], datetime],
         verdict: Callable[[object], bool | None],
+        *,
+        check_audio: Callable[[], bool] = lambda: False,
     ) -> None:
         """``verdict`` is the driver's own reading of an answer to a write: done, refused or neither."""
         self._device_id = device.device_id
         self._driver = driver
         self._clock = clock
         self._verdict = verdict
+        self._check_audio = check_audio
         self._numbers = {PortRef(device.device_id, port.port_id): port.number for port in device.ports}
         self._inputs = {port.number: PortRef(device.device_id, port.port_id) for port in device.ports
                         if port.direction == "input"}
@@ -80,22 +83,38 @@ class Bk808Transport:
         return _bare(str((await self._ask("get status")).get("macaddress", "")))
 
     async def read(self) -> DeviceObservation:
-        sources = (await self._ask("get video status")).get("allsource")
+        video = await self._ask("get video status")
+        sources = video.get("allsource")
         if not isinstance(sources, list) or len(sources) < max(self._outputs, default=0):
             raise ConnectionError("the matrix did not report its routes")
+        isolated = False
+        streaming: frozenset[PortRef] = frozenset()
+        if self._check_audio():
+            # Independent extraction can send audio to a receiver outside the HDMI graph.
+            # Never silently disable a user's audio outputs or infer isolation from mode.
+            audio = await self._ask("get ext-audio status")
+            outputs = audio.get("allout")
+            stream = await self._ask("get output status")
+            flags = stream.get("allout")
+            if isinstance(flags, list) and len(flags) in (8, 9):
+                streaming = frozenset(ref for n, ref in self._outputs.items()
+                                      if type(flags[n - 1]) is int and flags[n - 1] == 1)
+            isolated = (all(type(r.get("power")) is int and r["power"] == 1 for r in (video, audio, stream))
+                        and isinstance(outputs, list) and len(outputs) == 8
+                        and all(type(v) is int and v == 0 for v in outputs))
         # The request began after everything that was sent before it, so the time of the answer is safe to use.
         return DeviceObservation(self._device_id, self._clock(), {
             # An input without a port in the topology is left out, so that output is unknown.
             output: self._inputs[sources[number - 1]]
             for number, output in self._outputs.items()
             if type(sources[number - 1]) is int and sources[number - 1] in self._inputs
-        })
+        }, audio_isolated=isolated, streaming=streaming)
 
     async def _ask(self, what: str) -> dict[str, Any]:
         """One read on this connection. A lost login ends it instead of starting another one."""
         if self._driver.connected:
             _, answer = await self._driver._send_command({"comhead": what, "language": 0}, retry_on_failure=False)
-            if isinstance(answer, dict):
+            if isinstance(answer, dict) and answer.get("comhead") == what:
                 return answer
         raise ConnectionError("the matrix did not answer")
 
