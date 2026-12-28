@@ -9,6 +9,33 @@ import pytest
 from .conftest import sim_commands
 
 
+async def test_bulk_writes_refresh_cache_and_serialize_with_port_edits(matrix, simulator):
+    assert await matrix.connect()
+    assert await matrix.refresh_cec_status()
+    async with matrix._cec_write_lock:
+        update = asyncio.create_task(matrix.set_cec_enabled_bulk([True] * 8, [True] * 8))
+        await asyncio.sleep(0)
+        assert not sim_commands(simulator, "set cec index")
+    assert await update
+    assert await matrix.is_cec_enabled(3) is True
+    assert await matrix.is_cec_enabled(5, True) is True
+    assert await matrix.set_cec_enabled_bulk([False] * 8, [False] * 8)
+    assert await matrix.ensure_cec_enabled(3)
+    assert simulator.state.inputs[2].cec_enabled == 1
+    assert await matrix.is_cec_enabled(5, True) is False
+
+
+async def test_link_loss_drops_cached_device_information(matrix):
+    assert await matrix.connect()
+    assert await matrix.refresh_cec_status()
+    assert await matrix.get_status()
+    assert matrix._status_cache is not None
+    matrix.auto_reconnect = False
+    matrix._link_lost("test disconnect")
+    assert matrix._status_cache is None
+    assert await matrix.is_cec_enabled(1) is None
+
+
 @pytest.mark.parametrize("kind", ("input", "output"))
 @pytest.mark.parametrize("enabled", (False, True))
 async def test_port_edit_preserves_external_changes_with_a_warm_cache(data_hub, matrix, simulator, kind, enabled):

@@ -64,7 +64,7 @@ internal sealed partial class Tray : Form
     private Session? session;
     private Approval? pendingApproval;
     private Session? approvedSession;
-    private long deadline;
+    private long deadline, reviewDeadline;
     private int generation;
     private bool busy, armed, exiting, readySent, sick, unlocked = true;
     private string? stopId;
@@ -99,6 +99,7 @@ internal sealed partial class Tray : Form
     {
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
         mode.SelectedIndexChanged += (_, _) => ControlsState();
+        recover.Click += (_, _) => Try(RecoverMissingOutput);
         stop.Click += (_, _) => StopLocal("Stopped locally");
         pair.Click += async (_, _) => await Pair();
         scan.Click += (_, _) => Try(() =>
@@ -234,6 +235,38 @@ internal sealed partial class Tray : Form
     protected override bool ShowWithoutActivation => !ShowInTaskbar;
 
     private void Reveal() { Show(); WindowState = FormWindowState.Normal; if (ShowInTaskbar) Activate(); }
+    // Never acknowledge "off" for a connector Windows cannot verify. Recovery
+    // abandons the local pairing only after separate physical isolation and revocation.
+    private void RecoverMissingOutput()
+    {
+        if (busy || exiting || account == null || !feed.Uncertain || !unlocked || !local.Interactive()) return;
+        var epoch = generation;
+        var owner = account;
+        busy = true;
+        ControlsState();
+        try
+        {
+            if (!local.Confirm(this,
+                "Windows could not verify HDMI is off. Physically unplug this PC's HDMI cable and revoke this PC " +
+                "in Computers on the controller first. This will forget the local pairing and exit without " +
+                "confirming output shutdown to the controller. Keep the cable disconnected until recommissioned. " +
+                "Have you disconnected the cable and revoked the pairing?",
+                "Forget isolated PC and exit")) return;
+            if (IsDisposed || generation != epoch || !ReferenceEquals(owner, account) ||
+                !feed.Uncertain || !unlocked || !local.Interactive()) return;
+            feed.DiscardWindow();
+            local.Forget();
+            generation++;
+            armed = false;
+            exiting = true;
+            account = null;
+            clock.Stop();
+            watchdog.Stop();
+            Close();
+        }
+        finally { busy = false; if (!IsDisposed) ControlsState(); }
+    }
+
     private async void ExitClient()
     {
         if (exiting) return;
@@ -308,10 +341,10 @@ internal sealed partial class Tray : Form
             !feed.Uncertain && feed.CaptureWarning == null && approvedSession == null;
         bool invited = available && session?.State == "invited" &&
             session.Participants.Any(p => p.ClientId == account!.Pair.ClientId && p.Status == "invited");
-        bool choose = SessionActions.CanChoose(busy, now, deadline);
+        bool choose = SessionActions.CanChoose(busy, now, invited ? reviewDeadline : deadline);
         start.Enabled = available && choose && session == null && scenes.SelectedItem is Scene;
         accept.Enabled = approve.Enabled = invited && choose;
-        var left = SessionActions.SecondsLeft(now, deadline);
+        var left = SessionActions.SecondsLeft(now, reviewDeadline);
         invitation.Text = !invited ? "" :
             (expiredInvitation == session?.SessionId ? "Previous consent expired. Review again. " : "") +
             (left == 0 ? "Review expired. Refreshing…" : $"Review within {left} s before refresh.");

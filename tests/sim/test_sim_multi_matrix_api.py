@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from hub.runtime.device_sessions import SessionTiming
@@ -107,15 +108,34 @@ class Api:
         return [step["outcome"] for step in (await self.finished(started["run_id"]))["steps"]]
 
 
+async def test_control_listener_failure_releases_device_and_registration(monkeypatch):
+    simulator = make_simulator()
+    original = web.TCPSite.start
+
+    async def fail_control(site):
+        if simulator._registered_loopback_ports:
+            raise OSError("control bind failed")
+        await original(site)
+
+    with monkeypatch.context() as patch:
+        patch.setattr("aiohttp.web.TCPSite.start", fail_control)
+        with pytest.raises(OSError, match="control bind failed"):
+            await simulator.start()
+    assert not simulator._registered_loopback_ports
+    assert simulator._telnet_server is simulator._control_runner is simulator._device_runner is None
+    async with simulator:  # rebind the same device ports
+        assert simulator.control_port
+
+
 @pytest.fixture
 async def matrices() -> AsyncIterator[dict[str, Simulator]]:
     made = {name: make_simulator() for name in UNITS}
-    for name, simulator in made.items():
-        simulator.state.device["mac_address"] = UNITS[name]
-        for output in simulator.state.outputs:
-            output.source = 5
-        await simulator.start()
     try:
+        for name, simulator in made.items():
+            simulator.state.device["mac_address"] = UNITS[name]
+            for output in simulator.state.outputs:
+                output.source = 5
+            await simulator.start()
         yield made
     finally:
         await asyncio.gather(*(simulator.stop() for simulator in made.values()))

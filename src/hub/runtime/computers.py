@@ -199,17 +199,21 @@ class Computers:
             result[sid] = scenes[sid]["revision"]
         return result
 
-    def current(self, c: Doc) -> bool:
-        return c["setup"] == self.hub.setup()["revision"] and all(
-            any(i["scene"]["scene_id"] == sid and i["revision"] == rev for i in self.hub.scenes())
-            for sid, rev in c["grants"].items())
+    def current(self, c: Doc, scenes: list[Doc] | None = None) -> bool:
+        if c["setup"] != self.hub.setup()["revision"]:
+            return False
+        # Digest each saved scene once per check, not once per grant.
+        revisions = {i["scene"]["scene_id"]: i["revision"] for i in
+                     (scenes if scenes is not None else self.hub.scenes())}
+        return all(sid in revisions and revisions[sid] == rev for sid, rev in c["grants"].items())
 
     def catalog(self, cid: str) -> list[Doc]:
         c = self.data["clients"][cid]
-        if not self.current(c):
+        scenes = self.hub.scenes()
+        if not self.current(c, scenes):
             return []
         result = []
-        for item in self.hub.scenes():
+        for item in scenes:
             scene = item["scene"]
             if scene["scene_id"] not in c["grants"]:
                 continue
@@ -516,6 +520,10 @@ class Computers:
             view = self.view() if visible else None
             if view and g:
                 view["self_requested"] = g["caller"] == cid
+            remaining = None
+            if view and g and g["state"] == "invited":
+                remaining = max(0, int((g["deadline"] - self.now()) * 1000))
             return {"installation_id": self.hub.installation_id, "client_id": cid, "lease_seconds": LEASE_SECONDS,
+                    "invitation_ms": remaining,
                     "scenes": self.catalog(cid), "session": view,
                     "stale": not self.current(self.data["clients"][cid])}

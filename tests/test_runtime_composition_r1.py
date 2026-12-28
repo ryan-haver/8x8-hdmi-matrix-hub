@@ -19,6 +19,7 @@ from pyee.asyncio import AsyncIOEventEmitter
 import run
 from hub.runtime.composition import build_runtime
 from hub.runtime.config import MatrixAddress, resolve_matrix_address
+from orei_matrix import Events
 
 
 class MatrixDouble:
@@ -186,6 +187,22 @@ async def test_unconfigured_uc_creates_no_transport(runtime_builder):
     assert factory.instances == []
     assert runtime_builder.preparations[0][0] != runtime_builder.preparations[0][1]
     await runtime.stop()
+
+
+async def test_runtime_publishes_transient_link_changes_before_refresh(runtime_builder):
+    runtime, factory = runtime_builder()
+    matrix = factory.instances[0]
+    events = []
+    unsubscribe = runtime.bus.subscribe(events.append)
+    try:
+        runtime._listen()
+        for online in (True, False, True):
+            matrix.connected = online
+            matrix.events.emit(Events.CONNECTED if online else Events.DISCONNECTED)
+        assert [e.data["connected"] for e in events if e.topic == "hub_connection"] == [True, False, True]
+    finally:
+        unsubscribe()
+        await runtime.stop()
 
 
 async def test_health_precedes_slow_connect_and_one_refresh_owner(runtime_builder):

@@ -201,16 +201,18 @@ class MultiMatrix:
         self.computers = Computers(self, registry_path, await asyncio.to_thread(
             read_registry, registry_path, self.installation_id))
         self._logins = await asyncio.to_thread(self._load_logins)
-        await asyncio.to_thread(self._check_records)
+        allow_create = await asyncio.to_thread(self._check_records)
         # No journal recovery or record-loss acknowledgement before a valid import.
         if self._legacy or "registry" in self._saved.document:
             await asyncio.to_thread(self._load_registry)
         if self._aborting:
             return
-        self._journal = await FileSceneJournal.open(self._folder / "scene_journal.sqlite3", self._clock)
+        self._journal = await FileSceneJournal.open(
+            self._folder / "scene_journal.sqlite3", self._clock, allow_create=allow_create)
         for receipt in await self._journal.recover():
             _LOG.warning("Scene run %s was broken off by the last stop of the hub", receipt.run_id)
-        self._occurrences = await asyncio.to_thread(OccurrenceStore, self._folder / "occurrences.sqlite3")
+        self._occurrences = await asyncio.to_thread(
+            OccurrenceStore, self._folder / "occurrences.sqlite3", allow_create=allow_create)
         await asyncio.to_thread(self._occurrences.recover)
         await asyncio.to_thread(self._records_are_there)
         if self._aborting:
@@ -313,16 +315,17 @@ class MultiMatrix:
             raise DocumentError("installation", "registry does not match this file version")
         return _read(document)
 
-    def _check_records(self) -> None:
+    def _check_records(self) -> bool:
         """Without its records the hub would forget blocked outputs and could repeat a run. So a person decides."""
         if not (self._folder / "installation.json").exists() or (self._folder / START_WITHOUT_RECORDS).exists():
-            return
+            return True
         for name in ("scene_journal.sqlite3", "occurrences.sqlite3"):
             if not (self._folder / name).exists():
                 raise DocumentError(name, "is missing, so the hub does not know which outputs are blocked and what "
                                           "already ran. Put back a backup of the whole folder. Without one, switch "
                                           "every matrix off and on again, so that no old command can still arrive, "
                                           f"and then create the empty file {START_WITHOUT_RECORDS} in the same folder")
+        return False
 
     def _records_are_there(self) -> None:
         """From now on their absence means a loss. The setup is written last, so a broken first start is no loss."""
@@ -494,6 +497,12 @@ class MultiMatrix:
             if self._registry:
                 registry = self._registry.prepare(document, parsed, old.setup)
             if parsed.zone.key != old.setup.zone.key:  # a schedule never runs for a time that was already over when it got its new meaning
+                for schedule in old.triggers:
+                    if isinstance(schedule.when, Once):
+                        try:
+                            schedule.when.in_utc(parsed.zone)
+                        except OverflowError:
+                            raise DocumentError("setup.time_zone", f"cannot represent trigger {schedule.trigger_id} in UTC") from None
                 now = self._clock().isoformat()
                 document["triggers"] = {key: {**item, "saved_at": now} for key, item in document["triggers"].items()}
             new_logins = {name: login for name, login in self._logins.items()
@@ -642,6 +651,11 @@ class MultiMatrix:
                 raise ConflictError(f"the time zone of the hub is {zone} now", "time_zone", time_zone=zone)
             if parsed.scene_id not in self._saved.scenes:
                 raise DocumentError("trigger.scene_id", "there is no such scene")
+            if isinstance(parsed.when, Once):
+                try:
+                    parsed.when.in_utc(self._saved.setup.zone)
+                except OverflowError:
+                    raise DocumentError("trigger.when.date", "cannot represent this time in UTC") from None
             await self._put_item("triggers", parsed.trigger_id,
                                  {**document, "principal_id": principal_id, "saved_at": now.isoformat()})
         return self._trigger(parsed.trigger_id, await asyncio.to_thread(self._occurrences.used_once))

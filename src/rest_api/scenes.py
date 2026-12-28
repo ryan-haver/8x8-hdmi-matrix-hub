@@ -306,6 +306,8 @@ async def handle_auto_resolve_cec(request: web.Request) -> web.Response:
                 _LOG.warning("Auto-resolve without output status: %s", exc)
 
         resolved = resolve_scene_cec_config(active_inputs, active_outputs, output_status)
+        if request.query.get("preview") == "1":
+            return _json_response(True, resolved)
         updated = profile_manager.update_profile(scene_id, cec_config=resolved)
         if updated is None or updated.cec_config is None:
             return _json_response(False, error="Failed to save the CEC config", status=500)

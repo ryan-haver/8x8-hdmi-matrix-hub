@@ -37,7 +37,7 @@ try {
 }
 ```
 
-The Windows CI job requires one protocol and eight sender UI cases with
+The Windows CI job requires one protocol and twelve sender UI cases with
 zero skips. The UI cases run the actual form, controls, sharing logic,
 display planner, REST handlers and route executor. They use in-memory
 display configuration, synthetic audio and window readiness, scripted
@@ -238,7 +238,9 @@ a fresh request ID for a new user action. Each visible session includes
 `self_requested` for this client, including on polls after a lost reply.
 Require the current local selection to match before applying a saved
 approval to a self-request. A missing flag requires fresh consent.
-Poll once per second and stop
+When present, `invitation_ms` limits consent to the remaining invitation
+time, measured conservatively from the start of the poll, even if the local
+lease lasts longer. Poll once per second and stop
 on loss of the grant or lease. The normal sequence is invited, preparing,
 routing, live, stopping and finally no session. The hub permits one group
 at a time. Permissions do not transfer across a setup edit. Re-pair after
@@ -254,6 +256,13 @@ No video frames, desktop names or application titles are posted to the hub.
 ## Remove
 
 Stop and verify physical disconnection. Revoke the pairing in **Computers**.
+If the commissioned port is missing or has been replaced and Windows cannot
+verify shutdown, physically unplug the cable, verify revocation, then choose
+**Forget isolated PC and exit**. This emergency action sends no off
+acknowledgment. Keep the cable disconnected until recommissioned. Verify
+every sender is physically off before releasing a hold on the controller.
+
+For a normal removal, leave the original connector available through Stop.
 Unpair locally, uncheck sign-in launch and choose **Stop and exit**. Run
 `.\Install.ps1 -Uninstall` from the package to remove the per-user executable,
 shortcut, its startup entry and local pairing. This leaves the hub's own

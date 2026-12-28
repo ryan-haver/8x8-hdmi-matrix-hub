@@ -52,7 +52,7 @@ async def sender_ui(api, scenario, name="pc"):
     try:
         client = Sender(process)
         await client.write(invite["code"])
-        await client.expect("PAIRED")
+        await client.expect("PAIR_FAILED" if scenario == "pair-fault" else "PAIRED")
         yield client
         await client.expect("DONE")
     finally:
@@ -65,7 +65,19 @@ async def sender_ui(api, scenario, name="pc"):
                 await process.wait()
 
 
-@pytest.mark.parametrize("scenario", ["extend", "mirror", "window", "decline", "saved", "audio", "disconnect"])
+async def test_connector_loss_during_pairing_explains_recovery(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        async with sender_ui(api, "pair-fault"):
+            status = await call(api, "admin", action="list")
+            assert status["computers"][0]["paired"]
+            assert status["session"] is None
+            assert all(routes(unit) == [5] * 8 for unit in matrices.values())
+
+
+@pytest.mark.parametrize("scenario", [
+    "extend", "mirror", "window", "decline", "saved", "audio", "disconnect", "changed", "missing", "replaced",
+])
 async def test_sender_controls_and_matrix_readback(tmp_path, matrices, scenario):
     async with hub(tmp_path) as api:
         await start(api, matrices, DESK)
@@ -76,12 +88,12 @@ async def test_sender_controls_and_matrix_readback(tmp_path, matrices, scenario)
             await sender.expect("INVITED")
             assert all(routes(unit) == [5] * 8 for unit in matrices.values())
             await sender.write()
-            if scenario == "window":
+            if scenario in ("window", "changed"):
                 await sender.expect("FRAME_PENDING")
                 assert (await call(api, "admin", action="list"))["session"]["state"] == "preparing"
                 assert all(routes(unit) == [5] * 8 for unit in matrices.values())
                 await sender.write()
-            if scenario != "decline":
+            if scenario not in ("decline", "changed"):
                 await sender.expect("LIVE")
                 group = (await call(api, "admin", action="list"))["session"]
                 assert group["state"] == "live"
@@ -93,6 +105,12 @@ async def test_sender_controls_and_matrix_readback(tmp_path, matrices, scenario)
                 if scenario == "disconnect":
                     await api.client.server.close()
                 await sender.write()
+                if scenario in ("missing", "replaced"):
+                    await sender.expect("UNVERIFIED")
+                    held = (await call(api, "admin", action="list"))["session"]
+                    assert held["state"] == "stopping" and held["participants"][0]["status"] != "off"
+                    await call(api, "admin", action="revoke", client_id=held["participants"][0]["client_id"])
+                    await sender.write()
                 if scenario == "saved":
                     await sender.expect("REARMED")
                     assert not api.service.computers.reserved
@@ -104,10 +122,10 @@ async def test_sender_controls_and_matrix_readback(tmp_path, matrices, scenario)
                     assert replay["state"] == "live" and replay["session_id"] != group["session_id"]
                     assert routes(matrices["bk-pc"]) == [1] + [5] * 7
                     await sender.write()
-        if scenario == "decline":
+        if scenario in ("decline", "changed"):
             assert all(routes(unit) == [5] * 8 for unit in matrices.values())
-        if scenario == "disconnect":
-            assert api.service.computers.reserved  # No remote acknowledgment during the outage.
+        if scenario in ("disconnect", "missing", "replaced"):
+            assert api.service.computers.reserved  # No verified off acknowledgment.
         else:
             assert not api.service.computers.reserved
 

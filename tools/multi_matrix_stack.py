@@ -99,29 +99,30 @@ def forget_real_matrix() -> None:
 
 async def serve(port: int, empty: bool, folder: Path, *, until_eof: bool = False) -> None:
     forget_real_matrix()
-    simulators = []
-    for index, (_, name) in enumerate(MATRICES):
-        simulator = Simulator(DeviceState.default(), https_port=port + 1 + index, telnet_port=0, control_port=port + 4 + index)
-        simulator.state.device.update(mac_address=hardware_address(index), hostname=name)
-        for number, output in enumerate(simulator.state.outputs, start=1):
-            output.source = number
-        await simulator.start()
-        simulators.append(simulator)
-    import run
-    from hub.runtime.composition import build_runtime
+    async with contextlib.AsyncExitStack() as stack:
+        simulators = []
+        for index, (_, name) in enumerate(MATRICES):
+            simulator = Simulator(DeviceState.default(), https_port=port + 1 + index, telnet_port=0, control_port=port + 4 + index)
+            simulator.state.device.update(mac_address=hardware_address(index), hostname=name)
+            for number, output in enumerate(simulator.state.outputs, start=1):
+                output.source = number
+            await stack.enter_async_context(simulator)
+            simulators.append(simulator)
+        import run
+        from hub.runtime.composition import build_runtime
 
-    environ = {
-        **os.environ,
-        "API_PORT": str(port), "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
-        "MATRIX_HOST": "127.0.0.1", "MATRIX_PORT": str(simulators[0].https_port),
-        "OREI_TELNET_PORT": str(simulators[0].telnet_port), "MULTI_MATRIX_ENABLED": "true",
-        "UC_ENABLED": "false", "FLIC_ENABLED": "false", "HA_DISCOVERY_ENABLED": "false",
-    }
-    os.environ.update(environ)
-    runtime = build_runtime(run.load_settings(environ), environ=environ)
-    runtime.api_host = "127.0.0.1"
-    await runtime.start()
-    try:
+        environ = {
+            **os.environ,
+            "API_PORT": str(port), "MATRIX_DATA_DIR": str(folder), "UC_CONFIG_HOME": str(folder),
+            "MATRIX_HOST": "127.0.0.1", "MATRIX_PORT": str(simulators[0].https_port),
+            "OREI_TELNET_PORT": str(simulators[0].telnet_port), "MULTI_MATRIX_ENABLED": "true",
+            "UC_ENABLED": "false", "FLIC_ENABLED": "false", "HA_DISCOVERY_ENABLED": "false",
+        }
+        os.environ.update(environ)
+        runtime = build_runtime(run.load_settings(environ), environ=environ)
+        runtime.api_host = "127.0.0.1"
+        stack.push_async_callback(runtime.stop)
+        await runtime.start()
         service = runtime.multi_matrix
         if service is None or not service.running:
             raise RuntimeError("multi-matrix control did not start")
@@ -135,9 +136,6 @@ async def serve(port: int, empty: bool, folder: Path, *, until_eof: bool = False
             await asyncio.to_thread(sys.stdin.read)
         else:
             await asyncio.Event().wait()
-    finally:
-        await runtime.stop()
-        await asyncio.gather(*(simulator.stop() for simulator in simulators))
 
 
 def main() -> None:

@@ -39,6 +39,7 @@ internal sealed partial class Tray
     private async Task Pair()
     {
         if (busy || account != null) return;
+        bool submitted = false;
         busy = true;
         ControlsState();
         try
@@ -49,6 +50,8 @@ internal sealed partial class Tray
                 throw new InvalidOperationException("Choose your dedicated HDMI output.");
             var endpoint = server.Text.Trim();
             using var client = new Hub(endpoint);
+            var timing = feed.Displays.CaptureTiming(target.Connector);
+            submitted = true;
             var credential = await client.Pair(code.Text.Trim());
             code.Clear();
             if (IsDisposed || exiting) return;
@@ -60,12 +63,20 @@ internal sealed partial class Tray
                 State("Code consumed. Revoke the unused pairing on the hub.");
                 return;
             }
-            var a = new Account(endpoint, credential, target.Connector, feed.Displays.CaptureTiming(target.Connector), new());
+            if (feed.Displays.CaptureTiming(target.Connector) != timing)
+                throw new InvalidOperationException("The selected connector or timing changed.");
+            var a = new Account(endpoint, credential, target.Connector, timing, new());
             local.Save(a);
             Connect(a);
             RefreshDisplays();
         }
-        catch (Exception error) { if (!IsDisposed) State("Pairing or output check failed. " + error.Message); }
+        catch (Exception error)
+        {
+            if (!IsDisposed) State("Pairing or output check failed. " + error.Message +
+                (submitted && account == null
+                    ? " The code may have been consumed. Check Computers, revoke any unused pairing and issue a new code."
+                    : ""));
+        }
         finally { busy = false; if (!IsDisposed) ControlsState(); }
     }
 
@@ -156,7 +167,7 @@ internal sealed partial class Tray
         ControlsState();
         try
         {
-            if (SessionActions.SecondsLeft(Environment.TickCount64, deadline) == 0)
+            if (SessionActions.SecondsLeft(Environment.TickCount64, reviewDeadline) == 0)
             {
                 await RefreshExpired(group);
                 return;
@@ -176,7 +187,7 @@ internal sealed partial class Tray
             };
             var keep = remember && source.Mode != "window";
             var scene = scenes.Items.Cast<Scene>().Single(s => s.SceneId == group.SceneId && s.Role == "send");
-            var left = SessionActions.SecondsLeft(Environment.TickCount64, deadline);
+            var left = SessionActions.SecondsLeft(Environment.TickCount64, reviewDeadline);
             if (left == 0) { await RefreshExpired(group); return; }
             var question = $"Respond within {left} s. Late approval requires a fresh review.\n\n" +
                 $"{Describe(group, scene)}\n\n{details}\n{preview.Width} × {preview.Height} at {preview.Refresh} " +
@@ -186,7 +197,7 @@ internal sealed partial class Tray
             if (generation != before || !armed || session != group || !unlocked || !local.Interactive() ||
                 (source.Mode == "window" && feed.Window?.MatchesSelection != true))
                 throw new InvalidOperationException("Sharing conditions changed. Review a fresh invitation.");
-            if (SessionActions.SecondsLeft(Environment.TickCount64, deadline) == 0)
+            if (SessionActions.SecondsLeft(Environment.TickCount64, reviewDeadline) == 0)
             {
                 await RefreshExpired(group);
                 return;
@@ -246,6 +257,7 @@ internal sealed partial class Tray
                 var reply = await hub.Send(account.Pair, request);
                 if (generation != epoch || IsDisposed) return;
                 deadline = sent + reply.LeaseSeconds * 1000L;
+                reviewDeadline = SessionActions.ReviewDeadline(sent, deadline, reply.InvitationMs);
                 if (deadline <= Environment.TickCount64) throw new InvalidOperationException("Expired reply.");
                 received = true;
                 stale = reply.Stale;
@@ -344,7 +356,7 @@ internal sealed partial class Tray
                 known.Until > DateTimeOffset.UtcNow && local.Interactive())
             {
                 var plan = savedPreview.Try(g, known, () => feed.Preview(a.Output, known.Selection, a.Timing, known.Color));
-                if (plan != null && Environment.TickCount64 < deadline)
+                if (plan != null && Environment.TickCount64 < reviewDeadline)
                 {
                     Begin(g, plan, known.Selection);
                     return Acceptance(g, known.Selection);

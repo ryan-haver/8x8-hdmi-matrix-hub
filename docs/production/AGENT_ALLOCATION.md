@@ -1,5 +1,17 @@
 # Agent allocation and execution ledger
 
+## Full correctness audit — 2026-12-28
+
+Starting from `e33452b0`, the lead owns all edits and verification. Native
+read-only specialists `inspect_routing`, `inspect_surfaces` and
+`inspect_windows` review runtime and persistence, browser and integration
+behavior, and Windows display and sender behavior, respectively. The lead
+also checks simulator lifecycle, deployment tooling and cross-component
+state transitions. Reproduce findings with isolated tests, correct defects,
+then require a fresh independent staged review, the local commit checks
+and draft PR CI. Preserve prior evidence, visual baselines and live data.
+No live matrix traffic, display changes, installs, merges or releases.
+
 ## Windows sender matrix emulation — 2026-12-28
 
 The owner requested end-to-end emulation. The lead adds isolated display,

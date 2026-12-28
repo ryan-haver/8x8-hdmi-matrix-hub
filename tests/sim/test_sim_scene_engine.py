@@ -116,12 +116,12 @@ async def until(holds: Callable[[], bool]) -> None:
 @pytest.fixture
 async def matrices() -> AsyncIterator[dict[str, Simulator]]:
     made = {name: make_simulator() for name in UNITS}
-    for name, simulator in made.items():
-        simulator.state.device["mac_address"] = UNITS[name]
-        for output in simulator.state.outputs:
-            output.source = 5
-        await simulator.start()
     try:
+        for name, simulator in made.items():
+            simulator.state.device["mac_address"] = UNITS[name]
+            for output in simulator.state.outputs:
+                output.source = 5
+            await simulator.start()
         yield made
     finally:
         await asyncio.gather(*(simulator.stop() for simulator in made.values()))

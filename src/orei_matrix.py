@@ -526,6 +526,8 @@ class OreiMatrix:
         ``disconnect()``.
         """
         was_up = self.connected
+        self.clear_cec_cache()
+        self._invalidate_status_caches()
         if self._intentional_disconnect or not self.auto_reconnect:
             self._set_state(ConnectionState.DISCONNECTED)
         else:
@@ -2414,19 +2416,22 @@ class OreiMatrix:
 
         _LOG.info("Setting CEC enabled - Inputs: %s, Outputs: %s", input_ports, output_ports)
 
+        inputs, outputs = list(map(bool, input_ports)), list(map(bool, output_ports))
         command = {
             "comhead": "set cec index",
             "language": 0,
-            "inputindex": [1 if p else 0 for p in input_ports],
-            "outputindex": [1 if p else 0 for p in output_ports],
+            "inputindex": list(map(int, inputs)),
+            "outputindex": list(map(int, outputs)),
         }
 
-        success, response = await self._send_command(command)
-
-        if self._check_write(success, response, command):
-            _LOG.info("✓ CEC configuration updated")
-            self.events.emit(Events.UPDATE, {"cec_config": {"inputs": input_ports, "outputs": output_ports}})
-            return True
+        async with self._cec_write_lock:
+            self.clear_cec_cache()
+            success, response = await self._send_command(command)
+            if self._check_write(success, response, command):
+                await self._update_cec_cache(command)
+                _LOG.info("✓ CEC configuration updated")
+                self.events.emit(Events.UPDATE, {"cec_config": {"inputs": inputs, "outputs": outputs}})
+                return True
 
         _LOG.error("Failed to set CEC configuration")
         return False

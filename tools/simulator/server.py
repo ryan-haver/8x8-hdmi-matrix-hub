@@ -162,15 +162,22 @@ class Simulator:
         self._registered_loopback_ports.clear()
 
     async def start(self) -> None:
-        self._hang_release = asyncio.Event()
-        await self._start_device_listeners()
-        self._register_loopback_ports()
-        runner = web.AppRunner(self._control_app(), access_log=None, shutdown_timeout=0.5)
-        await runner.setup()
-        site = web.TCPSite(runner, self.host, self.control_port)
-        await site.start()
-        self._control_runner = runner
-        self.control_port = self._bound_port(runner)
+        if self._control_runner or self._device_runner or self._telnet_server:
+            raise RuntimeError("Simulator already started")
+        try:
+            self._hang_release = asyncio.Event()
+            await self._start_device_listeners()
+            self._register_loopback_ports()
+            runner = web.AppRunner(self._control_app(), access_log=None, shutdown_timeout=0.5)
+            await runner.setup()
+            self._control_runner = runner
+            site = web.TCPSite(runner, self.host, self.control_port)
+            await site.start()
+            self.control_port = self._bound_port(runner)
+        except BaseException:
+            # __aexit__ will not run if __aenter__ fails on a later port.
+            await self.stop()
+            raise
         _LOG.info(
             "BK-808 simulator up: %s (device), telnet %s:%d, control %s",
             self.device_url, self.host, self.telnet_port, self.control_url,
@@ -210,9 +217,9 @@ class Simulator:
         app.router.add_get("/", self._handle_index)
         runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.5)
         await runner.setup()
+        self._device_runner = runner
         site = web.TCPSite(runner, self.host, self.https_port, ssl_context=self._ssl)
         await site.start()
-        self._device_runner = runner
         self.https_port = self._bound_port(runner)
 
         self._telnet_server = await asyncio.start_server(self._handle_telnet_client, self.host, self.telnet_port)

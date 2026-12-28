@@ -8,8 +8,10 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import threading
 from collections.abc import AsyncIterator
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +22,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from hub.domain.installation_document import DocumentError, Link, parse_scene, parse_setup, parse_trigger
 from hub.domain.scene_types import ReceiptKey
+from hub.persistence.occurrences import OccurrenceStore, OccurrenceStoreError
 from hub.runtime import multi_matrix
 from hub.runtime.multi_matrix import Login, MultiMatrix
 from rest_api.app import create_rest_app
@@ -512,6 +515,71 @@ async def test_a_file_that_is_damaged_or_does_not_fit_is_named_and_left_alone(
         await MultiMatrix(folder).start()
     assert "hunter2" not in str(refused.value) and "backup of the whole folder" in str(refused.value)
     assert (folder / name).read_text(encoding="utf-8") == content
+
+
+async def test_live_history_loss_cannot_recreate_the_store(tmp_path: Path):
+    service = MultiMatrix(tmp_path)
+    await service.start()
+    path = tmp_path / "occurrences.sqlite3"
+    try:
+        await asyncio.to_thread(path.unlink)
+        with pytest.raises(OccurrenceStoreError):
+            await asyncio.to_thread(service._occurrences.history)
+        assert not path.exists()
+    finally:
+        await service.stop()
+    with pytest.raises(DocumentError, match="occurrences.sqlite3: is missing"):
+        await MultiMatrix(tmp_path).start()
+
+
+@pytest.mark.parametrize("damage", ["empty", "foreign", "partial"])
+def test_damaged_history_is_never_reinitialized(tmp_path: Path, damage: str):
+    path = tmp_path / "history #1.db"
+    if damage == "partial":
+        OccurrenceStore(path)
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("DROP TABLE used_once")
+    elif damage == "foreign":
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE other (id INTEGER)")
+    else:
+        path.touch()
+    before = path.read_bytes()
+    with pytest.raises(OccurrenceStoreError):
+        OccurrenceStore(path)
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("trigger_first", [False, True])
+async def test_trigger_named_api_and_direct_request_have_independent_receipts(hub: Hub, trigger_first: bool):
+    await hub.save("scene", SCENE)
+    await hub.save("trigger", {**TRIGGER, "trigger_id": "api"})
+
+    async def run(press: bool) -> str:
+        if press:
+            return (await hub("POST", "/triggers/api/press", {"event_id": "42"}))["run"]["run_id"]
+        return (await hub("POST", "/scenes/movie/run", {"idempotency_key": "event:42"}, 202))["run_id"]
+
+    first = await run(trigger_first)
+    async with asyncio.timeout(5):
+        while not (await hub("GET", f"/runs/{first}"))["finished"]:
+            await asyncio.sleep(0.01)
+    second = await run(not trigger_first)
+    assert first != second
+    assert await run(trigger_first) == first
+    assert await run(not trigger_first) == second
+
+
+async def test_unrepresentable_local_time_is_refused_before_saving(hub: Hub):
+    await hub.save("scene", SCENE)
+    await hub.save_setup({**_setup(), "time_zone": "America/Denver"})
+    trigger = {**TRIGGER, "when": {"kind": "once", "date": "9999-12-31", "time": "23:30"}}
+    await hub.save("trigger", trigger, status=422)
+    assert not await hub.service.triggers()
+    await hub.save_setup({**_setup(), "time_zone": "UTC"})
+    await hub.save("trigger", trigger)
+    await hub.save_setup({**_setup(), "time_zone": "America/Denver"}, status=422)
+    assert (await hub.service.triggers())[0]["next_run_at"].startswith("9999")
 
 
 @pytest.mark.parametrize("lost", ["scene_journal.sqlite3", "occurrences.sqlite3"])

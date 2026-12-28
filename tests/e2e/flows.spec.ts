@@ -45,6 +45,90 @@ async function mainTab(page: Page, name: 'matrix' | 'dashboard' | 'inputs' | 'ou
 }
 
 test.describe('WP-E1 UI flows', () => {
+  test('audit: a delayed REST read and an unrelated settings edit preserve newer output state', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    await openUi(page);
+    const result = await page.evaluate(async () => {
+      const { app, state, api, outputSettingsModal: modal } = window as unknown as Json;
+      const sent: string[] = [];
+      api.setAudioMute = async () => { sent.push('mute'); };
+      api.setHdrMode = async () => { sent.push('hdr'); };
+      state.outputs[1].audioMuted = false;
+      state.outputs[1].hdrMode = 3;
+      modal.open(1);
+      const scope = app.beginStatusLoad();
+      app.handleWebSocketMessage({ type: 'audio_mute', data: { output: 1, muted: true } });
+      app.applyRestStatus({ routing: { 1: 1 }, power: 'on', inputs: [{ number: 1, signalActive: true }],
+        outputs_detail: [{ number: 1, connected: true, cableConnected: true, muted: false, enabled: false }] }, scope);
+      document.querySelector<HTMLSelectElement>('#hdr-mode-select')!.value = '1';
+      await modal.applyChanges();
+      return { sent, muted: state.outputs[1].audioMuted, signal: state.outputs[1].signalActive };
+    });
+    expect(result).toEqual({ sent: ['hdr'], muted: true, signal: false });
+  });
+
+  test('audit: late EDID options preserve the selected port and absent modes cannot be applied', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    await openUi(page);
+    const result = await page.evaluate(async () => {
+      const { state, api, inputSettingsModal: modal } = window as unknown as Json;
+      const sent: number[] = [];
+      api.setEdidMode = async (_port: number, mode: number) => { sent.push(mode); };
+      api.getEdidModes = async () => ({ success: false });
+      state.inputs[1].edidMode = 40;
+      modal.open(1);
+      await modal.loadingModes;
+      const select = document.querySelector<HTMLSelectElement>('#input-edid-select')!;
+      const unavailable = select.disabled;
+      await modal.applyChanges();
+      api.getEdidModes = async () => ({ success: true, data: { modes: { 1: 'HD', 40: 'Copy Output 1' } } });
+      modal.open(1);
+      await modal.loadingModes;
+      const value = select.value;
+      await modal.applyChanges();
+      return { unavailable, value, sent };
+    });
+    expect(result).toEqual({ unavailable: true, value: '40', sent: [] });
+  });
+
+  test('audit: CEC editor and tray discard stale profile replies and honor multiple targets', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true, storage: {
+      orei_dashboard_config: JSON.stringify({ pinnedWidgets: ['cec-remote'], hiddenMobileWidgets: [], widgetOrder: ['cec-remote'] }),
+    } });
+    await openUi(page);
+    await mainTab(page, 'dashboard');
+    await page.locator('#dashboard-widgets .cec-widget [data-target="navigation"]').first().waitFor();
+    const result = await page.evaluate(async () => {
+      const { sceneCecModal: modal, cecTray: tray, api, state } = window as unknown as Json;
+      const a = { id: 'a', name: 'A', routing: { 1: 1 } };
+      const b = { id: 'b', name: 'B', routing: { 1: 2 } };
+      const config = (port: number) => ({ success: true, data: { cec_config: { auto_resolved: false,
+        nav_targets: ['input_' + port, 'input:4', 'input_4'] } } });
+      let release!: (value: Json) => void;
+      const delayed = new Promise<Json>(resolve => { release = resolve; });
+      api.getProfileCecConfig = (id: string) => id === 'a' ? delayed : Promise.resolve(config(2));
+      const first = modal.open(a);
+      await modal.open(b);
+      const profile = modal.currentScene.id;
+      state.setRouting({ 1: 1 });
+      state.setActiveProfile(a);
+      state.setRouting({ 1: 2 });
+      release(config(1));
+      await first;
+      const selected = modal.cecConfig.nav_targets[0];
+      const cleared = !state.activeScene && !tray.activeSceneConfig;
+      modal.close();
+      const sent: number[] = [];
+      api.sendCecCommand = async (_type: string, port: number) => { sent.push(port); return { success: true }; };
+      await tray.onActiveSceneChanged(b);
+      const title = document.querySelector('#dashboard-widgets .cec-widget [data-target="navigation"]')?.getAttribute('title');
+      const accurate = title === 'Navigation target: ' + state.getInputName(2) + ', ' + state.getInputName(4);
+      await tray.executeCommand('nav', 'up');
+      return { profile, selected, cleared, accurate, sent };
+    });
+    expect(result).toEqual({ profile: 'b', selected: 'input_2', cleared: true, accurate: true, sent: [2, 4] });
+  });
+
   test('a confirmation starts neutral, keeps Tab inside and returns focus on Escape', async ({ page }) => {
     await openUi(page);
     const opener = page.locator('#menu-toggle');

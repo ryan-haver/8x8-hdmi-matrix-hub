@@ -7,6 +7,7 @@ internal sealed partial class Tray
     private readonly Banner banner = new();
     private readonly Meter controller = new("Controller", 0), connector = new("HDMI output", 1), activity = new("Sharing", 2);
     private readonly Label hint = Note(), pairingHelp = Note(), outputHint = Note(), modeHelp = Note();
+    private readonly Button recover = Button("Forget isolated PC and exit…");
     private readonly Button manage = Button("Connection"), hide = Button("Hide to tray");
     private readonly TableLayoutPanel connection = Stack(true), share = Stack(true);
     private TableLayoutPanel credentials = null!, maintenance = null!, approvals = null!, actions = null!;
@@ -110,6 +111,7 @@ internal sealed partial class Tray
         Add(top, captureWarning, 6);
         Add(top, warning, 6);
         Add(body, state, 2);
+        Add(body, recover, 6);
         commandError.ForeColor = Red;
         commandError.AccessibleRole = AccessibleRole.Alert;
         commandError.Padding = new(2, 0, 2, 12);
@@ -216,6 +218,8 @@ internal sealed partial class Tray
         bool paired = account != null;
         if (!paired || session != null || feed.Uncertain || feed.CaptureWarning != null) detailsOpen = false;
         actions.Visible = paired;
+        recover.Visible = paired && feed.Uncertain;
+        recover.Enabled = !busy && !exiting && unlocked;
         manage.Enabled = session == null && !feed.Uncertain && feed.CaptureWarning == null;
         manage.Text = detailsOpen ? "Back to sharing" : "Connection";
         connection.Visible = !paired || detailsOpen;

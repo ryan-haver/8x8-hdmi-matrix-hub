@@ -6,12 +6,12 @@
 class InputSettingsModal {
     constructor() {
         this.currentInput = null;
+        this.original = null;
         this.modal = null;
         this.edidModes = [];
         this.currentIcon = null;      // Current selected icon
         this.suggestedIcon = null;    // Auto-suggested icon
         this.createModal();
-        this.loadEdidModes();
     }
 
     /**
@@ -32,14 +32,6 @@ class InputSettingsModal {
             }
         } catch (error) {
             console.error('Failed to load EDID modes:', error);
-            // Use fallback modes
-            this.edidModes = [
-                { value: 1, label: '1080p 2CH' },
-                { value: 9, label: '4K60 2CH' },
-                { value: 12, label: '4K60 4:4:4 2CH' },
-                { value: 15, label: 'Copy Output 1' },
-                { value: 36, label: '4K60 HDR Atmos' }
-            ];
             this.updateEdidSelect();
         }
     }
@@ -49,11 +41,11 @@ class InputSettingsModal {
      */
     updateEdidSelect() {
         const select = this.modal?.querySelector('#input-edid-select');
-        if (select && this.edidModes.length > 0) {
-            select.innerHTML = this.edidModes.map(m => 
-                `<option value="${m.value}">${m.label}</option>`
-            ).join('');
-        }
+        if (!select) return;
+        select.replaceChildren(...this.edidModes.map(m => new Option(m.label, String(m.value))));
+        select.disabled = !this.edidModes.length;
+        if (select.disabled) select.add(new Option('EDID modes unavailable', ''));
+        if (!select.disabled) select.value = String(this.original?.edidMode || '');
     }
 
     /**
@@ -274,6 +266,8 @@ class InputSettingsModal {
         this.currentInput = inputNumber;
         const input = state.inputs[inputNumber] || {};
         const inputName = state.getInputName(inputNumber);
+        // Compare with what was displayed, not with messages from other controllers.
+        this.original = { ...input, name: inputName, icon: state.getInputIcon(inputNumber) };
         const outputs = this.getOutputsForInput(inputNumber);
 
         // Update header
@@ -282,12 +276,26 @@ class InputSettingsModal {
         // Set current values
         this.modal.querySelector('#input-name-field').value = inputName;
         
-        // EDID - need to get current EDID from state/API if available
-        const currentEdid = input.edid || input.edidMode || 1;
-        this.modal.querySelector('#input-edid-select').value = currentEdid;
-        
+        this.updateEdidSelect();
+        if (!this.edidModes.length && !this.loadingModes) {
+            this.loadingModes = this.loadEdidModes().finally(() => { this.loadingModes = null; });
+        }
+
         // CEC enabled
-        this.modal.querySelector('#input-cec-toggle').checked = input.cecEnabled !== false;
+        const toggle = this.modal.querySelector('#input-cec-toggle');
+        const original = this.original;
+        toggle.indeterminate = toggle.disabled = true;
+        toggle.title = 'Reading CEC status';
+        api.get('/api/status/cec').then(result => {
+            if (original !== this.original) return;
+            const port = result?.data?.cec_config?.inputs?.find(item => item.number === inputNumber);
+            if (typeof port?.cec_enabled !== 'boolean') throw new Error('Unknown CEC status');
+            toggle.checked = original.cecEnabled = port.cec_enabled;
+            toggle.indeterminate = toggle.disabled = false;
+            toggle.title = '';
+        }).catch(() => {
+            if (original === this.original) toggle.title = 'CEC status unavailable. Reopen settings to retry.';
+        });
         
         // Load current icon
         this.currentIcon = state.getInputIcon(inputNumber);
@@ -354,6 +362,7 @@ class InputSettingsModal {
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
         this.currentInput = null;
+        this.original = null;
     }
 
     /**
@@ -363,8 +372,10 @@ class InputSettingsModal {
         if (!this.currentInput) return;
 
         const input = this.currentInput;
-        const currentState = state.inputs[input] || {};
-        const currentName = state.getInputName(input);
+        const currentState = this.original;
+        const currentName = currentState.name;
+        const selectedIcon = this.currentIcon;
+        const edits = {};
         
         // Gather new values
         const newName = this.modal.querySelector('#input-name-field').value.trim();
@@ -384,30 +395,32 @@ class InputSettingsModal {
             }
             
             // Apply EDID change if different
-            const currentEdid = currentState.edid || currentState.edidMode || 1;
+            const currentEdid = currentState.edidMode;
             if (newEdid && newEdid !== currentEdid) {
+                edits.edidMode = newEdid;
                 changes.push(api.setEdidMode(input, newEdid));
             }
             
             // Apply CEC change if different
-            if (newCec !== (currentState.cecEnabled !== false)) {
+            if (!this.modal.querySelector('#input-cec-toggle').disabled && newCec !== currentState.cecEnabled) {
+                edits.cecEnabled = newCec;
                 changes.push(api.setCecEnabled('input', input, newCec));
             }
             
             // Persist name and icon to backend device settings
-            const currentIcon = state.getInputIcon(input);
+            const currentIcon = currentState.icon;
             const nameChanged = newName && newName !== currentName;
-            const iconChanged = this.currentIcon && this.currentIcon !== currentIcon;
+            const iconChanged = selectedIcon && selectedIcon !== currentIcon;
             
             if (nameChanged || iconChanged) {
                 const settings = {};
                 if (nameChanged) settings.name = newName;
-                if (iconChanged) settings.icon = this.currentIcon;
+                if (iconChanged) settings.icon = selectedIcon;
                 
                 changes.push(
                     api.updateInputSettings(input, settings).then(() => {
                         if (iconChanged) {
-                            state.setInputIcon(input, this.currentIcon);
+                            state.setInputIcon(input, selectedIcon);
                         }
                     })
                 );
@@ -422,18 +435,11 @@ class InputSettingsModal {
             // Apply all changes
             await Promise.all(changes);
 
-            // Update local state
-            state.inputs[input] = {
-                ...currentState,
-                edid: newEdid,
-                edidMode: newEdid,
-                cecEnabled: newCec,
-                icon: this.currentIcon
-            };
+            Object.assign(state.inputs[input], edits);
             state.emit('inputs');
 
             toast.success(`Input ${input} settings updated`);
-            this.close();
+            if (this.original === currentState) this.close();
 
         } catch (error) {
             toast.error(`Failed to apply settings: ${error.message}`);

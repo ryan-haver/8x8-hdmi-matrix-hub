@@ -199,6 +199,10 @@ foreach (bool throws in new[] { true, false })
 
 Check(!SessionActions.CanChoose(true, 1000, 15000)); // poll still pending
 Check(SessionActions.CanChoose(false, 1000, 15000));
+Check(SessionActions.ReviewDeadline(1000, 16000, 750) == 1750);
+Check(SessionActions.ReviewDeadline(1000, 16000, 90000) == 16000);
+Check(SessionActions.ReviewDeadline(1000, 16000, null) == 16000);
+Check(SessionActions.ReviewDeadline(1000, 16000, -1) == 1000);
 Check(SessionActions.SecondsLeft(1000, 15000) == 14);
 Check(SessionActions.SecondsLeft(14999, 15000) == 1);
 Check(!SessionActions.CanChoose(false, 15000, 15000));

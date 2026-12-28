@@ -36,6 +36,16 @@ async def _get(client, path, status=200):
     return envelope
 
 
+async def test_profile_cec_preview_leaves_saved_targets_unchanged(data_hub, simulator):
+    path = "/api/profile/game_day/cec"
+    before = await _get(data_hub, path)
+    response = await data_hub.post("/api/scene/game_day/cec/auto-resolve?preview=1")
+    assert response.status == 200
+    assert (await response.json())["data"]["nav_targets"] == ["input_5"]
+    assert await _get(data_hub, path) == before
+    assert not sim_writes(simulator)
+
+
 @pytest.mark.parametrize("path", ["admin", "pair", "session"])
 async def test_computer_endpoints_fail_closed_without_shared_control(data_hub, simulator, path):
     response = await data_hub.post(f"/api/multi-matrix/computers/{path}", json={})

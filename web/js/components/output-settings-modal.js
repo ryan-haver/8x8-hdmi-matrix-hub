@@ -6,6 +6,7 @@
 class OutputSettingsModal {
     constructor() {
         this.currentOutput = null;
+        this.original = null;
         this.modal = null;
         this.currentIcon = null;      // Current selected icon
         this.suggestedIcon = null;    // Auto-suggested icon
@@ -308,6 +309,8 @@ class OutputSettingsModal {
         this.currentOutput = outputNumber;
         const output = state.outputs[outputNumber] || {};
         const outputName = state.getOutputName(outputNumber);
+        // Compare with what was displayed, not with messages from other controllers.
+        this.original = { ...output, name: outputName, icon: state.getOutputIcon(outputNumber) };
         const currentInput = state.routing[outputNumber] || 0;
         const inputName = state.getInputName(currentInput);
 
@@ -322,7 +325,20 @@ class OutputSettingsModal {
         this.modal.querySelector('#scaler-mode-select').value = output.scalerMode || 1;
         this.modal.querySelector('#arc-enable-toggle').checked = output.arcEnabled || false;
         this.modal.querySelector('#audio-mute-toggle').checked = output.audioMuted || false;
-        this.modal.querySelector('#output-cec-toggle').checked = output.cecEnabled !== false;
+        const toggle = this.modal.querySelector('#output-cec-toggle');
+        const original = this.original;
+        toggle.indeterminate = toggle.disabled = true;
+        toggle.title = 'Reading CEC status';
+        api.get('/api/status/cec').then(result => {
+            if (original !== this.original) return;
+            const port = result?.data?.cec_config?.outputs?.find(item => item.number === outputNumber);
+            if (typeof port?.cec_enabled !== 'boolean') throw new Error('Unknown CEC status');
+            toggle.checked = original.cecEnabled = port.cec_enabled;
+            toggle.indeterminate = toggle.disabled = false;
+            toggle.title = '';
+        }).catch(() => {
+            if (original === this.original) toggle.title = 'CEC status unavailable. Reopen settings to retry.';
+        });
         
         // Load current icon
         this.currentIcon = state.getOutputIcon(outputNumber);
@@ -349,6 +365,7 @@ class OutputSettingsModal {
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
         this.currentOutput = null;
+        this.original = null;
     }
 
     /**
@@ -358,8 +375,10 @@ class OutputSettingsModal {
         if (!this.currentOutput) return;
 
         const output = this.currentOutput;
-        const currentState = state.outputs[output] || {};
-        const currentName = state.getOutputName(output);
+        const currentState = this.original;
+        const currentName = currentState.name;
+        const selectedIcon = this.currentIcon;
+        const edits = {};
         
         // Gather new values
         const newName = this.modal.querySelector('#output-name-field').value.trim();
@@ -385,41 +404,48 @@ class OutputSettingsModal {
             
             // Apply changes only if different from current
             if (newEnabled !== (currentState.enabled !== false)) {
+                edits.enabled = newEnabled;
                 changes.push(api.setOutputEnable(output, newEnabled));
             }
             if (newHdr !== (currentState.hdrMode || 3)) {
+                edits.hdrMode = newHdr;
                 changes.push(api.setHdrMode(output, newHdr));
             }
             if (newHdcp !== (currentState.hdcpMode || 3)) {
+                edits.hdcpMode = newHdcp;
                 changes.push(api.setHdcpMode(output, newHdcp));
             }
             if (newScaler !== (currentState.scalerMode || 1)) {
+                edits.scalerMode = newScaler;
                 changes.push(api.setScalerMode(output, newScaler));
             }
             if (newArc !== (currentState.arcEnabled || false)) {
+                edits.arcEnabled = newArc;
                 changes.push(api.setOutputArc(output, newArc));
             }
             if (newMute !== (currentState.audioMuted || false)) {
+                edits.audioMuted = newMute;
                 changes.push(api.setAudioMute(output, newMute));
             }
-            if (newCec !== (currentState.cecEnabled !== false)) {
+            if (!this.modal.querySelector('#output-cec-toggle').disabled && newCec !== currentState.cecEnabled) {
+                edits.cecEnabled = newCec;
                 changes.push(api.setCecEnabled('output', output, newCec));
             }
             
             // Persist name and icon to backend device settings
-            const currentIcon = state.getOutputIcon(output);
+            const currentIcon = currentState.icon;
             const nameChanged = newName && newName !== currentName;
-            const iconChanged = this.currentIcon && this.currentIcon !== currentIcon;
+            const iconChanged = selectedIcon && selectedIcon !== currentIcon;
             
             if (nameChanged || iconChanged) {
                 const settings = {};
                 if (nameChanged) settings.name = newName;
-                if (iconChanged) settings.icon = this.currentIcon;
+                if (iconChanged) settings.icon = selectedIcon;
                 
                 changes.push(
                     api.updateOutputSettings(output, settings).then(() => {
                         if (iconChanged) {
-                            state.setOutputIcon(output, this.currentIcon);
+                            state.setOutputIcon(output, selectedIcon);
                         }
                     })
                 );
@@ -434,22 +460,12 @@ class OutputSettingsModal {
             // Apply all changes
             await Promise.all(changes);
 
-            // Update local state
-            state.outputs[output] = {
-                ...currentState,
-                enabled: newEnabled,
-                hdrMode: newHdr,
-                hdcpMode: newHdcp,
-                scalerMode: newScaler,
-                arcEnabled: newArc,
-                audioMuted: newMute,
-                cecEnabled: newCec,
-                icon: this.currentIcon
-            };
+            Object.assign(state.outputs[output], edits);
+            if (edits.enabled !== undefined) state.updateOutputSignals();
             state.emit('outputs');
 
             toast.success(`Output ${output} settings updated`);
-            this.close();
+            if (this.original === currentState) this.close();
 
         } catch (error) {
             toast.error(`Failed to apply settings: ${error.message}`);

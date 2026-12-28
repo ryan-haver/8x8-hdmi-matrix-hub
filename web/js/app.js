@@ -495,6 +495,7 @@ class MatrixApp {
                 if (Array.isArray(payload.inputs)) {
                     for (const input of payload.inputs) {
                         if (!state.inputs[input.number]) continue;
+                        if (input.edid != null) this._wsPortSeq.set('edid:' + input.number, seq);
                         this._wsPortSeq.set('signal:' + input.number, seq);
                         this._wsPortSeq.set('input:' + input.number, seq);
                     }
@@ -502,6 +503,9 @@ class MatrixApp {
                 if (Array.isArray(payload.outputs_detail)) {
                     for (const output of payload.outputs_detail) {
                         if (!state.outputs[output.number]) continue;
+                        for (const field of ['muted', 'enabled', 'hdr', 'hdcp', 'scaler', 'arc']) {
+                            if (output[field] !== undefined) this._wsPortSeq.set(field + ':' + output.number, seq);
+                        }
                         if (output.connected !== undefined) this._wsPortSeq.set('display:' + output.number, seq);
                         if (output.connected !== undefined || output.cableConnected !== undefined) {
                             this._wsPortSeq.set('output:' + output.number, seq);
@@ -557,6 +561,7 @@ class MatrixApp {
                 break;
 
             case 'audio_mute':
+                this._wsPortSeq.set('muted:' + data.output, ++this._wsRouteSeq);
                 state.setOutputMute(data.output, data.muted);
                 break;
 
@@ -682,6 +687,7 @@ class MatrixApp {
             const current = state.inputs[port];
             if (!current) return input;
             const copy = { ...input };
+            if (newer('edid:' + port)) copy.edid = current.edidMode;
             if (newer('signal:' + port)) copy.signalActive = current.signalActive;
             if (newer('input:' + port)) copy.cableConnected = current.cableConnected;
             return copy;
@@ -691,6 +697,10 @@ class MatrixApp {
             const current = state.outputs[port];
             if (!current) return output;
             const copy = { ...output };
+            const settings = { muted: 'audioMuted', enabled: 'enabled', hdr: 'hdrMode', hdcp: 'hdcpMode', scaler: 'scalerMode', arc: 'arcEnabled' };
+            for (const [field, property] of Object.entries(settings)) {
+                if (newer(field + ':' + port)) copy[field] = current[property];
+            }
             if (newer('display:' + port)) copy.connected = current.displayConnected;
             if (newer('output:' + port)) copy.cableConnected = current.cableConnected;
             return copy;

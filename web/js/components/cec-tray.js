@@ -84,8 +84,8 @@ class CECTray {
         
         // Get scene display if available
         let sceneDisplay = '';
-        if (this.activeScene) {
-            sceneDisplay = `<span class="scene-indicator widget-scene">${Helpers.escapeHtml(this.activeScene.name || 'Scene')}</span>`;
+        if (this.activeSceneName) {
+            sceneDisplay = `<span class="scene-indicator widget-scene">${Helpers.escapeHtml(this.activeSceneName)}</span>`;
         }
         
         return `
@@ -763,11 +763,16 @@ class CECTray {
      * Handle active scene change
      */
     async onActiveSceneChanged(scene) {
+        const request = this.sceneRequest = {};
+        this.clearSceneConfig();
+        this.updateAutoTargets();
+        this.updateSceneIndicator();
         if (scene && scene.id) {
             try {
                 // Load the profile's CEC config (UI-45: this called api.getSceneCecConfig,
                 // which did not exist, so a recalled profile's targets never applied)
                 const result = await api.getProfileCecConfig(scene.id);
+                if (request !== this.sceneRequest) return;
                 if (result.success && result.data?.cec_config) {
                     this.activeSceneConfig = result.data.cec_config;
                     this.activeSceneName = scene.name;
@@ -776,6 +781,7 @@ class CECTray {
                     this.clearSceneConfig();
                 }
             } catch (error) {
+                if (request !== this.sceneRequest) return;
                 console.warn('Failed to load scene CEC config:', error);
                 this.clearSceneConfig();
             }
@@ -821,6 +827,7 @@ class CECTray {
             return;
         }
         
+        this.profileTargets = null;
         // Get current routing
         const routing = state.routing || {};
         
@@ -920,12 +927,8 @@ class CECTray {
         this.resolvedTargets.power_off = [];
         
         // Update panel display if expanded
-        if (this.isExpanded) {
-            this.updateTargetDisplay();
-        }
-        
-        // Refresh widget if pinned (for dynamic updates)
-        this.refreshDashboardWidget();
+        if (this.isExpanded) this.updateTargetDisplay();
+        else this.refreshDashboardWidget();
     }
     
     /**
@@ -968,77 +971,33 @@ class CECTray {
         const config = this.activeSceneConfig;
         if (!config) return;
         
-        // Resolve navigation targets
-        const navTargets = config.nav_targets || [];
-        if (navTargets.length > 0) {
-            const parsed = this.parseTargetString(navTargets[0]);
-            if (parsed) {
-                this.resolvedTargets.navigation = {
-                    type: parsed.type,
-                    port: parsed.port,
-                    name: this.getTargetName(parsed)
-                };
+        const targets = entries => {
+            const unique = new Map();
+            for (const entry of entries || []) {
+                const parsed = this.parseTargetString(entry);
+                if (!parsed || parsed.port < 1 || parsed.port > 8) continue;
+                unique.set(parsed.type + parsed.port, { ...parsed, name: this.getTargetName(parsed) });
             }
-        } else {
-            this.resolvedTargets.navigation = null;
-        }
-        
-        // Resolve playback targets
-        const playbackTargets = config.playback_targets || [];
-        if (playbackTargets.length > 0) {
-            const parsed = this.parseTargetString(playbackTargets[0]);
-            if (parsed) {
-                this.resolvedTargets.playback = {
-                    type: parsed.type,
-                    port: parsed.port,
-                    name: this.getTargetName(parsed)
-                };
-            }
-        } else {
-            // Default to navigation target
-            this.resolvedTargets.playback = this.resolvedTargets.navigation 
-                ? { ...this.resolvedTargets.navigation } 
+            return Array.from(unique.values());
+        };
+        const navigation = targets(config.nav_targets);
+        this.profileTargets = {
+            nav: navigation,
+            playback: config.playback_targets?.length ? targets(config.playback_targets) : navigation,
+            volume: targets(config.volume_targets)
+        };
+        for (const [key, entries] of Object.entries(this.profileTargets)) {
+            const first = entries[0];
+            this.resolvedTargets[key === 'nav' ? 'navigation' : key] = first
+                ? { ...first, name: entries.map(item => item.name).join(', ') }
                 : null;
         }
-        
-        // Resolve volume targets
-        const volumeTargets = config.volume_targets || [];
-        if (volumeTargets.length > 0) {
-            const parsed = this.parseTargetString(volumeTargets[0]);
-            if (parsed) {
-                this.resolvedTargets.volume = {
-                    type: parsed.type,
-                    port: parsed.port,
-                    name: this.getTargetName(parsed)
-                };
-            }
-        } else {
-            this.resolvedTargets.volume = null;
-        }
-        
-        // Store power targets for power commands
-        this.resolvedTargets.power_on = (config.power_on_targets || [])
-            .map(t => this.parseTargetString(t))
-            .filter(t => t !== null)
-            .map(parsed => ({
-                type: parsed.type,
-                port: parsed.port,
-                name: this.getTargetName(parsed)
-            }));
-        
-        this.resolvedTargets.power_off = (config.power_off_targets || [])
-            .map(t => this.parseTargetString(t))
-            .filter(t => t !== null)
-            .map(parsed => ({
-                type: parsed.type,
-                port: parsed.port,
-                name: this.getTargetName(parsed)
-            }));
-        
-        // Update panel display if expanded
-        if (this.isExpanded) {
-            this.updateTargetDisplay();
-        }
+        this.resolvedTargets.power_on = targets(config.power_on_targets);
+        this.resolvedTargets.power_off = targets(config.power_off_targets);
+
+        // A pinned widget uses these targets while the floating tray stays collapsed.
+        if (this.isExpanded) this.updateTargetDisplay();
+        else this.refreshDashboardWidget();
     }
     
     /**
@@ -1250,6 +1209,11 @@ class CECTray {
         }
         
         try {
+            const configured = this.profileTargets?.[action];
+            if (configured?.length > 1) {
+                await this.sendToTargets(configured, cmd);
+                return;
+            }
             const result = await api.sendCecCommand(target.type, target.port, cmd);
             if (result?.success) {
                 // Visual feedback on button
@@ -1296,7 +1260,10 @@ class CECTray {
             return;
         }
         
-        // Execute commands
+        await this.sendToTargets(targets, cmd);
+    }
+
+    async sendToTargets(targets, cmd) {
         const results = await Promise.allSettled(
             targets.map(t => api.sendCecCommand(t.type, t.port, cmd))
         );

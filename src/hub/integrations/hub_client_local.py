@@ -68,10 +68,21 @@ class HubClientLocal(EventPublisher, HubClient):
             state.input_cables = {
                 port: bool(value) for port, value in port_map(cables.get("inputs", {})).items() if value is not None
             }
+            state.output_cables = {
+                port: bool(value) for port, value in port_map(cables.get("outputs", {})).items() if value is not None
+            }
         return state
 
-    async def _refresh(self) -> None:
+    async def _refresh(self, connected: bool | None = None) -> None:
         async with self._refresh_lock:
+            if connected is not None:
+                # A snapshot read can already see the next link state.
+                edge = deepcopy(self._snapshot)
+                edge.connected = connected
+                self._projection_version += 1
+                await self._publish_snapshot(edge)
+                if not connected:
+                    return
             previous = deepcopy(self._snapshot)
             state = await self.snapshot()
             self._snapshot = previous
@@ -80,11 +91,11 @@ class HubClientLocal(EventPublisher, HubClient):
 
     def _changed(self, event: HubEvent) -> None:
         if not self._closed:
-            # Output cable detection has no field in HubSnapshot, but integrations
-            # still receive the port notification from the hub's event bus.
+            # Also preserve individual port notifications for existing subscribers.
             if event.kind == "catalog" or (event.kind == "cable" and event.data.get("type") == "output"):
                 self._schedule(self._emit(event))
-            self._schedule(self._refresh())
+            connected = event.data.get("connected") if event.kind == "hub_connection" else None
+            self._schedule(self._refresh(connected if isinstance(connected, bool) else None))
 
     def subscribe(self, callback: Callable[[HubEvent], Any]) -> Callable[[], None]:
         if self._closed:

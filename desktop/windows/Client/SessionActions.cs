@@ -34,6 +34,9 @@ internal static class SessionActions
         return new { action = "ready", group.SessionId, SourceActive = true };
     }
 
+    public static long ReviewDeadline(long sent, long lease, int? invitationMs) =>
+        invitationMs is int remaining ? Math.Min(lease, sent + Math.Max(0, remaining)) : lease;
+
     public static int SecondsLeft(long now, long deadline) =>
         now >= deadline ? 0 : (int)((deadline - now + 999) / 1000);
 

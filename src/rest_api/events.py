@@ -384,7 +384,10 @@ class EventStream:
             return
 
         def on_link(*_args: Any) -> None:
-            self.request_poll()
+            # A reconnect can finish before the poller wakes, even during a read.
+            if self._device is device:
+                self._check_link(device)
+                self.request_poll()
 
         def on_change(change: Any = None, *_args: Any) -> None:
             self.request_poll(settle=True, force_cables=isinstance(change, dict) and "push" in change)
@@ -421,6 +424,15 @@ class EventStream:
         view = self.view
         had_snapshot = view.raw_status is not None and bool(view.routing)
         known_before = self._known()
+        # These settings have no dedicated delta events. A change still matters
+        # to every connected client, even when the number of known ports is stable.
+        settings_changed = any(
+            isinstance(new, dict) and any(key in new and (old or {}).get(key) != new[key] for key in keys)
+            for old, new, keys in (
+                (view.raw_inputs, raw_inputs, ("edid",)),
+                (view.raw_outputs, raw_outputs, ("allout", "allarc", "allhdr", "allhdcp", "allscaler")),
+            )
+        )
         if isinstance(raw_status, dict) and _per_port(raw_status.get("routing")):
             self._apply_status(raw_status)
             view.raw_status = raw_status
@@ -436,7 +448,7 @@ class EventStream:
         # A first reading of something (e.g. cables once Telnet came up after the first read) is not a
         # change event; every client gets a fresh snapshot instead. Clients that connected before the
         # first complete read get their first one now.
-        if had_snapshot and self._known() > known_before:
+        if had_snapshot and (settings_changed or self._known() > known_before):
             waiting = list(self._clients.values())
         else:
             waiting = [c for c in self._clients.values() if not c.has_snapshot]

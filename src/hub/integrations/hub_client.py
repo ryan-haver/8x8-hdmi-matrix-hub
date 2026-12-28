@@ -33,6 +33,7 @@ class HubSnapshot:
     scenes: list[dict[str, Any]] = field(default_factory=list)
     shortcuts: list[dict[str, Any]] = field(default_factory=list)
     macros: list[dict[str, Any]] = field(default_factory=list)
+    output_cables: dict[int, bool] = field(default_factory=dict)
 
 
 @dataclass
@@ -107,6 +108,8 @@ def apply_status(snapshot: HubSnapshot, data: dict[str, Any], *, legacy_routing:
             snapshot.output_names[port] = row["name"]
         if row.get("connected") is not None:
             snapshot.output_displays[port] = bool(row["connected"])
+        if row.get("cableConnected") is not None:
+            snapshot.output_cables[port] = bool(row["cableConnected"])
 
 
 def project(snapshot: HubSnapshot) -> list[HubEvent]:
@@ -116,7 +119,7 @@ def project(snapshot: HubSnapshot) -> list[HubEvent]:
         HubEvent("power", {"on": snapshot.power}),
         HubEvent("routing", {"routing": snapshot.routing}),
         HubEvent("signal", {"input_signals": snapshot.input_signals}),
-        HubEvent("cable", {"input_cables": snapshot.input_cables}),
+        HubEvent("cable", {"input_cables": snapshot.input_cables, "output_cables": snapshot.output_cables}),
         HubEvent("display", {"output_displays": snapshot.output_displays}),
         HubEvent("names", {"input_names": snapshot.input_names, "output_names": snapshot.output_names}),
         HubEvent("presets", {"preset_names": snapshot.preset_names, "favorite_presets": snapshot.favorite_presets}),
@@ -129,6 +132,7 @@ class EventPublisher:
     def __init__(self) -> None:
         self._snapshot = HubSnapshot()
         self._callbacks: dict[object, Callable[[HubEvent], Any]] = {}
+        self._pending_initial: dict[object, Callable[[HubSnapshot], Awaitable[None]]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         self._closed = False
 
@@ -160,34 +164,69 @@ class EventPublisher:
     async def _start_events(self) -> None:
         """Start a transport's event source after the initial projection."""
 
+    async def _recover_subscribers(self) -> None:
+        """Give subscribers whose first read failed the full state, including defaults."""
+        for token in list(self._pending_initial):
+            deliver = self._pending_initial.pop(token, None)
+            if deliver is not None:
+                await deliver(deepcopy(self._snapshot))
+
     def subscribe(self, callback: Callable[[HubEvent], Any]) -> Callable[[], None]:
         if self._closed:
             raise RuntimeError("Hub client is closed")
         token = object()
-        self._callbacks[token] = callback
+        pending: list[HubEvent] = []
+        initializing = True
+
+        async def ordered(event: HubEvent) -> None:
+            if initializing:
+                if token not in self._pending_initial:
+                    pending.append(event)
+            else:
+                await self._deliver(callback, event)
+
+        self._callbacks[token] = ordered
+
+        async def deliver(snapshot: HubSnapshot) -> None:
+            nonlocal initializing
+            for event in project(snapshot):
+                if token not in self._callbacks:
+                    return
+                await self._deliver(callback, event)
+            while pending and token in self._callbacks:
+                await self._deliver(callback, pending.pop(0))
+            initializing = False
 
         async def initial() -> None:
             try:
                 snapshot = await self.snapshot()  # type: ignore[attr-defined]
-                for event in project(snapshot):
-                    if token not in self._callbacks:
-                        break
-                    await self._deliver(callback, event)
-                if token in self._callbacks:
-                    await self._start_events()
             except Exception:
                 _LOG.exception("Initial hub snapshot failed")
+                if token in self._callbacks:
+                    pending.clear()
+                    self._pending_initial[token] = deliver
+            else:
+                await deliver(snapshot)
+            # The reconnect supervisor performs its own full resync. A transient
+            # first read must not prevent it from ever starting.
+            if token in self._callbacks:
+                try:
+                    await self._start_events()
+                except Exception:
+                    _LOG.exception("Starting hub events failed")
 
         self._schedule(initial())
 
         def unsubscribe() -> None:
             self._callbacks.pop(token, None)
+            self._pending_initial.pop(token, None)
 
         return unsubscribe
 
     async def _close_events(self) -> None:
         self._closed = True
         self._callbacks.clear()
+        self._pending_initial.clear()
         tasks = list(self._tasks)
         for task in tasks:
             task.cancel()

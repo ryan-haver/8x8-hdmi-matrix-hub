@@ -119,13 +119,13 @@ class FileSceneJournal(SceneJournal):
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scene-journal")
 
     @classmethod
-    async def open(cls, path: Path | str, now: Callable[[], datetime]) -> FileSceneJournal:
+    async def open(cls, path: Path | str, now: Callable[[], datetime], *, allow_create: bool = True) -> FileSceneJournal:
         """Check the store, or create it if there is none. Its directory must exist.
 
         A store that is damaged, newer or unreadable raises :class:`SceneJournalError` and stays as it is.
         """
         journal = cls(Path(path).absolute(), now)
-        await journal._in_worker(lambda: _open_store(journal._path))
+        await journal._in_worker(lambda: _open_store(journal._path, allow_create=allow_create))
         return journal
 
     async def accept(self, key: ReceiptKey, plan: ScenePlan) -> tuple[Receipt, bool]:
@@ -232,8 +232,10 @@ def _connect(uri: str) -> sqlite3.Connection:
     return db
 
 
-def _open_store(path: Path) -> None:
+def _open_store(path: Path, *, allow_create: bool = True) -> None:
     if not path.exists():
+        if not allow_create:
+            raise SceneJournalError(f"{path.name} disappeared during startup")
         if path.with_name(f"{path.name}-journal").exists():
             raise SceneJournalError(f"{path.name} is missing, but its rollback journal is there")
         _create_store(path)

@@ -10,13 +10,15 @@ The rules are in ``docs/api/MULTI_MATRIX_SCENE_ENGINE_V1.md``, section "Triggers
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+from uuid import uuid4
 
 from hub.domain.scene_types import Outcome, Receipt, ReceiptKey, StepRecord
 
@@ -48,6 +50,7 @@ CREATE TABLE IF NOT EXISTS used_once (
 ) WITHOUT ROWID;
 """
 _COLUMNS = "trigger_id, scene_id, state, recorded_at, event_id, due_at, outcome, detail, receipt"
+_TABLES = tuple(statement.strip().replace(" IF NOT EXISTS", "") for statement in _SCHEMA.split(";") if statement.strip())
 
 
 class OccurrenceStoreError(Exception):
@@ -80,7 +83,10 @@ class Occurrence:
     @property
     def idempotency_key(self) -> str:
         """Names the trigger too, because one event may start several triggers."""
-        return f"{self.trigger_id}:{self.source}"
+        # A trigger can itself be named "api". Keep its events distinct from direct API runs
+        # without renaming any other existing journal keys.
+        prefix = "trigger:api" if self.trigger_id == "api" else self.trigger_id
+        return f"{prefix}:{self.source}"
 
 
 class OccurrenceStore:
@@ -91,14 +97,38 @@ class OccurrenceStore:
     events, without a time limit: an old event never runs again, whatever its trigger does by then.
     """
 
-    def __init__(self, path: Path, keep: int = 200) -> None:
+    def __init__(self, path: Path, keep: int = 200, *, allow_create: bool = True) -> None:
         if keep < 1:
             raise ValueError("keep at least one occurrence")
-        self._path = path
+        self._path = path.absolute()
         self._keep = keep
+        if allow_create and not self._path.exists():
+            self._create()
         with self._transaction() as db:
-            for statement in _SCHEMA.split(";"):
-                db.execute(statement)
+            tables = tuple(sql for (sql,) in db.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid"
+            ))
+            if tables != _TABLES or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                raise OccurrenceStoreError(f"{path.name} is damaged or not an occurrence store")
+
+    def _create(self) -> None:
+        """Only publish a complete store. A second scheduler may have created it first."""
+        path = self._path
+        draft = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
+        try:
+            if any(path.with_name(path.name + suffix).exists() for suffix in ("-journal", "-wal")):
+                raise OccurrenceStoreError(f"{path.name} is missing but its journal remains")
+            with closing(sqlite3.connect(draft, isolation_level=None)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                for table in _TABLES:
+                    db.execute(table)
+            with suppress(FileExistsError):
+                os.link(draft, path)
+        except (sqlite3.Error, OSError) as error:
+            raise OccurrenceStoreError(f"cannot create {path.name}") from error
+        finally:
+            with suppress(OSError):
+                draft.unlink(missing_ok=True)
 
     def add(self, occurrence: Occurrence, once: str | None = None) -> tuple[Occurrence, bool]:
         """Record a new occurrence and return it as stored, or the known one and False.
@@ -237,7 +267,9 @@ class OccurrenceStore:
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         """One writer at a time, across processes. It returns only once the change would survive a power cut."""
         try:
-            with closing(sqlite3.connect(self._path, timeout=10.0, isolation_level=None)) as db:
+            # Never let a history read or a scheduler tick replace a lost database.
+            uri = f"{self._path.as_uri()}?mode=rw"
+            with closing(sqlite3.connect(uri, uri=True, timeout=10.0, isolation_level=None)) as db:
                 # FULL, the default, does not sync the directory: a power cut could bring back the state before.
                 db.execute("PRAGMA synchronous = EXTRA")
                 db.execute("BEGIN IMMEDIATE")

@@ -24,8 +24,16 @@ internal sealed class Feed
     public DisplayColor? Color => active?.Color;
     public string? SourceMode => selection?.Mode;
     public string Signal => active?.Summary ?? "Off";
-    public bool WindowReady => selection?.WindowKey is string key && key == WindowKey &&
-        Window is { } current && current.MatchesSelection && current.IsReady;
+    public bool WindowReady
+    {
+        get
+        {
+            if (selection?.WindowKey is not string key || key != WindowKey ||
+                Window is not { } current || !current.MatchesSelection)
+                throw new InvalidOperationException("The selected window changed. Select it again.");
+            return current.IsReady;
+        }
+    }
     public bool Enabled => active != null;
     public bool Uncertain { get; private set; }
     public string? CaptureWarning { get; private set; }

@@ -155,17 +155,18 @@ class HubClientHttp(EventPublisher, HubClient):
                     if isinstance(row, dict) and "name" in row:
                         state.output_names[int(row["number"])] = row["name"]
             apply_status(state, data.get("/api/status", {}), legacy_routing=True)
-            cables = data.get("/api/status/cables", {}).get("inputs")
-            if isinstance(cables, dict):
-                state.input_cables = {
-                    port: bool(value) for port, value in port_map(cables).items() if value is not None
-                }
-            elif isinstance(cables, list):
-                state.input_cables = {
-                    int(row["number"]): bool(row["cableConnected"])
-                    for row in cables
-                    if isinstance(row, dict) and row.get("cableConnected") is not None
-                }
+            for side, field_name in (("inputs", "input_cables"), ("outputs", "output_cables")):
+                cables = data.get("/api/status/cables", {}).get(side)
+                if isinstance(cables, dict):
+                    setattr(state, field_name, {
+                        port: bool(value) for port, value in port_map(cables).items() if value is not None
+                    })
+                elif isinstance(cables, list):
+                    setattr(state, field_name, {
+                        int(row["number"]): bool(row["cableConnected"])
+                        for row in cables
+                        if isinstance(row, dict) and row.get("cableConnected") is not None
+                    })
             presets = data.get("/api/presets", {}).get("presets")
             if presets is not None:
                 state.preset_names = {int(row["number"]): row["name"] for row in presets}
@@ -274,7 +275,8 @@ class HubClientHttp(EventPublisher, HubClient):
         return self._ws_ready and self._ws is not None and not self._ws.closed
 
     async def _start_events(self) -> None:
-        await self.connect_websocket()
+        if await self.connect_websocket():
+            await self._recover_subscribers()  # An existing socket may already be ready.
 
     async def connect_websocket(self) -> bool:
         """Start a single reconnect supervisor; return the first attempt's result."""
@@ -301,6 +303,7 @@ class HubClientHttp(EventPublisher, HubClient):
                         self._ws_ready = True
                         if not first.done():
                             first.set_result(True)
+                        await self._recover_subscribers()
                         delay = self.reconnect_delay
                         async for message in ws:
                             if message.type == aiohttp.WSMsgType.TEXT:
@@ -345,6 +348,7 @@ class HubClientHttp(EventPublisher, HubClient):
         elif event == "cable_change" and data.get("type") == "input":
             state.input_cables[int(data["port"])] = bool(data["connected"])
         elif event == "cable_change" and data.get("type") == "output":
+            self._snapshot.output_cables[int(data["port"])] = bool(data["connected"])
             await self._emit(
                 HubEvent(
                     "cable",

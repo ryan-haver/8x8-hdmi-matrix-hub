@@ -339,13 +339,9 @@ class SettingsPanel {
             }
         } catch (e) {
             console.warn('Could not load EDID modes:', e);
-            this.edidModes = {
-                1: '1080p 2CH',
-                9: '4K60 2CH',
-                12: '4K60 4:4:4 2CH',
-                15: 'Copy Output 1',
-                36: '4K60 HDR Atmos'
-            };
+            this.edidModes = {};
+            container.textContent = 'EDID modes unavailable. Reopen settings to retry.';
+            return;
         }
 
         let html = '';

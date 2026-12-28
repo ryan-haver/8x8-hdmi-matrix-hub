@@ -68,6 +68,7 @@ internal static class WindowChecks
                     Set("armed", true);
                     Set("received", true);
                     Set("deadline", Environment.TickCount64 + 28000);
+                    Set("reviewDeadline", Environment.TickCount64 + 28000);
                     Read<Label>("heading").Text = "Studio PC   ·   Studio / In 4";
                     Read<Label>("info").Text = "Choose a scene. Other senders will receive an invitation.";
                     var scenes = Read<ComboBox>("scenes");

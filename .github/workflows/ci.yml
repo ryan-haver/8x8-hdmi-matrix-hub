@@ -66,7 +66,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           [xml]$report = Get-Content -Raw -LiteralPath client.xml
           $suite = $report.testsuites.testsuite
-          if ($suite.tests -ne '9' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
+          if ($suite.tests -ne '13' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
 
   lint:
     name: Lint (ruff)

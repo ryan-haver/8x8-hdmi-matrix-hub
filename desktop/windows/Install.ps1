@@ -27,7 +27,32 @@ if ($Uninstall) {
 foreach ($file in $files) {
     if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) {throw 'Use the complete build/package folder.'}
 }
-if (-not (dotnet --list-runtimes | Select-String '^Microsoft.WindowsDesktop.App 10\.')) {throw 'Install the .NET 10 Desktop Runtime first.'}
+function Get-ExecutableMachine([string]$Path) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) {throw 'Invalid executable.'}
+        $reader.BaseStream.Position = 0x3C
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550) {throw 'Invalid PE header.'}
+        return $reader.ReadUInt16()
+    } finally { $reader.Dispose() }
+}
+
+function Test-MatchingDesktopRuntime([string]$AppHost, [string[]]$Hosts) {
+    $machine = Get-ExecutableMachine $AppHost
+    foreach ($candidate in $Hosts) {
+        if ((Get-ExecutableMachine $candidate) -ne $machine) {continue}
+        $runtimes = & $candidate --list-runtimes
+        if ($LASTEXITCODE -eq 0 -and ($runtimes -match '^Microsoft.WindowsDesktop.App 10\.0\.\d+ ')) {return $true}
+    }
+    return $false
+}
+
+$hosts = @(Get-Command dotnet.exe -CommandType Application -All -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty Source -Unique)
+if (-not (Test-MatchingDesktopRuntime (Join-Path $PSScriptRoot 'MatrixHub.exe') $hosts)) {
+    throw 'Install the .NET 10 Desktop Runtime matching the Matrix Hub architecture and make dotnet available on PATH.'
+}
 if (-not $PSCmdlet.ShouldProcess($root, 'Install Matrix Hub for the current user')) {return}
 [void][IO.Directory]::CreateDirectory($root)
 foreach ($file in $files) {Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $root -Force}

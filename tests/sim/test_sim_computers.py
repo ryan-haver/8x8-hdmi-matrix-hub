@@ -146,6 +146,21 @@ async def test_preparing_restart_requires_physical_reset(tmp_path, matrices):
         assert routes(matrices["bk-pc"]) == [5] * 8
 
 
+async def test_poll_near_expiry_cannot_extend_the_invitation(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        desk = api.service.computers
+        desk.now = lambda: 100
+        await call(api, "admin", action="request", scene_id="desk", request_id="admin")
+        desk.now = lambda: 189.25
+        reply = await sender(api, pc)
+        assert reply["lease_seconds"] == 15
+        assert reply["invitation_ms"] == 750
+        desk.now = lambda: 190
+        assert (await sender(api, pc))["session"] is None
+
+
 async def test_expired_sender_and_changed_scene_cannot_start(tmp_path, matrices):
     async with hub(tmp_path) as api:
         await start(api, matrices, DESK)

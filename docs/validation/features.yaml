@@ -5228,7 +5228,7 @@ features:
     ui: [dialog/scene-cec]
   target: V3
   current: V1
-  basis: "Recorded V1 baseline: mocked CEC tests and tests/sim/test_sim_profiles.py. The profile_state packaged-image scenarios add V2 proof for canonical/legacy CEC reads/writes, manual/default/wrapped configurations, invalid structural writes preserving prior data, every port and resolver audio/ARC/default/disconnected/disabled selection. Status caching is disabled. API-25 target-string semantics, browser behavior and physical CEC effects are outside this batch."
+  basis: "Recorded V1 baseline: mocked CEC tests and tests/sim/test_sim_profiles.py. The simulator also checks that preview=1 resolves without saving in tests/sim/test_sim_rest_reads.py. The profile_state packaged-image scenarios add V2 proof for canonical/legacy CEC reads/writes, manual/default/wrapped configurations, invalid structural writes preserving prior data, every port and resolver audio/ARC/default/disconnected/disabled selection. Status caching is disabled. API-25 target-string semantics, browser behavior and physical CEC effects are outside this batch."
   evidence:
   - docs/validation/evidence/F-DOM-007/2026-10-04-V2-7dbc4dc7-profile_state.cec_profile_get_default-api.json
   - docs/validation/evidence/F-DOM-007/2026-10-04-V2-7dbc4dc7-profile_state.cec_profile_get_missing-api.json

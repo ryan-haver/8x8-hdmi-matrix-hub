@@ -167,6 +167,7 @@ class HubRuntime:
             preset_names={p: preset_display_name(p, list(state["presets"].values())) for p in state["presets"]},
             input_signals=known(state["signal"]),
             input_cables=known(state["cables"]["inputs"]),
+            output_cables=known(state["cables"]["outputs"]),
             output_displays=known({p: fields["connected"] for p, fields in state["display"].items()}),
             favorite_presets=get_favorite_presets(),
             profiles=rows(self.managers.profiles.list_profiles()),
@@ -183,7 +184,7 @@ class HubRuntime:
                 "power": {"on": state.power},
                 "routing": {"routing": state.routing},
                 "signal": {"input_signals": state.input_signals},
-                "cable": {"input_cables": state.input_cables},
+                "cable": {"input_cables": state.input_cables, "output_cables": state.output_cables},
                 "display": {"output_displays": state.output_displays},
                 "names": {
                     "input_names": state.input_names,
@@ -229,9 +230,18 @@ class HubRuntime:
         def changed(*_):
             self.request_refresh()
 
-        for event in (Events.CONNECTED, Events.DISCONNECTED, Events.STATE_CHANGED):
-            events.on(event, changed)
-            self._raw_unlisten.append(lambda event=event: events.remove_listener(event, changed))
+        generation = self.service._client_generation
+
+        def link_changed(*_):
+            # Keep both edges even if the next refresh runs after a fast reconnect.
+            if generation == self.service._client_generation and not self._stopping:
+                self.service._sync_connection()
+                self.request_refresh()
+
+        for event, callback in ((Events.CONNECTED, link_changed), (Events.DISCONNECTED, link_changed),
+                                (Events.STATE_CHANGED, changed)):
+            events.on(event, callback)
+            self._raw_unlisten.append(lambda event=event, callback=callback: events.remove_listener(event, callback))
 
     def _unlisten(self):
         for remove in self._raw_unlisten:

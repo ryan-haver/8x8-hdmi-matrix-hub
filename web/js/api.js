@@ -448,9 +448,9 @@ class MatrixAPI {
         return this.post(`/api/profile/${profileId}/cec`, { cec_config: cecConfig });
     }
 
-    async autoResolveProfileCecConfig(profileId) {
+    async previewProfileCecConfig(profileId) {
         // Profile route under its legacy /api/scene alias (the only auto-resolve route).
-        return this.post(`/api/scene/${profileId}/cec/auto-resolve`);
+        return this.post(`/api/scene/${profileId}/cec/auto-resolve?preview=1`);
     }
 
     async getProfileMacros(profileId) {

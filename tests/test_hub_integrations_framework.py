@@ -53,6 +53,7 @@ class MemoryMatrix:
             preset_names={i: f"Slot {i}" for i in range(1, 9)},
             input_signals={i: i % 2 == 0 for i in range(1, 9)},
             input_cables={i: i != 3 for i in range(1, 9)},
+            output_cables=dict.fromkeys(range(1, 9), True),
             output_displays={i: i != 4 for i in range(1, 9)},
             favorite_presets=[2, 4],
             profiles=[{"id": "movie", "name": "Movie"}],
@@ -618,6 +619,7 @@ async def test_local_orei_matrix_and_callbacks_path():
         assert state.routing == matrix.state.routing
         assert state.input_signals == matrix.state.input_signals
         assert state.input_cables == matrix.state.input_cables
+        assert state.output_cables == matrix.state.output_cables
         assert state.output_displays == matrix.state.output_displays
         events = []
         client.subscribe(events.append)
@@ -668,11 +670,60 @@ async def test_shared_output_cable_event(contract_client):
     await eventually(lambda: len(events) >= 8)
     if isinstance(client, HubClientHttp):
         await eventually(lambda: client.websocket_connected)
+    assert next(e for e in events if e.kind == "cable").data["output_cables"][3] is True
     data = {"type": "output", "port": 3, "connected": False}
     for callback in peer.matrix.callbacks:
         callback(HubEvent("cable", data))
     await peer.emit("cable_change", data)
     await eventually(lambda: any(e.kind == "cable" and e.data == data for e in events))
+
+
+async def test_local_subscribers_see_both_link_edges_before_next_read():
+    matrix = MemoryMatrix()
+    client = HubClientLocal(matrix)
+    events = []
+    try:
+        client.subscribe(events.append)
+        await eventually(lambda: any(e.kind == "catalog" for e in events))
+        events.clear()
+        for connected in (False, True):
+            matrix.state.connected = connected
+            for callback in matrix.callbacks:
+                callback(HubEvent("hub_connection", {"connected": connected}))
+        await eventually(lambda: len(events) >= 2)
+        assert [e.data["connected"] for e in events if e.kind == "hub_connection"] == [False, True]
+    finally:
+        await client.close()
+
+
+@pytest.mark.parametrize("already_connected", [False, True])
+async def test_http_subscription_recovers_after_first_read_fails(contract_server, monkeypatch, already_connected):
+    contract_server.matrix.state.power = False
+    client = HubClientHttp(contract_server.url, api_key=contract_server.api_key)
+    read = client.snapshot
+    calls = 0
+
+    async def transient():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise TimeoutError
+        return await read()
+
+    events = []
+    try:
+        if already_connected:
+            assert await client.connect_websocket()
+        monkeypatch.setattr(client, "snapshot", transient)
+        client.subscribe(events.append)
+        await eventually(lambda: client.websocket_connected and len(events) >= 8)
+        assert [event.kind for event in events[:8]] == [
+            "hub_connection", "power", "routing", "signal", "cable", "display", "names", "presets",
+        ]
+        assert events[1].data == {"on": False}
+        assert calls == (1 if already_connected else 2)
+    finally:
+        await client.close()
 
 
 async def test_http_malformed_ws_message_does_not_kill_updates(contract_server):

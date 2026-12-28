@@ -10,7 +10,9 @@ import json
 from typing import Any
 
 import pytest
+from pyee.asyncio import AsyncIOEventEmitter
 
+from orei_matrix import Events
 from rest_api import events as ev
 
 
@@ -74,6 +76,18 @@ async def test_changes_are_published_once_and_unknown_values_are_ignored(stream)
     assert len(ws.events("status")) == 1  # the first complete read
 
 
+async def test_port_settings_changes_publish_one_fresh_snapshot(stream):
+    ws = FakeWs()
+    stream.add_client(ws)
+    before = {**OUTPUTS, "allout": [1] * 8}
+    after = {**OUTPUTS, "allout": [0] + [1] * 7}
+    stream._apply(STATUS, before, INPUTS, CABLES)
+    stream._apply(STATUS, after, INPUTS, CABLES)
+    stream._apply(STATUS, after, INPUTS, CABLES)
+    await _drain()
+    assert [m["outputs_detail"][0]["enabled"] for m in ws.events("status")] == [True, False]
+
+
 async def test_a_first_reading_after_the_snapshot_sends_a_fresh_snapshot(stream):
     """Cables become known once Telnet is up (after the first read): no change event, a new snapshot."""
     ws = FakeWs()
@@ -103,6 +117,23 @@ async def test_link_changes_are_published(stream):
     stream._check_link(stream._device)
     await _drain()
     assert [e["connected"] for e in ws.events("matrix_connection")] == [False, True]
+
+
+async def test_link_events_survive_reconnect_before_next_poll(stream):
+    matrix = FakeMatrix()
+    matrix.events = AsyncIOEventEmitter()
+    stream._follow(matrix)
+    stream._check_link(matrix)
+    ws = FakeWs()
+    stream.add_client(ws)
+    matrix.connected = False
+    matrix.events.emit(Events.DISCONNECTED)
+    matrix.connected = True
+    matrix.events.emit(Events.CONNECTED)
+    stream._check_link(matrix)
+    await _drain()
+    assert [e["connected"] for e in ws.events("matrix_connection")] == [False, True]
+    await stream.stop()
 
 
 async def test_publish_never_waits_for_a_stalled_client(stream, monkeypatch):

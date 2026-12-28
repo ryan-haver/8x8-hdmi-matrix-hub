@@ -40,7 +40,7 @@ internal sealed record Session(string SessionId, string SceneId, string State, s
         source is not null && Participants.SingleOrDefault(p => p.ClientId == clientId)?.Mode == source;
 }
 internal sealed record Status(string InstallationId, string ClientId, int LeaseSeconds, Scene[] Scenes,
-                              Session? Session, bool Stale);
+                              Session? Session, bool Stale, int? InvitationMs = null);
 internal sealed record Envelope<T>(bool Success, T? Data, string? Error);
 internal sealed record Selection(string Mode, Connector? Mirror, bool Audio, string? WindowKey);
 internal sealed record Approval(string Scope, Selection Selection, DisplayTiming Timing,

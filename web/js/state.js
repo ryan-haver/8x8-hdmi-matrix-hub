@@ -823,7 +823,7 @@ class AppState {
             if (this.activeScene) {
                 const expected = this.activeScene.routing?.[String(output)];
                 if (expected === undefined || Number(expected) !== Number(input)) {
-                    this.setActiveScene(null);
+                    this.setActiveProfile(null);
                 }
             }
             
@@ -836,6 +836,12 @@ class AppState {
      * Update all routing at once
      */
     setRouting(routing) {
+        const scene = this.activeScene;
+        if (scene && Object.entries(routing).some(([output, input]) =>
+            Number(this.routing[output]) !== Number(input) &&
+            Number(scene.routing?.[output]) !== Number(input))) {
+            this.setActiveProfile(null);
+        }
         this.routing = { ...routing };
         // Also update outputs
         Object.entries(routing).forEach(([output, input]) => {
@@ -851,7 +857,7 @@ class AppState {
 
     /**
      * Recalculate output signal status based on cable connection and routed input signal
-     * Output has signal = (cable connected) AND (routed input has signal)
+     * Output has signal = (stream enabled) AND (cable connected) AND (routed input has signal)
      */
     updateOutputSignals() {
         for (let o = 1; o <= this.info.outputCount; o++) {
@@ -861,8 +867,8 @@ class AppState {
                 const cableConnected = this.outputs[o].cableConnected ?? this.outputs[o].displayConnected;
                 const inputHasSignal = routedInput > 0 && this.inputs[routedInput]?.signalActive;
                 
-                // Output receives signal only if cable is connected AND routed input has signal
-                this.outputs[o].signalActive = Boolean(cableConnected && inputHasSignal);
+                // A routed source cannot send a picture through a disabled output.
+                this.outputs[o].signalActive = Boolean(this.outputs[o].enabled !== false && cableConnected && inputHasSignal);
             }
         }
         this.emit('outputs', this.outputs);

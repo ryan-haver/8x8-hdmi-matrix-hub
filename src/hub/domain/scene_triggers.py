@@ -44,6 +44,9 @@ class Once:
     def __post_init__(self) -> None:
         _check_local_time(self.at)
 
+    def in_utc(self, zone: tzinfo) -> datetime:
+        return _in_utc(self.day, self.at, zone)
+
     @property
     def local_time(self) -> str:
         """What tells one single run from another. It stays the same in another time zone."""
@@ -94,7 +97,11 @@ class Trigger:
 def next_occurrence(when: Once | Weekly, zone: tzinfo, after: datetime) -> datetime | None:
     """The first scheduled time later than ``after``, in UTC, or None when there is none left."""
     if isinstance(when, Once):
-        moment = _in_utc(when.day, when.at, zone)
+        # Keep an out-of-range legacy entry editable without blocking other schedules.
+        try:
+            moment = when.in_utc(zone)
+        except OverflowError:
+            return None
         return moment if moment > after else None
     yesterday = after.astimezone(zone).date() - timedelta(days=1)
     for offset in range(10):  # the same weekday comes back within these days
