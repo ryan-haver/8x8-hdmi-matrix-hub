@@ -20,6 +20,9 @@ matrices = shared.matrices
 pytestmark = pytest.mark.mock
 PIN = "406251"
 DESK = scene("desk", ("pc/out", "monitor/in"))
+CONTROL_REPORT = {"version": 1, "modes": [], "output_verified": False, "audio": "silent",
+                  "permissions": [], "available": True}
+SENDER_REPORT = {**CONTROL_REPORT, "output_verified": True, "modes": ["extend", "window"]}
 
 
 async def call(api, endpoint, status=200, token=None, **body):
@@ -99,6 +102,123 @@ async def test_grants_pair_once_expire_revoke_and_survive_restart(tmp_path, matr
         assert not (await sender(api, pc))["scenes"]
         await call(api, "admin", action="revoke", client_id=pc["client_id"])
         await sender(api, pc, status=401)
+
+
+async def test_control_only_requires_matching_enrollment_and_cannot_gain_a_source(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK, scene("other", ("pc/out", "monitor/in")))
+        assert await call(api, "pair", action="features") == {"control_only": True, "capabilities_version": 1}
+        invite = {"action": "issue", "name": "Operator", "scene_ids": ["desk"]}
+        await call(api, "admin", 400, **invite)
+        await call(api, "admin", 400, **invite, control_only="true")
+        await call(api, "admin", 400, **invite, control_only=True, source=port("pc/out"))
+        code = (await call(api, "admin", **invite, control_only=True))["code"]
+        await call(api, "pair", 409, code=code)
+        await call(api, "pair", 400, code=code, control_only=1)
+        controller = await call(api, "pair", code=code, control_only=True)
+        assert controller["control_only"] and controller["source"] is None and controller["capabilities_version"] == 1
+        await call(api, "pair", 401, code=code, control_only=True)
+        # No output reservation. A second controller and the actual sender can still enroll.
+        await call(api, "admin", **invite, control_only=True)
+        wired = await call(api, "admin", **invite, source=port("pc/out"))
+        await call(api, "pair", 409, code=wired["code"], control_only=True)
+        pc = await call(api, "pair", code=wired["code"])
+        assert not pc["control_only"] and pc["source"] == port("pc/out")
+        await sender(api, controller, status=403, capabilities=SENDER_REPORT)
+        status = await sender(api, controller, capabilities=CONTROL_REPORT)
+        assert status["control_only"] and status["scenes"][0]["role"] == "control"
+        assert status["scenes"][0]["available"] and status["scenes"][0]["modes"] == []
+        await sender(api, controller, "request", 403, scene_id="other", request_id="denied")
+        grant = {"action": "grant", "client_id": controller["client_id"], "scene_ids": ["desk"]}
+        await call(api, "admin", 400, **grant, source=port("console-1/out"))
+        await call(api, "admin", 400, **grant, control_only=False)
+        await call(api, "admin", **grant)
+    async with hub(tmp_path) as api:
+        state = await sender(api, controller)
+        assert state["control_only"] and state["scenes"][0]["role"] == "control"
+        group = (await sender(api, controller, "request", scene_id="desk", request_id="one"))["session"]
+        assert group["self_requested"] and [p["client_id"] for p in group["participants"]] == [pc["client_id"]]
+        assert (await sender(api, controller))["session"] == group
+        await accept(api, controller, group, status=403)
+        await sender(api, controller, "ready", 403, session_id=group["session_id"], source_active=True)
+        await sender(api, controller, "off", 403, session_id=group["session_id"])
+        await sender(api, controller, "stop", session_id=group["session_id"])
+        assert not (await sender(api, pc))["session"]
+        await sender(api, controller, "request", scene_id="desk", request_id="two")
+        await call(api, "admin", action="revoke", client_id=controller["client_id"])
+        assert not (await sender(api, pc))["session"]
+        await sender(api, controller, status=401)
+        assert not api.service.computers.reserved and routes(matrices["bk-pc"]) == [5] * 8
+
+
+async def test_invalid_first_report_cannot_fall_back_to_legacy(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        assert (await sender(api, pc))["scenes"][0]["available"]
+        await sender(api, pc, status=400, capabilities={**SENDER_REPORT, "version": 2})
+        assert not (await sender(api, pc))["scenes"][0]["available"]
+        await call(api, "admin", 409, action="request", scene_id="desk", request_id="invalid-first")
+    async with hub(tmp_path) as api:
+        await api.ready()
+        assert not (await sender(api, pc))["scenes"][0]["available"]
+        await call(api, "admin", 409, action="request", scene_id="desk", request_id="invalid-restart")
+        assert (await sender(api, pc, capabilities=SENDER_REPORT))["scenes"][0]["available"]
+
+
+async def test_report_filters_invitation_audio_and_modes_and_fails_closed_after_restart(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        for extra in ({"version": True}, {"version": 2}, {"modes": ["screen"]}, {"permissions": ["unknown"]},
+                      {"audio": "all"}, {"available": 1}, {"title": "unexpected"}, {"modes": [{}]}):
+            await sender(api, pc, status=400, capabilities={**SENDER_REPORT, **extra})
+        for changes in ({"available": False}, {"output_verified": False}, {"permissions": ["display"]}):
+            poll = await sender(api, pc, capabilities={**SENDER_REPORT, **changes})
+            assert not poll["scenes"][0]["available"] and poll["scenes"][0]["unavailable_reason"]
+            await call(api, "admin", 409, action="request", scene_id="desk", request_id="denied")
+        restricted = {**SENDER_REPORT, "permissions": ["capture", "audio"], "audio": "system_optional"}
+        poll = await sender(api, pc, capabilities=restricted)
+        assert poll["scenes"][0]["modes"] == ["extend"]
+        group = await call(api, "admin", action="request", scene_id="desk", request_id="invite")
+        await accept(api, pc, group, "window", 409)
+        await accept(api, pc, group, "mirror", 409)
+        await sender(api, pc, "accept", 409, session_id=group["session_id"], scope=group["scope"],
+                     mode="extend", audio=True)
+        await sender(api, pc, "stop", session_id=group["session_id"])
+        assert "system_optional" not in (tmp_path / "multi_matrix" / "computers.json").read_text()
+    async with hub(tmp_path) as api:
+        await api.ready()
+        assert not (await sender(api, pc))["scenes"][0]["available"]
+        await sender(api, pc, "request", 409, scene_id="desk", request_id="after-restart")
+        assert (await sender(api, pc, capabilities=SENDER_REPORT))["scenes"][0]["available"]
+        await sender(api, pc, status=400, capabilities={**SENDER_REPORT, "version": 2})
+        assert not (await sender(api, pc))["scenes"][0]["available"]
+
+
+async def test_changed_and_expired_capabilities_require_new_consent_and_verified_stop(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        service = api.service.computers
+        now = 1000.0
+        service.now = lambda: now
+        await sender(api, pc, capabilities=SENDER_REPORT)
+        g = await call(api, "admin", action="request", scene_id="desk", request_id="expiry")
+        now += 10
+        assert (await sender(api, pc))["session"]
+        now += 5
+        assert not (await sender(api, pc))["session"]  # ordinary polls do not renew capability evidence
+        await accept(api, pc, g, status=404)
+        await sender(api, pc, capabilities=SENDER_REPORT)
+        g = await call(api, "admin", action="request", scene_id="desk", request_id="changed")
+        assert (await accept(api, pc, g))["session"]["state"] == "preparing"
+        assert (await sender(api, pc, capabilities=SENDER_REPORT))["session"]["state"] == "preparing"
+        invalid = await sender(api, pc, capabilities={**SENDER_REPORT, "output_verified": False})
+        assert invalid["session"]["state"] == "stopping" and service.reserved
+        await sender(api, pc, "ready", 409, session_id=g["session_id"], source_active=True)
+        await sender(api, pc, "off", session_id=g["session_id"])
+        assert not service.reserved and routes(matrices["bk-pc"]) == [5] * 8
 
 
 async def test_invite_every_sender_and_verify_switches_before_live(tmp_path, matrices):
@@ -441,6 +561,24 @@ async def test_proxy_operator_cookie_and_separate_poll_allowances(tmp_path, matr
                                       headers={"X-Computer-Token": a["token"]})).status == 429
         assert len((await call(api, "admin", action="list"))["computers"]) == 2
         utils.reset_rate_limiter()
+
+
+@pytest.mark.skipif(os.environ.get("CHECK_PORTABLE_CLIENT") != "1", reason="Build the portable core checks first")
+async def test_portable_control_client_with_running_hub(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        invite = await call(api, "admin", action="issue", name="Controller", control_only=True, scene_ids=["desk"])
+        root = Path(__file__).resolve().parents[2]
+        assert api.client.server.host == "127.0.0.1"
+        result = await asyncio.to_thread(
+            subprocess.run, ["dotnet", "desktop/CoreChecks/bin/Release/net10.0/CoreChecks.dll", "--loopback",
+                             str(api.client.server.port)], cwd=root, input=invite["code"] + "\n",
+            text=True, timeout=20, capture_output=True, check=False,
+        )
+        assert result.returncode == 0 and "Control loopback passed." in result.stdout
+        assert api.service.computers.data["requests"] and not (await sender(api, pc))["session"]
+        assert not api.service.computers.reserved and routes(matrices["bk-pc"]) == [5] * 8
 
 
 @pytest.mark.skipif(os.environ.get("CHECK_WINDOWS_CLIENT") != "1" or os.name != "nt",

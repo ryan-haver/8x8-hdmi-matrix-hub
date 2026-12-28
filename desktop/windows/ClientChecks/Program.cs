@@ -41,7 +41,7 @@ if (args is ["--simulator", var rawPort])
     var group = requested.Session!;
     var recovered = (await smoke.Send(pc, new { action = "poll" })).Session!;
     Check(recovered.SelfRequested == true && recovered.SessionId == group.SessionId);
-    Check(!recovered.AllowsSavedSource(new("mirror", null, true, null), () => new("window", null, false, "window")));
+    Check(!recovered.AllowsSavedSource(new Selection("mirror", null, true, null), () => new("window", null, false, "window")));
     Check(group.State == "invited" && group.Destinations.Single().ClientId == pc.ClientId);
     var accepted = await smoke.Send(pc, new { action = "accept", group.SessionId, group.Scope, mode = "extend", audio = false });
     Check(accepted.Session!.Permits(group, pc.ClientId, "extend", true, true, 1, 2));

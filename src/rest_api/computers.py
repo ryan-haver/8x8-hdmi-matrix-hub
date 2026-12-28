@@ -1,4 +1,4 @@
-"""Restricted pairing and participant endpoints for the Windows HDMI client."""
+"""Restricted pairing and participant endpoints for desktop clients."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from aiohttp import web
 
 from hub.domain.scene_types import SceneRefusedError
 from hub.persistence.scene_journal import SceneJournalError
-from hub.runtime.computers import ComputerError, require, text
+from hub.runtime.computers import CAPABILITIES_VERSION, ComputerError, require, text
 from hub.runtime.multi_matrix import ConflictError, NotFoundError
 
 from .security import manager
@@ -52,7 +52,12 @@ def add_computer_routes(app: web.Application) -> None:
                     attempts.popleft()
                 require(len(attempts) < 20, "Wait before pairing again", 429)
                 attempts.append(now)
-                data = await hub._whole(computers.pair(text(body, "code")))
+                if body == {"action": "features"}:
+                    # Probe without presenting a one-time code to a legacy hub.
+                    data = {"capabilities_version": CAPABILITIES_VERSION, "control_only": True}
+                else:
+                    require(set(body) <= {"code", "control_only"}, "Unexpected pairing field", 400)
+                    data = await hub._whole(computers.pair(text(body, "code"), body.get("control_only", False)))
             else:
                 token = request.headers.get("X-Computer-Token", "")
                 data = await hub._whole(computers.session(token, body))

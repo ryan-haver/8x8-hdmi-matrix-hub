@@ -1577,7 +1577,9 @@ requires HTTPS or local loopback and both configured PINs. Exchange a
 single-use code in the JSON body. Send the returned credential only as
 `X-Computer-Token` (`ComputerTokenHeader`) on the session endpoint. Keep
 credentials out of URLs, logs and screenshots. General control API keys
-cannot authorize these operations.
+cannot authorize these operations. The [version 1 capability contract](../desktop/windows/README.md#control-only-and-capability-version-1)
+defines the code-free pairing probe, explicit control-only enrollment,
+expiring sender evidence and per-scene availability.
 
 The running Flic integration also exposes `GET /api/integrations/flic/shared-scenes`
 and `POST /api/integrations/flic/shared-scenes/{scene_id}/run`. Its run action waits

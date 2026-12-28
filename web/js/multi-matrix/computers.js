@@ -1,4 +1,4 @@
-/** Administrator controls for the opt-in Windows clients. No invitations are sent on page load. */
+/** Administrator controls for desktop clients. No invitations are sent on page load. */
 MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
     const { el, showProblem } = MultiMatrix;
     const { ask, button, field, newKey, select } = multiMatrixWords;
@@ -41,13 +41,15 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
     signal.addEventListener('abort', hideCode, { once: true });
     window.addEventListener('pagehide', hideCode, { signal });
 
-    function showCode({ code, client_id, expires_in }, name) {
+    function showCode({ code, client_id, expires_in }, name, controlOnly) {
         hideCode();
         pendingClient = client_id;
         const until = new Date(Date.now() + expires_in * 1000);
         invitation.replaceChildren(
             el('h3', {}, `Pair ${name}`),
-            el('p', {}, 'Verify the installation ID and cable on the computer. Enter this code there once. Keep it private.'),
+            el('p', {}, controlOnly
+                ? 'Verify the installation ID and choose control only on the computer. Enter this code there once. Keep it private.'
+                : 'Verify the installation ID and cable on the computer. Enter this code there once. Keep it private.'),
             el('code', {}, code),
             el('p', {}, `Expires at ${until.toLocaleTimeString()}. Refresh status after pairing.`),
             button('Hide code', () => { hideCode(); refresh.focus(); }));
@@ -79,7 +81,12 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
         return { sources, scenes, path, sceneName: wiring.sceneName, revision, revisions };
     }
 
-    function editAccess(available, computer) {
+    function connection(pc) {
+        if (!pc.source) return 'Control only · No HDMI output';
+        return catalog?.sources.get(keyOf(pc.source)) ?? keyOf(pc.source);
+    }
+
+    function editAccess(available, computer, controlOnly = false) {
         const reviewed = catalog;
         const name = el('input', { id: 'mm-pc-name', class: 'input', required: true, autocomplete: 'off' });
         const path = el('span', { class: 'mm-note' });
@@ -108,7 +115,8 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
             if (computer) {
                 run({ action: 'grant', client_id: computer.client_id, ...permissions }, 'Scene access updated.');
             } else {
-                run({ action: 'issue', name: name.value.trim(), source: refOf(cable.value), ...permissions },
+                const enrollment = controlOnly ? { control_only: true } : { source: refOf(cable.value) };
+                run({ action: 'issue', name: name.value.trim(), ...enrollment, ...permissions },
                     'Pairing code issued.');
             }
         };
@@ -116,8 +124,9 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
         dialog.append(el('h2', { id: 'mm-access-title' }, computer ? `Scene access for ${computer.name}` : 'Pair a computer'),
             el('form', { onsubmit: save },
                 !computer && field('Computer name', name),
-                !computer && field('HDMI output and matrix input', cable, path),
-                computer && el('p', {}, catalog.sources.get(keyOf(computer.source)) ?? keyOf(computer.source)),
+                !computer && !controlOnly && field('HDMI output and matrix input', cable, path),
+                controlOnly && el('p', {}, 'Control only. This computer can request shared scenes. It cannot send HDMI.'),
+                computer && el('p', {}, connection(computer)),
                 el('fieldset', { class: 'mm-choices' },
                     el('legend', {}, 'Shared scenes'),
                     el('p', { class: 'mm-note' }, 'Only scenes that show sources, with optional waits, are eligible. Clear all to remove scene access.'),
@@ -145,7 +154,13 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
         return el('article', { class: 'mm-card', 'data-client': pc.client_id },
             el('h3', {}, pc.name),
             el('strong', { class: pc.stale || !pc.online ? 'mm-warning' : '' }, state),
-            el('p', {}, catalog?.sources.get(keyOf(pc.source)) ?? keyOf(pc.source)),
+            el('p', {}, connection(pc)),
+            pc.source && pc.capabilities_version && el('p', { class: 'mm-note' },
+                !pc.capabilities ? 'Waiting for a current capability report.'
+                    : !pc.capabilities.available ? 'The desktop session is unavailable.'
+                        : !pc.capabilities.output_verified ? 'HDMI output control is unverified.'
+                            : pc.modes.length ? `Available modes: ${pc.modes.join(', ')}` : 'No sending modes available.',
+                pc.capabilities?.permissions.length ? ` Permissions needed: ${pc.capabilities.permissions.join(', ')}.` : ''),
             el('p', { class: 'mm-note' }, pc.scene_ids.length
                 ? pc.scene_ids.map((id) => catalog?.sceneName(id) ?? id).join(', ') : 'No shared scenes'),
             el('div', { class: 'mm-actions' },
@@ -169,11 +184,16 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
                 if (!scene) return;
                 const pictures = scene.steps.filter((step) => step.kind === 'show_source');
                 plan.append(el('ul', {}, pictures.map((step) => {
-                    const pc = computers.find((item) => keyOf(item.source) === keyOf(step.source));
+                    const pc = computers.find((item) => item.source && keyOf(item.source) === keyOf(step.source));
+                    if (!pc?.paired || pc.stale || !pc.scene_ids.includes(id) || pc.modes?.length === 0) {
+                        request.disabled = true;
+                    }
                     return el('li', {}, catalog.path(step), pc && el('span', { class: 'mm-badge' }, pc.name));
                 })),
-                    el('p', { class: 'mm-note' },
-                        'The hub invites each computer mapped to a source. A computer with prior approval may start automatically.'));
+                    request.disabled
+                        ? el('p', { class: 'mm-warning' }, 'Check each sender’s pairing, scene access and available modes.')
+                        : el('p', { class: 'mm-note' },
+                            'The hub invites each computer mapped to a source. A computer with prior approval may start automatically.'));
             });
         return el('div', {}, field('Shared scene', picker), plan, request);
     }
@@ -202,8 +222,8 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
                 blocked && !outdated && button('Clear after physical check', () => clearSession(session_id))));
     }
 
-    function draw({ installation_id, computers }) {
-        const used = new Set(computers.map((pc) => keyOf(pc.source)));
+    function draw({ installation_id, computers, capabilities_version }) {
+        const used = new Set(computers.filter((pc) => pc.source).map((pc) => keyOf(pc.source)));
         const available = catalog ? [...catalog.sources].filter(([key]) => !used.has(key)) : [];
         details.replaceChildren(
             el('p', { class: 'mm-note' }, `Installation ID: ${installation_id}`),
@@ -211,8 +231,9 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
                 el('h3', {}, 'Scene session'),
                 session ? sessionCard(session) : catalog ? requestForm(computers) : el('p', {}, 'No session reported.')),
             el('div', { class: 'mm-title' }, el('h3', {}, 'Registered computers'),
+                catalog && capabilities_version === 1 && button('Pair for control only', () => editAccess([], null, true)),
                 available.length > 0 && button('Pair a computer', () => editAccess(available), { kind: 'primary' })),
-            catalog && !available.length && el('p', {}, 'To pair another computer, connect an unused HDMI source to a matrix in ',
+            catalog && !available.length && el('p', {}, 'To pair another sender, connect an unused HDMI source to a matrix in ',
                 el('a', { href: '#setup' }, 'Setup'), '.'),
             computers.length ? el('div', { class: 'mm-cards' }, computers.map(card)) : el('p', {}, 'No computers registered.'));
     }
@@ -229,7 +250,7 @@ MultiMatrix.section('computers', 'Computers', (view, { signal }) => {
             if (body) {
                 const result = await admin(body);
                 if (signal.aborted) return;
-                if (body.action === 'issue') showCode(result, body.name);
+                if (body.action === 'issue') showCode(result, body.name, body.control_only);
                 if (body.action === 'request') session = result;
             }
             const latest = await admin({ action: 'list' });

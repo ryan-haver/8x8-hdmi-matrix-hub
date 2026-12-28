@@ -120,7 +120,12 @@ internal sealed partial class Tray : Form
             local.Save(account);
             info.Text = "Cleared approvals";
         });
-        arm.Click += (_, _) => Try(() =>
+        arm.Click += async (_, _) =>
+        {
+            ResumeInvitations();
+            if (armed) await Poll();
+        };
+        void ResumeInvitations() => Try(() =>
         {
             if (account == null || !local.Interactive() || !unlocked || stopId != null) return;
             feed.Off(account.Output);
@@ -148,9 +153,8 @@ internal sealed partial class Tray : Form
         });
         start.Click += async (_, _) =>
         {
-            if (scenes.SelectedItem is Scene scene && armed && SessionActions.CanChoose(busy, Environment.TickCount64, deadline))
-                await Exchange(new { action = "request", scene.SceneId, scene.Revision, scene.SetupRevision,
-                    RequestId = Guid.NewGuid().ToString("N") }, "Scene request");
+            if (scenes.SelectedItem is Scene { Available: true } scene && armed && SessionActions.CanChoose(busy, Environment.TickCount64, deadline))
+                await Exchange(SessionActions.Request(scene), "Scene request");
             else State("Request unavailable. Wait for a fresh controller reply.");
         };
         accept.Click += async (_, _) => await Consent(false);
@@ -342,7 +346,7 @@ internal sealed partial class Tray : Form
         bool invited = available && session?.State == "invited" &&
             session.Participants.Any(p => p.ClientId == account!.Pair.ClientId && p.Status == "invited");
         bool choose = SessionActions.CanChoose(busy, now, invited ? reviewDeadline : deadline);
-        start.Enabled = available && choose && session == null && scenes.SelectedItem is Scene;
+        start.Enabled = available && choose && session == null && scenes.SelectedItem is Scene { Available: true };
         accept.Enabled = approve.Enabled = invited && choose;
         var left = SessionActions.SecondsLeft(now, reviewDeadline);
         invitation.Text = !invited ? "" :

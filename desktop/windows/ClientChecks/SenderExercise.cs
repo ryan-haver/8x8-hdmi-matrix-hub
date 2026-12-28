@@ -145,8 +145,8 @@ internal static class SenderExercise
         }
         if (mirror) Require(Read<ComboBox>("mirror").SelectedIndex == 0, "mirror source");
         await Barrier("PAIRED");
-        if (mirror) await form.Poll(); // Initiated by the operator on the other side.
-        else await Click("start");
+        await form.Poll(); // A second sender may have just become available.
+        if (!mirror) await Click("start");
         Require(Phase() == SenderPhase.Invited && Button("accept").Visible, "invitation");
         Require(Button("approve").Visible == !window, "saved approval controls");
         Require(!feed.Enabled && driver.Active.Length == 1, "no early activation");

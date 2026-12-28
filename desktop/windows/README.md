@@ -228,7 +228,42 @@ envelope with caching disabled.
 | `pair` | Single-use code in body | Exchange for client_id, installation_id, source, name and token |
 | `session` | `X-Computer-Token` | `poll`, `request` with scene_id and request_id, `accept` with session_id, scope, mode and audio, `ready`, `stop`, `off` |
 
-Send an `action` field except for pairing. Both issue and grant require
+### Control only and capability version 1
+
+Use `{"action":"features"}` on `pair` **without a code** before enrolling
+a controller. Require `control_only: true` and `capabilities_version: 1`.
+Older hubs cannot enroll one. The admin issues a code with
+`control_only: true` and no source. Redeem it with `code` and
+`control_only: true`. Verify the same flags, installation and null source.
+The computer may poll, request granted scenes and stop its own sessions.
+It cannot send, approve, reserve a source or acknowledge HDMI off. To become
+a sender, revoke it and commission a wired output with a fresh code.
+Existing wired enrollment continues to use a code alone.
+
+An optional `capabilities` object on a session poll reports current local
+conditions. This example is the sending policy for a control station.
+
+```json
+{"action":"poll","capabilities":{"version":1,"modes":[],"output_verified":false,"audio":"silent","permissions":[],"available":true}}
+```
+
+For senders, `modes` is a subset of `extend`, `mirror` and `window`.
+`permissions` lists outstanding requirements. `display` blocks all modes,
+`capture` blocks window sharing and `audio` blocks optional system audio.
+Only `system_optional` permits a request for system audio, always subject
+to local consent. Window sharing requires silence. Report verified output
+and current availability separately. Never include window metadata or
+pixels. The controller returns `available`, `unavailable_reason` and
+`modes` per scene. The admin list includes the latest report and version.
+The report expires after 15 seconds. A change during participation ends
+the invitation or requires a verified Stop. The hub remembers adoption
+across restarts and requires a fresh report before the sender is eligible
+again. Legacy senders still require local consent and verified readiness.
+Revoke and pair again before downgrading to a legacy sender.
+
+### Session commands
+
+Send an `action` field except for code redemption. Both issue and grant require
 `setup_revision` and a `scene_revisions` map keyed by the selected scene
 IDs from the reviewed form. A request also requires the saved scene
 `revision` and `setup_revision` from the current catalog. A ready event must

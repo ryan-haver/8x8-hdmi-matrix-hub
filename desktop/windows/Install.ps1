@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'Programs\MatrixHub'
 $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'Matrix Hub HDMI.lnk'
 $registration = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$files = 'MatrixHub.exe','MatrixHub.dll','MatrixHub.runtimeconfig.json','MatrixHub.deps.json','Display.dll','Presenter.dll'
+$files = 'MatrixHub.exe','MatrixHub.dll','MatrixHub.Core.dll','MatrixHub.runtimeconfig.json','MatrixHub.deps.json','Display.dll','Presenter.dll'
 if (Get-Process -Name MatrixHub -ErrorAction SilentlyContinue) {throw 'Use Stop and exit in the tray first.'}
 if ((Test-Path -LiteralPath $root) -and ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Unexpected link at the installation location.'

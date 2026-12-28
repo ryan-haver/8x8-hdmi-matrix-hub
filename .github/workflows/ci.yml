@@ -68,6 +68,36 @@ jobs:
           $suite = $report.testsuites.testsuite
           if ($suite.tests -ne '13' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
 
+  portable:
+    name: Desktop core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check the portable contract
+        run: dotnet run -c Release --project desktop/CoreChecks
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Exercise the compiled control station against the loopback hub
+        env:
+          CHECK_PORTABLE_CLIENT: '1'
+          USE_MOCK_MATRIX: '1'
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pytest -p no:tests.route_inventory -q --tb=short tests/sim/test_sim_computers.py::test_portable_control_client_with_running_hub
+
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest
@@ -755,6 +785,7 @@ jobs:
     # checked on every PR.
     needs:
       - desktop
+      - portable
       - lint
       - typecheck
       - test

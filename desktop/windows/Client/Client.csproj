@@ -8,6 +8,7 @@
     <RootNamespace>MatrixHub.Client</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Core/Core.csproj" />
     <EmbeddedResource Include="MatrixHub.ico" />
     <ProjectReference Include="../Display/Display.csproj" />
     <ProjectReference Include="../Presenter/Presenter.csproj" />

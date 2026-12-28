@@ -1,4 +1,4 @@
-"""Paired Windows HDMI senders. The hub handles permissions and routes, never pixels."""
+"""Paired controllers and HDMI senders. The hub handles permissions and routes, never pixels."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ INVITE_SECONDS = 90
 PREPARE_SECONDS = 90
 VERIFY_SECONDS = 90
 MAX_CLIENTS = 64
+CAPABILITIES_VERSION = 1
+MODES = ("extend", "mirror", "window")
 
 
 class ComputerError(Exception):
@@ -54,6 +56,24 @@ def port(value: Doc) -> Port:
 
 def verifier(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
+
+
+def validate_report(report: Any, control_only: bool) -> Doc:
+    """Accept only protocol vocabulary. Never echo or retain arbitrary client data."""
+    fields = {"version", "modes", "output_verified", "audio", "permissions", "available"}
+    require(isinstance(report, dict) and set(report) == fields, "Invalid capability report", 400)
+    require(type(report["version"]) is int and report["version"] == CAPABILITIES_VERSION,
+            "Unsupported capability report version", 400)
+    require(type(report["output_verified"]) is bool and type(report["available"]) is bool
+            and report["audio"] in ("silent", "system_optional"), "Invalid capability report", 400)
+    for field, allowed in (("modes", MODES), ("permissions", ("display", "capture", "audio"))):
+        values = report[field]
+        require(isinstance(values, list) and all(v in allowed for v in values)
+                and len(set(values)) == len(values), "Invalid capability report", 400)
+    if control_only:
+        require(not report["modes"] and not report["output_verified"] and report["audio"] == "silent",
+                "Control-only pairing cannot send", 403)
+    return {**report, "modes": sorted(report["modes"]), "permissions": sorted(report["permissions"])}
 
 
 def read_registry(path: Path, installation: str) -> Doc:
@@ -141,6 +161,7 @@ class Computers:
         self.data = data
         self.lock = asyncio.Lock()
         self.seen: dict[str, float] = {}
+        self.reports: dict[str, tuple[float, Doc]] = {}
         self.group: Doc | None = None
         self.worker: asyncio.Task[None] | None = None
         self.now = time.monotonic
@@ -167,6 +188,7 @@ class Computers:
 
     def expired(self, g: Doc) -> bool:
         return ((g["state"] != "live" and self.now() >= g["deadline"])
+                or any(not self.modes(cid) for cid in g["members"])
                 or (g["state"] != "invited" and any(
                     self.now() - self.seen.get(cid, float("-inf")) >= LEASE_SECONDS for cid in g["members"])))
 
@@ -199,44 +221,98 @@ class Computers:
             result[sid] = scenes[sid]["revision"]
         return result
 
-    def current(self, c: Doc, scenes: list[Doc] | None = None) -> bool:
-        if c["setup"] != self.hub.setup()["revision"]:
-            return False
-        # Digest each saved scene once per check, not once per grant.
-        revisions = {i["scene"]["scene_id"]: i["revision"] for i in
-                     (scenes if scenes is not None else self.hub.scenes())}
-        return all(sid in revisions and revisions[sid] == rev for sid, rev in c["grants"].items())
+    def current(self, c: Doc) -> bool:
+        return self.matches(c, self.hub.setup()["revision"], self.hub.scenes())
+
+    @staticmethod
+    def matches(c: Doc, setup: str, scenes: list[Doc]) -> bool:
+        revisions = {i["scene"]["scene_id"]: i["revision"] for i in scenes}
+        return c["setup"] == setup and all(sid in revisions and revisions[sid] == rev for sid, rev in c["grants"].items())
+
+    def report(self, cid: str) -> Doc | None:
+        entry = self.reports.get(cid)
+        return entry[1] if entry and self.now() - entry[0] < LEASE_SECONDS else None
+
+    def modes(self, cid: str) -> list[str]:
+        client = self.data["clients"][cid]
+        if client["source"] is None:
+            return []
+        if "capabilities_version" not in client:
+            return list(MODES)  # Legacy sender contract, still subject to local approval and verified readiness.
+        if client["capabilities_version"] != CAPABILITIES_VERSION:
+            return []
+        report = self.report(cid)
+        if not report or not report["available"] or not report["output_verified"] or "display" in report["permissions"]:
+            return []
+        return [mode for mode in report["modes"] if mode != "window" or "capture" not in report["permissions"]]
+
+    async def update_report(self, cid: str, value: Any) -> None:
+        clients = self.data["clients"]
+        client = clients[cid]
+        # Even a rejected first report establishes that this is not a legacy
+        # client. Persist the requirement before parsing, never the evidence.
+        if "capabilities_version" not in client:
+            await self.save(clients={**clients, cid: {**client, "capabilities_version": CAPABILITIES_VERSION}})
+        try:
+            report = validate_report(value, client["source"] is None)
+        except ComputerError:
+            self.reports.pop(cid, None)
+            if self.group and cid in self.group["members"]:
+                self.halt("Sender capabilities could not be verified")
+            raise
+        if self.group and cid in self.group["members"] and report != self.report(cid):
+            self.halt("Sender capabilities changed. Review a new invitation.")
+        self.reports[cid] = self.now(), report
 
     def catalog(self, cid: str) -> list[Doc]:
         c = self.data["clients"][cid]
         scenes = self.hub.scenes()
-        if not self.current(c, scenes):
+        setup = self.hub.setup()["revision"]
+        if not self.matches(c, setup, scenes):
             return []
         result = []
+        senders = {port(client["source"]): key for key, client in self.data["clients"].items()
+                   if client["source"] is not None and client.get("token") and self.matches(client, setup, scenes)}
         for item in scenes:
             scene = item["scene"]
             if scene["scene_id"] not in c["grants"]:
                 continue
             sources = [s["source"] for s in scene["steps"] if s["kind"] == "show_source"]
+            sending = c["source"] is not None and c["source"] in sources
+            reason = ""
+            for source in sources:
+                sender = senders.get(port(source))
+                if not sender or scene["scene_id"] not in self.data["clients"][sender]["grants"]:
+                    reason = "A required sender is not paired or authorized"
+                    break
+                if not self.modes(sender):
+                    reason = "A required sender has no current verified mode"
+                    break
             result.append({"scene_id": scene["scene_id"], "name": scene["name"], "revision": item["revision"],
                            "setup_revision": c["setup"],
-                           "role": "send" if c["source"] in sources else "control"})
+                           "available": not reason, "unavailable_reason": reason,
+                           "modes": self.modes(cid) if sending else [], "role": "send" if sending else "control"})
         return result
 
     def public_client(self, cid: str, c: Doc) -> Doc:
         return {"client_id": cid, "name": c["name"], "source": c["source"], "scene_ids": sorted(c["grants"]),
+                "control_only": c["source"] is None, "capabilities": self.report(cid),
+                "capabilities_version": c.get("capabilities_version"), "modes": self.modes(cid),
                 "paired": bool(c.get("token")), "stale": not self.current(c),
                 "online": self.now() - self.seen.get(cid, float("-inf")) < LEASE_SECONDS}
 
-    async def pair(self, code: str) -> Doc:
+    async def pair(self, code: str, control_only: bool = False) -> Doc:
+        require(type(control_only) is bool, "Invalid enrollment type", 400)
         async with self.lock:
             for cid, c in self.data["clients"].items():
                 if c.get("code") and hmac.compare_digest(c["code"], verifier(code)) and time.time() < c["until"]:
                     require(self.current(c), "Pairing configuration changed")
+                    require(control_only == (c["source"] is None), "Pairing type mismatch. Review the invitation.")
                     token = secrets.token_urlsafe(32)
                     paired = {**c, "code": None, "token": verifier(token)}
                     await self.save(clients={**self.data["clients"], cid: paired})
                     return {"installation_id": self.hub.installation_id, "client_id": cid,
+                            "control_only": control_only, "capabilities_version": CAPABILITIES_VERSION,
                             "name": c["name"], "source": c["source"], "token": token}
             raise ComputerError("Invalid or expired pairing code", 401)
 
@@ -270,8 +346,10 @@ class Computers:
                 await self.clear()
             return
         if g and g["state"] != "stopping":
+            caller = g["caller"]
             if self.expired(g) or g["revision"] != self.hub.setup()["revision"] or any(
-                    not self.current(self.data["clients"][cid]) for cid in g["members"]):
+                    not self.current(self.data["clients"][cid]) for cid in g["members"]) or (
+                    caller != "operator" and caller not in g["members"] and not self.current(self.data["clients"][caller])):
                 self.halt("A participant, grant or scene changed or expired")
             elif g["state"] in ("preparing", "routing", "live"):
                 try:
@@ -288,7 +366,7 @@ class Computers:
             clients = self.data["clients"]
             action = text(body, "action")
             if action == "list":
-                return {"installation_id": self.hub.installation_id,
+                return {"installation_id": self.hub.installation_id, "capabilities_version": CAPABILITIES_VERSION,
                         "computers": [self.public_client(cid, c) for cid, c in clients.items()], "session": self.view()}
             if action == "request":
                 return await self.request(body, "operator")
@@ -312,6 +390,7 @@ class Computers:
                 if involved and self.reserved:
                     self.group = None  # administrator must check the revoked source
                 self.seen.pop(cid, None)
+                self.reports.pop(cid, None)
                 return {}
             require(not self.reserved and self.group is None, "Stop sharing before changing permissions")
             require(action in ("issue", "grant"), "Unknown action", 400)
@@ -321,6 +400,8 @@ class Computers:
             require(body.get("setup_revision") == base["setup"] and body.get("scene_revisions") == base["grants"],
                     "Wiring or scenes changed. Refresh and review permissions again.")
             if action == "grant":
+                require("source" not in body and "control_only" not in body,
+                        "Revoke and pair again to change the HDMI source", 400)
                 cid = text(body, "client_id")
                 require(cid in clients, "Unknown computer", 404)
                 require(clients[cid]["setup"] == setup["revision"], "Pair again after wiring changes")
@@ -328,13 +409,18 @@ class Computers:
                 return {}
             require(len(clients) < MAX_CLIENTS, "Too many paired computers")
             source = body.get("source")
-            topology = setup["setup"]
-            outputs = [{"device_id": d["device_id"], "port_id": p["port_id"]}
-                       for d in topology["devices"] if d["model_id"] == "hdmi-source"
-                       and all(x["direction"] == "output" for x in d["ports"]) for p in d["ports"]]
-            require(source in outputs and any(c["from"] == source for c in topology["connections"]),
-                    "Choose a wired HDMI source", 400)
-            require(not any(c["source"] == source for c in clients.values()), "This output already has a pairing")
+            control_only = body.get("control_only", False)
+            require(type(control_only) is bool, "Invalid enrollment type", 400)
+            if control_only:
+                require(source is None, "A control-only computer cannot reserve an output", 400)
+            else:
+                topology = setup["setup"]
+                outputs = [{"device_id": d["device_id"], "port_id": p["port_id"]}
+                           for d in topology["devices"] if d["model_id"] == "hdmi-source"
+                           and all(x["direction"] == "output" for x in d["ports"]) for p in d["ports"]]
+                require(source in outputs and any(c["from"] == source for c in topology["connections"]),
+                        "Choose a wired HDMI source", 400)
+                require(not any(c["source"] == source for c in clients.values()), "This output already has a pairing")
             code, cid = secrets.token_urlsafe(18), secrets.token_hex(16)
             record = {**base, "source": source, "name": text(body, "name"),
                       "code": verifier(code), "until": int(time.time()) + PAIR_SECONDS}
@@ -370,10 +456,11 @@ class Computers:
             source, dest = step["source"], step["destination"]
             require(dest not in setup["setup"]["policy"]["protected_inputs"],
                     "Activating a computer could change a protected picture")
-            matches = [cid for cid, c in clients.items() if c["source"] == source and c.get("token")
+            matches = [cid for cid, c in clients.items() if c["source"] is not None and c["source"] == source and c.get("token")
                        and sid in c["grants"] and self.current(c)]
             require(len(matches) == 1, "Each sender must be paired and authorized for this scene")
             sender = matches[0]
+            require(self.modes(sender), "A required sender has no current verified mode")
             recording = dest["device_id"] in recorders or dest in setup["setup"]["policy"]["capture_inputs"]
             require(not recording or source not in setup["setup"]["policy"]["private_sources"],
                     "A private source cannot be shared with a recorder")
@@ -472,8 +559,11 @@ class Computers:
         async with self.lock:
             cid = self.authorize(token)
             await self.check()
-            self.seen[cid] = self.now()
             action = text(body, "action")
+            if "capabilities" in body:
+                require(action == "poll", "Report capabilities on poll", 400)
+                await self.update_report(cid, body["capabilities"])
+            self.seen[cid] = self.now()
             if action == "request":
                 await self.request(body, cid)
             elif action != "poll":
@@ -489,10 +579,14 @@ class Computers:
                 elif action == "accept":
                     require(g["state"] == "invited" and member["status"] == "invited", "Invitation closed")
                     mode = text(body, "mode")
-                    require(mode in ("extend", "mirror", "window") and body.get("scope") == g["scope"],
+                    require(mode in self.modes(cid) and body.get("scope") == g["scope"],
                             "Review the requested source and recipients")
                     require(type(body.get("audio", False)) is bool and not (mode == "window" and body.get("audio")),
                             "Invalid audio policy", 400)
+                    report = self.report(cid)
+                    if report and body.get("audio"):
+                        require(report["audio"] == "system_optional" and "audio" not in report["permissions"],
+                                "System audio is unavailable")
                     member.update(status="accepted", mode=mode, audio=body.get("audio", False))
                     if all(m["status"] == "accepted" for m in g["members"].values()):
                         await self.prepare(g)
@@ -524,6 +618,8 @@ class Computers:
             if view and g and g["state"] == "invited":
                 remaining = max(0, int((g["deadline"] - self.now()) * 1000))
             return {"installation_id": self.hub.installation_id, "client_id": cid, "lease_seconds": LEASE_SECONDS,
+                    "control_only": self.data["clients"][cid]["source"] is None,
+                    "capabilities_version": CAPABILITIES_VERSION,
                     "invitation_ms": remaining,
                     "scenes": self.catalog(cid), "session": view,
                     "stale": not self.current(self.data["clients"][cid])}

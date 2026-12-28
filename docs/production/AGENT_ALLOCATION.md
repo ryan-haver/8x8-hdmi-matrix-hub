@@ -1,5 +1,14 @@
 # Agent allocation and execution ledger
 
+## Desktop implementation (D1-D7) - 2026-12-28
+
+Starting at 35196833, the lead owns core, shell, integration, packaging,
+validation, documentation and the sole checkout writer role. Isolated
+drafts cover controller and simulator (desktop_hub), macOS (desktop_mac)
+and Linux (desktop_native). Fresh read-only reviewers check each staged
+tree before commit. Simulated devices only. No live changes, signing,
+release or migration of Windows sender accounts.
+
 ## Cross-platform desktop roadmap — 2026-12-28
 
 From `0f7c7c87`, the lead owns the roadmap, desktop delivery plan, links

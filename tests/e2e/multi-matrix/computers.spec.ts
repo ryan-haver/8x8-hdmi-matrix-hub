@@ -3,8 +3,9 @@ import { type Page } from '@playwright/test';
 import { type Bench, expect, test } from './support';
 
 const endpoint = '**/api/multi-matrix/computers/admin';
-const computer = (client_id: string, name: string, device_id: string, scene_ids: string[]) => ({
-  client_id, name, source: { device_id, port_id: 'out' }, scene_ids, paired: true, online: true, stale: false,
+const computer = (client_id: string, name: string, device_id: string | null, scene_ids: string[]) => ({
+  client_id, name, source: device_id ? { device_id, port_id: 'out' } : null, scene_ids,
+  control_only: !device_id, paired: true, online: true, stale: false,
 });
 type Computer = ReturnType<typeof computer>;
 type Session = {
@@ -15,10 +16,10 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const refresh = (page: Page) => button(page, 'Refresh status').click();
 const code = 'example-one-use-code';
 
-/** Simulate only the Windows clients and their admin endpoint. Read wiring and scenes from the running stack. */
+/** Simulate only the desktop clients and their admin endpoint. Read wiring and scenes from the running stack. */
 async function clients(page: Page, computers: Computer[] = []) {
   const hub = {
-    session: null as Session | null, computers, offline: false,
+    session: null as Session | null, computers, offline: false, version: undefined as number | undefined,
     calls: [] as Record<string, unknown>[], expiry: 180,
   };
   await page.route(endpoint, async (route) => {
@@ -31,10 +32,11 @@ async function clients(page: Page, computers: Computer[] = []) {
     let data: unknown = {};
     switch (body.action) {
       case 'list':
-        data = { installation_id: 'bench', computers: hub.computers, session: hub.session };
+        data = { installation_id: 'bench', computers: hub.computers, session: hub.session,
+          capabilities_version: hub.version };
         break;
       case 'issue':
-        hub.computers.push({ ...computer('new', body.name, body.source.device_id, body.scene_ids),
+        hub.computers.push({ ...computer('new', body.name, body.source?.device_id ?? null, body.scene_ids),
           paired: false, online: false });
         data = { code, client_id: 'new', expires_in: hub.expiry };
         break;
@@ -47,7 +49,8 @@ async function clients(page: Page, computers: Computer[] = []) {
       case 'request':
         hub.session = {
           session_id: 'group', scene_id: body.scene_id, state: 'invited',
-          participants: hub.computers.map(({ client_id, name }) => ({ client_id, name, status: 'invited' })),
+          participants: hub.computers.filter((pc) => pc.source)
+            .map(({ client_id, name }) => ({ client_id, name, status: 'invited' })),
         };
         data = hub.session;
         break;
@@ -128,6 +131,33 @@ test('pair a wired source, edit explicit grants, then revoke access on a narrow 
   await button(page, 'Revoke access').click();
   await expect(page.getByText('No computers registered.')).toBeVisible();
   expect(hub.calls).toContainEqual({ action: 'revoke', client_id: 'new' });
+});
+
+test('control-only enrollment needs hub support and leaves every cable free', async ({ page }) => {
+  const hub = await clients(page);
+  await page.goto('/ui/multi-matrix#computers');
+  await expect(button(page, 'Pair a computer')).toBeVisible();
+  await expect(button(page, 'Pair for control only')).toHaveCount(0);
+  hub.version = 1;
+  await refresh(page);
+  await button(page, 'Pair for control only').click();
+  await expect(page.getByLabel('HDMI output and matrix input')).toHaveCount(0);
+  await page.getByLabel('Computer name').fill('Controller');
+  await page.getByRole('checkbox', { name: /PC on the desk monitor/ }).check();
+  await button(page, 'Create code').click();
+  await expect(page.locator('.mm-pair-code code')).toHaveText(code);
+  await expect(page.getByText('Control only · No HDMI output')).toBeVisible();
+  expect(hub.calls).toContainEqual({ action: 'issue', name: 'Controller', control_only: true,
+    scene_ids: ['desk'], setup_revision: expect.any(String), scene_revisions: { desk: expect.any(String) } });
+  hub.computers[0].paired = true;
+  await refresh(page);
+  await page.getByLabel('Shared scene', { exact: true }).selectOption('desk');
+  await expect(button(page, 'Request scene')).toBeDisabled();
+  await button(page, 'Edit access for Controller').click();
+  await expect(page.getByLabel('HDMI output and matrix input')).toHaveCount(0);
+  await button(page, 'Cancel').click();
+  await button(page, 'Pair a computer').click();
+  await expect(page.getByLabel('HDMI output and matrix input').locator('option')).toHaveCount(6);
 });
 
 test('the one-time code disappears at expiry without polling or reissuing it', async ({ page }) => {

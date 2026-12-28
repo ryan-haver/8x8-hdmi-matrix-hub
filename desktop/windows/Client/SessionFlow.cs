@@ -235,8 +235,28 @@ internal sealed partial class Tray
 
     internal async Task Poll()
     {
-        if (busy || hub == null || exiting) return;
-        await Exchange(new { action = "poll" });
+        if (busy || hub == null || account == null || exiting) return;
+        bool verified = false;
+        try
+        {
+            var target = feed.Displays.Resolve(account.Output);
+            verified = target.Connector == account.Output && target.IsHdmi && target.Available &&
+                       !target.Primary && !feed.Uncertain && target.Active == feed.Enabled;
+            if (verified && feed.Enabled) feed.Check();
+        }
+        catch (Exception) { verified = false; }
+        if (!verified && !feed.Uncertain && (feed.Enabled || feed.Arming || approvedSession != null))
+            StopLocal("HDMI status changed");
+        await Exchange(new
+        {
+            action = "poll",
+            capabilities = new
+            {
+                version = 1, modes = new[] { "extend", "mirror", "window" },
+                OutputVerified = verified, audio = "system_optional", permissions = Array.Empty<string>(),
+                available = armed && unlocked && local.Interactive() && feed.CaptureWarning == null
+            }
+        });
     }
 
     private bool transientStatus;
