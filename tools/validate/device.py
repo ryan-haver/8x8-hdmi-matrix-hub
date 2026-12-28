@@ -272,7 +272,8 @@ class HardwareDevice:
             slots: dict[int, list[int] | None] = {}
             for n in range(1, 9):
                 exchange = await tn.command(f"r preset {n}")
-                parsed = parse_preset((exchange.get("response") or {}).get("text"))
+                reply = None if exchange.get("error") else (exchange.get("response") or {}).get("text")
+                parsed = parse_preset(reply, n)
                 if parsed is None:
                     raise RuntimeError(f"no complete 'r preset {n}' answer from the device: {exchange.get('error')}")
                 slots[n] = parsed["routing"] if parsed["saved"] else None

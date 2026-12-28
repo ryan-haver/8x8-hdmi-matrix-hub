@@ -120,6 +120,18 @@ async def test_send_raw_detects_eof_mid_response(no_reconnect, monkeypatch):
     assert no_reconnect == [1]
 
 
+async def test_preset_rejects_contradiction_in_next_segment(monkeypatch):
+    client, _ = make_client(asyncio.StreamReader())
+    chunks = iter(["".join(f"output{o}->input1\r\n" for o in range(1, 9)), "output1->input2\r\n", ""])
+
+    async def read(timeout):
+        return next(chunks)
+
+    monkeypatch.setattr(client, "_read_available", read)
+    assert await client.get_preset_info(1) is None
+    assert list(chunks) == []
+
+
 async def test_send_raw_when_disconnected_raises():
     client = TelnetClient("127.0.0.1", 2323)
     with pytest.raises(telnet_client.ConnectionError):

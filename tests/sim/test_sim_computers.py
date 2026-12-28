@@ -204,6 +204,57 @@ async def test_stale_permissions_and_registry_loss(tmp_path, matrices):
         read_registry(path, identity)
 
 
+async def test_late_consent_and_long_wait_preserve_the_sender_lease(tmp_path, matrices):
+    slow = scene("desk", ("pc/out", "monitor/in"))
+    slow["steps"].append({"kind": "wait", "milliseconds": 120000})
+    async with hub(tmp_path) as api:
+        await start(api, matrices, slow)
+        service = api.service.computers
+        now = 1000.0
+        service.now = lambda: now
+        pc = await enroll(api)
+        g = (await sender(api, pc, "request", scene_id="desk", request_id="wait"))["session"]
+        now += 88
+        await accept(api, pc, g)
+        now += 5
+        await sender(api, pc, "ready", session_id=g["session_id"], source_active=True)
+        async with asyncio.timeout(5):
+            while routes(matrices["bk-pc"])[0] != 1:
+                await asyncio.sleep(0.02)
+        for _ in range(12):
+            now += 10
+            assert (await sender(api, pc))["session"]["state"] == "routing"
+        now += 16
+        assert (await sender(api, pc))["session"]["state"] == "stopping"
+        assert routes(matrices["bk-pc"]) == [1] + [5] * 7
+        await sender(api, pc, "off", session_id=g["session_id"])
+
+
+async def test_only_revoking_an_involved_identity_stops_the_group(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        other = await enroll(api, "console-1", [])
+        g = (await sender(api, pc, "request", scene_id="desk", request_id="live"))["session"]
+        await accept(api, pc, g)
+        await sender(api, pc, "ready", session_id=g["session_id"], source_active=True)
+        await wait_for(api, pc, "live")
+        await call(api, "admin", action="revoke", client_id=other["client_id"])
+        assert (await sender(api, pc))["session"]["state"] == "live"
+        await call(api, "admin", action="revoke", client_id=pc["client_id"])
+        assert (await call(api, "admin", action="list"))["session"]["state"] == "uncertain"
+
+
+async def test_revoking_a_controller_cancels_its_invitation(tmp_path, matrices):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        other = await enroll(api, "console-1")
+        await sender(api, other, "request", scene_id="desk", request_id="invite")
+        await call(api, "admin", action="revoke", client_id=other["client_id"])
+        assert (await sender(api, pc))["session"] is None
+
+
 async def test_protected_sink_cannot_receive_a_waking_pc(tmp_path, matrices):
     async with hub(tmp_path) as api:
         await start(api, matrices, DESK, protect=True)

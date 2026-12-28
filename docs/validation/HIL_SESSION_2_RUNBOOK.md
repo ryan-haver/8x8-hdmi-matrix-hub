@@ -35,7 +35,8 @@ for a photo path you can just press Enter.
 
 ```powershell
 python -m tools.validate run --target hardware --matrix-host $M --operator "Ryan Haver" --record `
-  --out build/hil-session-2/1-read-only --scenario preset_read.catalog_matches_device
+  --out build/hil-session-2/1-read-only --strict --scenario preset_read.catalog_matches_device
+if ($LASTEXITCODE -ne 0) { throw "Catalog acceptance failed or is incomplete" }
 ```
 
 This compares what the hub reports for presets 1-8 with what the matrix itself stores. The runner

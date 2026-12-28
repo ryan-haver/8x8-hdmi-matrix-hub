@@ -46,6 +46,27 @@ jobs:
       - name: Compile and check without accessing a desktop or matrix
         shell: pwsh
         run: ./desktop/windows/Build.ps1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            pyproject.toml
+      - name: Require the Windows client to complete a loopback hub session
+        shell: pwsh
+        env:
+          CHECK_WINDOWS_CLIENT: '1'
+          USE_MOCK_MATRIX: '1'
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -p no:tests.route_inventory -q --tb=short --junitxml=client.xml tests/sim/test_sim_computers.py::test_windows_client_contract_with_running_hub
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -Raw -LiteralPath client.xml
+          $suite = $report.testsuites.testsuite
+          if ($suite.tests -ne '1' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
 
   lint:
     name: Lint (ruff)

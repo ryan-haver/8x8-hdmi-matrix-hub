@@ -66,6 +66,11 @@ request a scene shared with it, including one where it only invites other
 computers. The hub operator can start the same process from **Computers**.
 Each required sender receives an invitation listing the other participants
 and destinations. Reject it with **Stop sharing**.
+Request and approval buttons pause while the controller replies. Check the
+invitation countdown before approving. A late approval sends nothing. Review
+the refreshed invitation and approve again if you still want to share.
+If a saved source fails its preview, the invitation stays open for a new
+selection or a decline. The client skips automatic retries for that invitation.
 
 - **Extended desktop** sends that entire HDMI desktop. Applications can
   render directly on it, including fullscreen projector outputs.
@@ -104,6 +109,11 @@ or a PC cannot confirm off, physically disconnect all affected sources and
 only then clear the hold under **Computers**. An unknown switch result still
 requires the hub's separate [blocked-output procedure](../../docs/FIRST_SHARED_SCENE.md).
 Never clear either hold based only on the image displayed.
+If Stop and exit cannot reconfirm the same connector after waiting for the
+hub, the client stays open. Check the cable and stop again. A separate
+capture warning means Windows could not confirm local capture shutdown,
+even when HDMI is off. Check the selected app and exit the client before
+sharing again.
 
 ### Before any repeat share
 

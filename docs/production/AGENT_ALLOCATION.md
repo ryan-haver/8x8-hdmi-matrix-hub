@@ -1,5 +1,18 @@
 # Agent allocation and execution ledger
 
+## Low-level audit remediation — 2026-12-27
+
+The owner requested all 37 findings against `a9e93e9a`. The integration
+lead owns recorder policy, group timing, readback evidence, development
+entry points, CI and final integration. Isolated native authors cover
+Windows, browser controls, saved settings, client adapters and preset
+operations. Use at most three concurrent background agents, one checkout
+writer and independent read-only staged reviews before each commit.
+Validate regressions offline, check the Windows contract against the
+simulator, regenerate the ledger and run the combined checks. Keep
+publication on the draft integration branch. Preserve previous revisions
+for recovery. Device, display, visual and release approvals remain open.
+
 ## Shared scene send checks — 2026-12-27
 
 Independent reviewers `audit_stage_pc` and `audit_stage_runtime` approved

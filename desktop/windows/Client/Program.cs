@@ -36,6 +36,9 @@ internal sealed partial class Tray : Form
     private readonly CheckBox sound = new() { Text = "Allow HDMI system audio", AutoSize = true };
     private readonly CheckBox startup = new() { Text = "Open at Windows sign-in", AutoSize = true };
     private readonly Label heading = Note(), state = Note(), info = Note(), window = Note(), warning = Note();
+    private readonly Label invitation = Note(), captureWarning = Note();
+    private readonly SavedPreview savedPreview = new();
+    private string? expiredInvitation;
     private readonly Button pair = Button("Pair and disable output"), start = Button("Request scene"),
         accept = Button("Accept once"), approve = Button("Allow for 24 hours"), pick = Button("Choose window…"),
         stop = Button("Stop sharing"), forget = Button("Unpair"), scan = Button("Refresh displays"),
@@ -96,6 +99,8 @@ internal sealed partial class Tray : Form
         Row(state);
         Row(stop, arm, startup);
         Row(warning);
+        captureWarning.ForeColor = Color.DarkRed;
+        Row(captureWarning);
         Title("Controller and dedicated HDMI connector");
         server.AccessibleName = "Controller URL";
         code.AccessibleName = "One-time code";
@@ -116,6 +121,7 @@ internal sealed partial class Tray : Form
         Row(scenes);
         Row(start);
         Row(info);
+        Row(invitation);
         Row(accept, approve);
         stop.BackColor = Color.FromArgb(152, 29, 42);
         stop.ForeColor = Color.White;
@@ -173,9 +179,10 @@ internal sealed partial class Tray : Form
         });
         start.Click += async (_, _) =>
         {
-            if (scenes.SelectedItem is Scene scene && armed)
+            if (scenes.SelectedItem is Scene scene && armed && SessionActions.CanChoose(busy, Environment.TickCount64, deadline))
                 await Exchange(new { action = "request", scene.SceneId, scene.Revision, scene.SetupRevision,
                     RequestId = Guid.NewGuid().ToString("N") });
+            else State("Request unavailable. Wait for a fresh controller reply.");
         };
         accept.Click += async (_, _) => await Consent(false);
         approve.Click += async (_, _) => await Consent(true);
@@ -205,7 +212,7 @@ internal sealed partial class Tray : Form
             if (background && account != null && !feed.Uncertain) Hide();
         };
         clock.Tick += async (_, _) => await Poll();
-        watchdog.Tick += (_, _) => Watch();
+        watchdog.Tick += (_, _) => { Watch(); UpdateInvitation(); };
         FormClosing += (_, e) =>
         {
             if (!exiting && e.CloseReason == CloseReason.UserClosing)
@@ -250,13 +257,26 @@ internal sealed partial class Tray : Form
         exiting = true;
         Enabled = false;
         clock.Stop();
-        if (account != null && hub != null && stopId != null)
+        if (account is Account owner && hub != null && stopId is string id)
         {
-            try { await hub.StopAndConfirm(account.Pair, stopId).WaitAsync(TimeSpan.FromSeconds(5)); }
-            catch (Exception) { /* Local stop wins. The hub retains its recovery hold. */ }
+            int epoch = generation;
+            bool Current() => !IsDisposed && generation == epoch && ReferenceEquals(account, owner) && stopId == id;
+            if (!await SessionActions.StopForExit(hub, owner.Pair, id,
+                () => feed.ConfirmOff(owner.Output, Current, feed.Displays.Resolve)))
+            {
+                if (IsDisposed) return;
+                exiting = false;
+                Enabled = true;
+                clock.Start();
+                State("CHECK HDMI NOW · Exit cancelled. Verify the cable and stop again.");
+                Reveal();
+                return;
+            }
         }
         if (IsDisposed) return;
         feed.DiscardWindow();
+        if (feed.CaptureWarning is string message)
+            MessageBox.Show(this, message, "Verify capture shutdown", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         Close();
     }
 
@@ -266,8 +286,10 @@ internal sealed partial class Tray : Form
         if (feed.Uncertain && !message.StartsWith("CHECK HDMI NOW", StringComparison.Ordinal))
             message = "CHECK HDMI NOW · " + message;
         state.Text = message;
-        icon.Text = message[..Math.Min(60, message.Length)];
-        icon.Icon = feed.Uncertain ? SystemIcons.Warning : feed.Enabled ? SystemIcons.Error : SystemIcons.Application;
+        var tip = feed.Uncertain ? message : feed.CaptureWarning ?? message;
+        icon.Text = tip[..Math.Min(60, tip.Length)];
+        icon.Icon = feed.Uncertain || feed.CaptureWarning != null ? SystemIcons.Warning :
+            feed.Enabled ? SystemIcons.Error : SystemIcons.Application;
         ControlsState();
     }
 
@@ -280,13 +302,14 @@ internal sealed partial class Tray : Form
     private void ControlsState()
     {
         bool paired = account != null, active = feed.Arming || feed.Enabled || approvedSession != null;
-        bool choice = paired && !active && !feed.Uncertain;
+        captureWarning.Text = feed.CaptureWarning ?? "";
+        bool choice = paired && !active && !feed.Uncertain && feed.CaptureWarning == null;
         pair.Enabled = !paired && !busy;
         server.Enabled = code.Enabled = output.Enabled = !paired;
         scan.Enabled = !active;
         forget.Enabled = paired && !busy && session == null;
         forgetGrants.Enabled = paired;
-        arm.Enabled = paired && !armed && !busy && stopId == null;
+        arm.Enabled = paired && !armed && !busy && stopId == null && feed.CaptureWarning == null;
         stop.Enabled = paired;
         mode.Enabled = choice;
         pick.Visible = window.Visible = mode.SelectedIndex == 2;
@@ -295,9 +318,23 @@ internal sealed partial class Tray : Form
         if (mode.SelectedIndex == 2) sound.Checked = false;
         mirror.Visible = mode.SelectedIndex == 1;
         mirror.Enabled = choice;
-        start.Enabled = paired && armed && session == null && scenes.Items.Count > 0;
-        accept.Enabled = approve.Enabled = choice && armed && Environment.TickCount64 < deadline && session?.State == "invited" &&
-            session.Participants.Any(p => p.ClientId == account!.Pair.ClientId && p.Status == "invited");
+        UpdateInvitation();
         approve.Visible = mode.SelectedIndex != 2;
+    }
+
+    private void UpdateInvitation()
+    {
+        var now = Environment.TickCount64;
+        bool available = account != null && armed && !exiting && !feed.Enabled && !feed.Arming &&
+            !feed.Uncertain && feed.CaptureWarning == null && approvedSession == null;
+        bool invited = available && session?.State == "invited" &&
+            session.Participants.Any(p => p.ClientId == account!.Pair.ClientId && p.Status == "invited");
+        bool choose = SessionActions.CanChoose(busy, now, deadline);
+        start.Enabled = available && choose && session == null && scenes.SelectedItem is Scene;
+        accept.Enabled = approve.Enabled = invited && choose;
+        var left = SessionActions.SecondsLeft(now, deadline);
+        invitation.Text = !invited ? "" :
+            (expiredInvitation == session?.SessionId ? "Previous consent expired. Review again. " : "") +
+            (left == 0 ? "Review expired. Refreshing…" : $"Review within {left} s before refresh.");
     }
 }

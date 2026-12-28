@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo
@@ -112,6 +112,14 @@ def parse_setup(document: object, installation_id: str) -> Setup:
         name: frozenset(_port(item, path) for item, path in _items(limits[name], f"setup.policy.{name}"))
         for name in limits
     })
+    # Older editors only marked the ports present when a recorder was created.
+    # Enforce its full input set on every load, without rewriting the document.
+    recorder_inputs = frozenset(
+        PortRef(device.device_id, port.port_id)
+        for device in devices if device.model_id == "hdmi-capture"
+        for port in device.ports if port.direction == "input"
+    )
+    policy = replace(policy, capture_inputs=policy.capture_inputs | recorder_inputs)
     directions = {
         PortRef(device.device_id, port.port_id): port.direction for device in devices for port in device.ports
     }

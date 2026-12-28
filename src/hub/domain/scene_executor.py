@@ -412,8 +412,12 @@ class Executor:
 
 def _longest(plan: ScenePlan) -> timedelta:
     """How long the run may take when every step is slow and none runs beside another."""
-    waits = sum(step.wait_ms for step in plan.steps)
-    seconds = waits / 1000 + LONGEST_STEP.total_seconds() * len(plan.steps)
+    return execution_budget(sum(step.wait_ms for step in plan.steps), len(plan.steps))
+
+
+def execution_budget(waits_ms: int, steps: int) -> timedelta:
+    """Upper bound shared by scene execution and paired source reservations."""
+    seconds = waits_ms / 1000 + LONGEST_STEP.total_seconds() * steps
     return timedelta(seconds=min(seconds, LONGEST_RUN.total_seconds()))
 
 

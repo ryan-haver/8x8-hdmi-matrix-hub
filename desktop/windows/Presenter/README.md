@@ -39,7 +39,8 @@ presentation surface or hardware guard that survives a hung or dead client.
    reports a generic reason after local suppression was attempted. A fresh
    start requires a fresh choice and approval.
 5. On local Stop, lock, user switch, lease loss, suspend or uncertain
-   state call `Stop()` immediately on that thread. Fence the run, isolate
+   state call `Stop()` immediately on that thread. A false result means local
+   capture cleanup could not be verified, even on a repeated call. Fence the run, isolate
    receivers and verify disconnection externally. Stop attempts to retain
    a black form. Call `Dispose()` to remove it after disconnection. Treat
    unsuccessful or uncertain shutdown as a persistent warning.

@@ -332,7 +332,7 @@ class Capture:
         presets: list[dict[str, Any] | None] = [None] * 8
         for n in slots:
             ex = await self.telnet.command(f"r preset {n}", role="snapshot")
-            presets[n - 1] = parse_preset((ex.get("response") or {}).get("text")) if not ex.get("error") else None
+            presets[n - 1] = parse_preset((ex.get("response") or {}).get("text"), n) if not ex.get("error") else None
         return presets
 
     async def telnet_status(self) -> str | None:

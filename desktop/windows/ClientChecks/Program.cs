@@ -33,7 +33,7 @@ if (args is ["--simulator", var rawPort])
         next = await smoke.Send(pc, new { action = "poll" });
     }
     Check(next.Session?.State == "live" && next.Session.Permits(group, pc.ClientId, "extend", true, true, 1, 2));
-    await smoke.StopAndConfirm(pc, group.SessionId);
+    Check(await SessionActions.StopForExit(smoke, pc, group.SessionId, () => true));
     Check((await smoke.Send(pc, new { action = "poll" })).Session == null);
     Console.WriteLine("Loopback client contract passed.");
     return;
@@ -96,10 +96,94 @@ Check(!live.Permits(invited, "pc", "extend", true, false, 10, 20));
 Check(!live.Permits(invited, "pc", "extend", true, true, 20, 20));
 Check(!live.Permits(null, "pc", "extend", true, true, 10, 20));
 await client.Send(identity, new { action = "request", SceneId = "games", RequestId = "event" });
-await client.StopAndConfirm(identity, "123");
+Check(await SessionActions.StopForExit(client, identity, "123", () => true));
 Check(handler.Off == 1);
-await client.StopAndConfirm(identity, "stale");
+Check(await SessionActions.StopForExit(client, identity, "stale", () => true));
 Check(handler.Off == 1);
+
+// Hold the actual stop response until the initial local observation becomes stale.
+var off = new DisplayTarget(target, "dedicated", true, true, false, 0, 0, default, false);
+foreach (var change in new[] { "active", "replaced", "missing", "generation", "failed detach" })
+{
+    var feed = new Feed();
+    var current = true;
+    var observed = off;
+    bool Verify() => feed.ConfirmOff(target, () => current, _ => target.Resolve([observed]));
+    Check(Verify());
+    var delayed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    handler.StopReply = delayed.Task;
+    var exit = SessionActions.StopForExit(client, identity, "123", Verify);
+    Check(!exit.IsCompleted);
+    switch (change)
+    {
+        case "active": observed = off with { Active = true }; break;
+        case "replaced": observed = off with { Connector = target with { Monitor = "other" } }; break;
+        case "missing": observed = off with { Available = false }; break;
+        case "generation": current = false; break;
+        case "failed detach":
+            try { feed.Detach(() => true, () => throw new InvalidOperationException("Failed detach")); }
+            catch (InvalidOperationException) { }
+            break;
+    }
+    delayed.SetResult();
+    Check(!await exit && feed.Uncertain && handler.Off == 1);
+}
+
+foreach (var change in new[] { "stale", "closed", "different selection" })
+{
+    int frameAge = 0;
+    bool closed = false, selected = true;
+    void CheckAudioAndDisplay()
+    {
+        frameAge = change == "stale" ? 2001 : 10;
+        closed = change == "closed";
+        selected = change != "different selection";
+    }
+    try
+    {
+        SessionActions.Ready(preparing, "window", CheckAudioAndDisplay, () => true,
+            () => frameAge < 2000 && !closed && selected);
+        throw new Exception("Ready permitted after capture changed.");
+    }
+    catch (InvalidOperationException) { }
+}
+Check(SessionActions.Ready(preparing, "window", () => { }, () => true, () => true) != null);
+Check(SessionActions.Ready(preparing, "window", () => { }, () => true, () => false) == null);
+
+var mirror = new Connector("adapter", 2, "unplugged");
+var saved = grant with { Selection = new("mirror", mirror, false, null) };
+var savedPreview = new SavedPreview();
+int previews = 0;
+DisplayPlan MissingMirror()
+{
+    previews++;
+    Check(!target.Resolve([off]).Active);
+    mirror.Resolve([off]);
+    throw new Exception("Expected a missing mirror");
+}
+Check(savedPreview.Try(invited, saved, MissingMirror) == null);
+Check(savedPreview.Error?.Contains("missing") == true);
+Check(savedPreview.Try(invited, saved, MissingMirror) == null && previews == 1);
+Check(savedPreview.Try(invited with { SessionId = "next" }, saved,
+    () => throw new InvalidOperationException("HDMI audio active")) == null);
+Check(savedPreview.Error == "HDMI audio active");
+
+foreach (bool throws in new[] { true, false })
+{
+    var feed = new Feed();
+    bool detached = false;
+    feed.Detach(() => throws ? throw new InvalidOperationException("Failed cleanup") : false, () => detached = true);
+    Check(detached && !feed.Uncertain && feed.CaptureWarning != null);
+    feed.Detach(() => true, () => { });
+    Check(feed.CaptureWarning != null);
+}
+
+Check(!SessionActions.CanChoose(true, 1000, 15000)); // poll still pending
+Check(SessionActions.CanChoose(false, 1000, 15000));
+Check(SessionActions.SecondsLeft(1000, 15000) == 14);
+Check(SessionActions.SecondsLeft(14999, 15000) == 1);
+Check(!SessionActions.CanChoose(false, 15000, 15000));
+Check(!SessionActions.CanChoose(false, 16000, 15000) && SessionActions.SecondsLeft(16000, 15000) == 0);
 foreach (var wrong in new[] { identity with { ClientId = "elsewhere" }, identity with { InstallationId = "other" } })
 {
     try { await client.Send(wrong, new { action = "poll" }); throw new Exception("Accepted stale identity"); }
@@ -112,6 +196,7 @@ Console.WriteLine("Client URL, scoped credentials, snake-case payload, participa
 
 internal sealed class SimulatedHub : HttpMessageHandler
 {
+    public Task StopReply { get; set; } = Task.CompletedTask;
     public int Lease { get; set; } = 15;
     public int Off { get; private set; }
 
@@ -131,6 +216,7 @@ internal sealed class SimulatedHub : HttpMessageHandler
             request.Headers.GetValues("X-Computer-Token").Single() != "fake") throw new Exception();
         var json = body.RootElement;
         var action = json.GetProperty("action").GetString();
+        if (action == "stop") await StopReply.WaitAsync(token);
         if (action == "off") Off++;
         if (json.GetProperty("action").GetString() == "request" &&
             (json.GetProperty("request_id").GetString() != "event" ||

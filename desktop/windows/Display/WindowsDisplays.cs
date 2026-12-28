@@ -91,6 +91,11 @@ public sealed class WindowsDisplays
         lock (Gate) return api.Query().Targets;
     }
 
+    public DisplayTarget Resolve(Connector output)
+    {
+        lock (Gate) return api.Query().Resolve(output).Target;
+    }
+
     /// Capture after the operator chooses a fixed mode in Windows. Only a verified
     /// inactive output yields null, which selects its preferred mode at preview time.
     public DisplayTiming? CaptureTiming(Connector output)

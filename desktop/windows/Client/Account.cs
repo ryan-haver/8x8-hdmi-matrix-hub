@@ -144,13 +144,5 @@ internal sealed class Hub : IDisposable
         return reply;
     }
 
-    public async Task StopAndConfirm(Pairing identity, string id)
-    {
-        var reply = await Send(identity, new { action = "stop", SessionId = id });
-        if (reply.Session is { State: "stopping" } g && g.SessionId == id &&
-            g.Participants.Any(p => p.ClientId == identity.ClientId && p.Status != "off"))
-            await Send(identity, new { action = "off", SessionId = id });
-    }
-
     public void Dispose() => http.Dispose();
 }

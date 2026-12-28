@@ -60,6 +60,11 @@ The ledger computes each feature's **level** as the highest level of *fresh pass
 
 ## CI gate (`python -m tools.validate check`)
 
+For single-scenario acceptance, use `run --strict` with one client and
+one scenario. A missing record, failure, block or skip returns nonzero.
+Hardware requires V4 and the manual checks in the acceptance runbook.
+Ordinary batch runs still report completion separately from the CI gate.
+
 The gate fails when:
 
 - **(a)** a scenario fails and one of its failed checks is not linked to an open finding (`gate: regression`). This includes simulator runs that end `blocked`, which means the infrastructure broke.

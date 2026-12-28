@@ -20,7 +20,7 @@ public sealed class WindowPresenter : IDisposable
     private Action<string> failed = null!;
     private long lastPresented, previousSample;
     private int pending;
-    private bool started, stopped, reported, disposed, presenting;
+    private bool started, stopped, reported, disposed, presenting, cleanShutdown;
     private const string Lost = "Window sharing stopped. Check the selected window, output, color mode and isolation.";
 
     /// Sensitive local UI text. Never send to the hub or persist as an identifier.
@@ -187,10 +187,12 @@ public sealed class WindowPresenter : IDisposable
     }
 
     /// Suppress the video and keep the black background until the host detaches the target.
-    public void Stop()
+    public bool Stop()
     {
         CheckThread();
-        if (!stopped && !StopCore() && started) failed("Unable to verify local capture shutdown.");
+        // Preserve the first cleanup result even when Fail initiated shutdown.
+        // Calling back into the host's stop routine would lose this result.
+        return stopped ? cleanShutdown : StopCore();
     }
 
     private bool StopCore()
@@ -201,8 +203,9 @@ public sealed class WindowPresenter : IDisposable
         try { watchdog.Dispose(); } catch { clean = false; }
         try { capture.Dispose(); } catch { clean = false; }
         try { gpu?.Dispose(); } catch { clean = false; }
-        RoUninitialize();
-        return clean;
+        try { RoUninitialize(); } catch { clean = false; }
+        cleanShutdown = clean;
+        return cleanShutdown;
     }
 
     public void Dispose()

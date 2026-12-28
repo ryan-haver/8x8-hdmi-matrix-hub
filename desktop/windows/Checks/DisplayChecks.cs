@@ -38,9 +38,34 @@ internal static class DisplayChecks
         HappyPaths();
         SelectedTiming();
         MultiScreen();
+        IneligibleLocal();
         Refusals();
         ReadbackFailures();
         Console.WriteLine($"Offline display checks passed ({assertions} assertions).");
+    }
+
+    private static void IneligibleLocal()
+    {
+        foreach (uint status in new uint[] { 0x04, 0x08, 0x10, 0x20 })
+        {
+            var driver = new Driver();
+            var display = new WindowsDisplays(driver);
+            var hdmi = driver.HdmiPrimary with { Surface = Driver.OtherRoute.Surface };
+            var panel = Driver.PanelRoute;
+            var invalid = panel with { Path = panel.Path with { Target = panel.Path.Target with { Status = status } } };
+            driver.Active = [invalid, hdmi];
+            Throws<InvalidOperationException>(() => display.Preview(Hdmi, DisplayAction.Detach));
+            driver.Active[0] = panel;
+            var plan = display.Preview(Hdmi, DisplayAction.Detach);
+            driver.Active[0] = invalid;
+            Throws<InvalidOperationException>(() => display.Apply(plan));
+            Expect(!driver.Calls.Contains(false));
+            driver.Active[0] = panel;
+            driver.AfterWrite = d => d.Active[0] = invalid;
+            var stop = display.Preview(Hdmi, DisplayAction.Detach);
+            Throws<DisplayUncertainException>(() => display.Apply(stop));
+            Expect(driver.Calls.Count(c => !c) == 1);
+        }
     }
 
     private static void SelectedTiming()

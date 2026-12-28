@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from _file_io import atomic_write_json
 
 from ..domain.installation_document import MODELS, digest
+from ..domain.scene_executor import execution_budget
 from ..domain.scene_permissions import Principal
 
 if TYPE_CHECKING:
@@ -24,6 +25,8 @@ Port = tuple[str, str]
 PAIR_SECONDS = 300
 LEASE_SECONDS = 15
 INVITE_SECONDS = 90
+PREPARE_SECONDS = 90
+VERIFY_SECONDS = 90
 MAX_CLIENTS = 64
 
 
@@ -298,9 +301,11 @@ class Computers:
             if action == "revoke":
                 cid = text(body, "client_id")
                 require(cid in clients, "Unknown computer", 404)
-                self.halt("Computer revoked")
+                involved = self.group is not None and (cid in self.group["members"] or cid == self.group["caller"])
+                if involved:
+                    self.halt("Computer revoked")
                 await self.save(clients={key: c for key, c in clients.items() if key != cid})
-                if self.reserved:
+                if involved and self.reserved:
                     self.group = None  # administrator must check the revoked source
                 self.seen.pop(cid, None)
                 return {}
@@ -426,7 +431,7 @@ class Computers:
                             for cid in g["members"]]
             await self.save(hold={"session_id": g["session_id"], "scene_id": g["scene_id"],
                                   "participants": participants})
-            g["state"] = "preparing"
+            g.update(state="preparing", deadline=self.now() + PREPARE_SECONDS)
         try:
             plan = await self.hub.preview(g["scene_id"], g["principal"])
             await self.verify(g, plan["steps"], preparing=True, fresh=True)
@@ -498,7 +503,9 @@ class Computers:
                         except Exception:
                             self.halt("Could not recheck isolation before switching")
                             raise
-                        g["state"] = "routing"
+                        steps = g["plan"]["steps"]
+                        budget = execution_budget(sum(s["wait_ms"] for s in steps), len(steps))
+                        g.update(state="routing", deadline=self.now() + budget.total_seconds() + VERIFY_SECONDS)
                         self.worker = asyncio.create_task(self.route(g))
                 elif action == "off":
                     require(g["state"] == "stopping", "Stop sharing before acknowledging off")

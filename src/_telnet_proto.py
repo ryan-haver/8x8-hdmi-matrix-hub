@@ -38,8 +38,8 @@ _LINK_RE = re.compile(r"\b(connect|disconnect)\b", re.IGNORECASE)
 # Confirmed on V1.10.01: `r preset N` answers one "outputX->inputY" line per
 # output (8 lines, each in its own TCP segment ~2 ms apart), or
 # "preset N is none,please save a preset" for an empty slot.
-_ROUTE_RE = re.compile(r"\boutput(\d+)->input(\d+)\b", re.IGNORECASE)
-_PRESET_NONE_RE = re.compile(r"^preset\s+\d+\s+is\s+none\b", re.IGNORECASE)
+_ROUTE_RE = re.compile(r"output([1-8])->input([1-8])", re.IGNORECASE)
+_PRESET_NONE_RE = re.compile(r"preset\s+([1-8])\s+is\s+none(?:,\s*please save a preset)?", re.IGNORECASE)
 PRESET_OUTPUTS = 8
 #: Reads whose answer has no known last line (``r fw version`` sends 4 lines
 #: over ~10 ms on V1.10.01). After their first answer line the client keeps
@@ -86,18 +86,37 @@ def answer_lines(response: str, command: str) -> list[str]:
     return [line for line in complete_lines(response) if not _is_echo(line, command)]
 
 
-def preset_routing(response: str) -> dict[int, int]:
-    """``{output: input}`` from an ``r preset N`` answer (empty for an empty slot)."""
+def parse_preset_reply(response: str, slot: int | None = None) -> dict[int, int] | None:
+    """One complete, unambiguous answer. Only an explicit empty slot yields {}."""
+    if not response.endswith(("\r", "\n")):
+        return None
+    lines = complete_lines(response)
+    echo = re.fullmatch(r"r\s+preset\s+([1-8])!?", lines[0], re.I) if lines else None
+    if echo:
+        echoed = int(echo[1])
+        if slot is not None and slot != echoed:
+            return None
+        slot = echoed
+        lines.pop(0)
+    if len(lines) == 1 and (empty := _PRESET_NONE_RE.fullmatch(lines[0])):
+        return {} if slot is None or int(empty[1]) == slot else None
+    if len(lines) != PRESET_OUTPUTS:
+        return None
     routing: dict[int, int] = {}
-    for line in complete_lines(response):
-        for out, inp in _ROUTE_RE.findall(line):
-            routing[int(out)] = int(inp)
+    for line in lines:
+        pair = _ROUTE_RE.fullmatch(line)
+        if not pair or int(pair[1]) in routing:
+            return None
+        routing[int(pair[1])] = int(pair[2])
     return routing
 
 
+def preset_routing(response: str) -> dict[int, int]:
+    return parse_preset_reply(response) or {}
+
+
 def is_preset_empty(response: str) -> bool:
-    """True if an ``r preset N`` answer says the slot is empty."""
-    return any(_PRESET_NONE_RE.match(line) for line in complete_lines(response))
+    return parse_preset_reply(response) == {}
 
 
 def needs_settle(command: str) -> bool:
@@ -139,7 +158,8 @@ def is_response_complete(response: str, command: str) -> bool:
         return any(_LINK_RE.search(line) for line in lines)
 
     if cmd.startswith("r preset"):
-        return is_preset_empty(response) or len(preset_routing(response)) >= PRESET_OUTPUTS
+        match = re.fullmatch(r"r preset ([1-8])!?", cmd)
+        return bool(match and parse_preset_reply(response, int(match[1])) is not None)
 
     return any(not _is_echo(line, cmd) for line in lines)
 

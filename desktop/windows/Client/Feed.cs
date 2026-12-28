@@ -12,9 +12,12 @@ internal sealed class Feed
     public DisplayColor? Color => active?.Color;
     public string? SourceMode => selection?.Mode;
     public string Signal => active?.Summary ?? "Off";
-    public bool WindowReady => Window?.IsReady == true;
+    public bool WindowReady => selection?.WindowKey is string key && key == WindowKey &&
+        Window is { } current && current.MatchesSelection && current.IsReady;
     public bool Enabled => active != null;
     public bool Uncertain { get; private set; }
+    public string? CaptureWarning { get; private set; }
+    private const string CleanupFailed = "Capture shutdown unverified. Check the selected app and exit Matrix Hub before sharing again.";
     private DisplayTarget? active;
     private Selection? selection;
     private DisplayPlan? pending;
@@ -34,7 +37,13 @@ internal sealed class Feed
 
     public void DiscardWindow()
     {
-        Window?.Dispose();
+        if (Window != null)
+        {
+            try { if (!Window.Stop()) CaptureWarning = CleanupFailed; }
+            catch (Exception) { CaptureWarning = CleanupFailed; }
+            try { Window.Dispose(); }
+            catch (Exception) { CaptureWarning = CleanupFailed; }
+        }
         Window = null;
         WindowKey = null;
         presenting = false;
@@ -42,6 +51,7 @@ internal sealed class Feed
 
     public DisplayPlan Preview(Connector output, Selection source, DisplayTiming? timing, DisplayColor? color = null)
     {
+        if (CaptureWarning != null) throw new InvalidOperationException(CaptureWarning);
         if (Enabled || Uncertain || Arming) throw new InvalidOperationException("Verify the output is off first.");
         if (source.Mode == "window" && (Window?.MatchesSelection != true || source.WindowKey != WindowKey || source.Audio))
             throw new InvalidOperationException("Select an application window locally. Window mode requires silent HDMI.");
@@ -100,26 +110,47 @@ internal sealed class Feed
 
     public void Off(Connector output)
     {
-        pending = null;
-        applied = null;
-        selection = null;
-        Uncertain = true;
-        try
+        Detach(() => !presenting || Window?.Stop() == true, () =>
         {
-            if (presenting) Window?.Stop();
-        }
-        finally
-        {
-            var target = output.Resolve(Displays.List());
+            var target = Displays.Resolve(output);
             if (target.Active)
             {
                 if (target.Primary) throw new InvalidOperationException("Check the primary screen before disconnecting.");
                 target = Displays.Apply(Displays.Preview(output, DisplayAction.Detach));
             }
             if (target.Active) throw new InvalidOperationException("The output may still be active.");
-            active = null;
-            Uncertain = false;
-            if (presenting) DiscardWindow();
+        });
+        if (presenting) DiscardWindow();
+    }
+
+    internal void Detach(Func<bool> stopCapture, Action detachOutput)
+    {
+        pending = null;
+        applied = null;
+        selection = null;
+        Uncertain = true;
+        try { if (!stopCapture()) CaptureWarning = CleanupFailed; }
+        catch (Exception) { CaptureWarning = CleanupFailed; }
+        detachOutput();
+        active = null;
+        Uncertain = false;
+    }
+
+    public bool ConfirmOff(Connector output, Func<bool> current, Func<Connector, DisplayTarget> resolve)
+    {
+        if (Uncertain || Enabled || Arming || !current())
+        {
+            Uncertain = true;
+            return false;
         }
+        try
+        {
+            var fresh = resolve(output);
+            if (fresh.Connector == output && fresh.IsHdmi && fresh.Available && !fresh.Active &&
+                current() && !Uncertain && !Enabled && !Arming) return true;
+        }
+        catch (Exception) { /* Require explicit local recovery after an ambiguous observation. */ }
+        Uncertain = true;
+        return false;
     }
 }

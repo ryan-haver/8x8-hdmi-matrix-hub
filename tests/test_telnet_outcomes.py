@@ -43,6 +43,12 @@ async def test_empty_slot_answer_is_a_read():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("answer", [
+    FULL.replace("input2", "input9"),
+    FULL.replace("preset 1", "preset 2"),
+    FULL + "output1->input3\r\n",
+    FULL + "preset 1 is none\r\n",
+    "preset 7 is none,please save a preset\r\n",
+    "E01\r\npreset 1 is none\r\n",
     "",  # no answer (timeout)
     "r preset 1!\r\n",  # only the echo
     "r preset 1!\r\noutput1->input2\r\noutput2->input3\r\n",  # cut short

@@ -66,7 +66,8 @@ if (!$ConfirmedMatrixHost -or !$Operator -or !$PrivateResults -or !$env:MATRIX_P
 }
 .\.venv\Scripts\python.exe -B -m tools.validate run --target hardware --client api `
     --matrix-host $ConfirmedMatrixHost --operator $Operator --out $PrivateResults `
-    --scenario preset_read.catalog_matches_device
+    --strict --scenario preset_read.catalog_matches_device
+if ($LASTEXITCODE -ne 0) { throw "Catalog acceptance failed or is incomplete" }
 ```
 
 Pass only on a single successful catalog scenario with all eight independent

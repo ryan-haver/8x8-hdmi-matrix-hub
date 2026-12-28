@@ -126,6 +126,8 @@ async def test_shared_runtime_preset_catalog_after_explicit_ws_refresh(
             await observer.stop()
         simulator.log.clear()
         current = (await _get(client, "/api/presets"))["data"]["presets"]
+        assert [slot["number"] for slot in current] == list(range(1, 9))
+        assert all(slot["routing_source"] == "matrix" for slot in current)
         assert current[0]["routing"] == {str(i): 8 for i in range(1, 9)}
         assert current[0]["routing_source"] == "matrix"
         assert current[7]["routing"] == {}

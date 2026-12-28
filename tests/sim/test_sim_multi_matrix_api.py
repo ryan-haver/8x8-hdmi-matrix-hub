@@ -189,6 +189,35 @@ async def test_the_private_pc_is_never_streamed(matrices, tmp_path):
     assert routes(matrices["bk-pc"]) == [5] * 8
 
 
+async def test_later_recorder_input_is_protected_even_after_reload(matrices, tmp_path):
+    doc = setup(matrices)
+    card = next(d for d in doc["devices"] if d["device_id"] == "capture")
+    card["model_id"] = "hdmi-capture"
+    card["ports"].append({"port_id": "in2", "name": "HDMI 2", "direction": "input", "number": 2})
+    doc["connections"].append({"connection_id": "new-port", "from": port("bk-pc/out3"), "to": port("capture/in2")})
+    async with hub(tmp_path) as api:
+        await api.service.save_setup(doc, api.service.setup()["revision"], {})
+        await api.ready()
+        await api.service.save_scene(scene("second", ("pc/out", "capture/in2")), None)
+        direct = scene("direct")
+        direct["steps"] = [{"kind": "route", "device_id": "bk-pc", "source_port_id": "in1",
+                            "destination_port_id": "out3"}]
+        await api.service.save_scene(direct, None)
+    async with hub(tmp_path) as api:
+        await api.ready()
+        for action in ("preview", "run"):
+            body = {"idempotency_key": "k"} if action == "run" else None
+            result = await api("POST", f"/scenes/second/{action}", body, 409)
+            assert result["code"] == "policy_rejected"
+        button = {"trigger_id": "b", "name": "B", "scene_id": "second", "enabled": True, "when": {"kind": "button"}}
+        await api("PUT", "/triggers/b", {"revision": None, "trigger": button})
+        event = await api("POST", "/triggers/b/press", {"event_id": "e1"})
+        assert "policy_rejected" in str(event)
+        refusal = await api("POST", "/scenes/direct/run", {"idempotency_key": "direct"}, 409)
+        assert refusal["code"] == "policy_rejected"
+    assert routes(matrices["bk-pc"]) == [5] * 8
+
+
 async def test_a_changed_cable_makes_the_preview_invalid(matrices, tmp_path):
     async with hub(tmp_path) as api:
         await set_up(api, matrices, scene("pc", ("pc/out", "monitor/in")))

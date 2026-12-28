@@ -37,10 +37,9 @@ try:
         TelnetIACFilter,
         answer_lines,
         is_acknowledged,
-        is_preset_empty,
         is_response_complete,
         needs_settle,
-        preset_routing,
+        parse_preset_reply,
         response_error,
     )
 except ImportError:
@@ -49,10 +48,9 @@ except ImportError:
         TelnetIACFilter,
         answer_lines,
         is_acknowledged,
-        is_preset_empty,
         is_response_complete,
         needs_settle,
-        preset_routing,
+        parse_preset_reply,
         response_error,
     )
 
@@ -635,9 +633,12 @@ class TelnetClient:
                 # A multi-line read with no known last line (`r fw version`):
                 # take the rest of the burst too, or it would be read as the
                 # answer to the next command.
-                if needs_settle(command) and response_error(response) is None:
+                # The eight lines of a preset arrive in separate TCP segments.
+                # Collect trailing contradictions in the same burst as well.
+                preset = command.lower().startswith("r preset ")
+                if (preset or needs_settle(command)) and response_error(response) is None:
                     while loop.time() < deadline:
-                        chunk = await self._read_available(timeout=READ_SETTLE_S)
+                        chunk = await self._read_available(timeout=0.025 if preset else READ_SETTLE_S)
                         if not chunk:
                             break
                         response += chunk
@@ -1274,7 +1275,7 @@ class TelnetClient:
 
     async def get_preset_info(self, preset_num: int) -> dict | None:
         """Get information about a preset."""
-        if preset_num < 1 or preset_num > 8:
+        if type(preset_num) is not int or preset_num < 1 or preset_num > 8:
             _LOG.error(f"Invalid preset number: {preset_num}")
             return None
 
@@ -1282,14 +1283,13 @@ class TelnetClient:
             response = await self._send_raw(f"r preset {preset_num}")
             # V1.10.01: one "outputX->inputY" line per output, or
             # "preset N is none,please save a preset" for an empty slot.
-            empty = is_preset_empty(response)
-            routing = {} if empty else preset_routing(response)
-            if not empty and (response_error(response) is not None or set(routing) != set(range(1, 9))):
+            routing = parse_preset_reply(response, preset_num)
+            if routing is None:
                 # An error code, or an answer cut short (timeout): not a read
                 # of the slot. Never report part of it as the stored routing (BE-36).
                 _LOG.warning(f"Incomplete answer to 'r preset {preset_num}': {response!r}")
                 return None
-            return {"preset": preset_num, "routing": routing, "saved": not empty}
+            return {"preset": preset_num, "routing": routing, "saved": bool(routing)}
         except Exception as e:
             _LOG.error(f"Get preset info error: {e}")
             return None

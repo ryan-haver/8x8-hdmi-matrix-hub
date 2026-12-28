@@ -89,17 +89,32 @@ def _now() -> str:
 def compare_preset_catalog(hub_presets: list[dict[str, Any]],
                            device_slots: dict[int, list[int] | None]) -> list[dict[str, Any]]:
     """Slots where ``GET /api/presets`` disagrees with the device's own slot (``PresetCatalog``)."""
-    by_number = {p.get("number"): p for p in hub_presets if isinstance(p, dict)}
+    if not isinstance(hub_presets, list) or not isinstance(device_slots, dict):
+        return [{"problem": "invalid catalog shape"}]
+    if any(type(k) is not int for k in device_slots) or set(device_slots) != set(range(1, 9)):
+        return [{"problem": "device must report exactly slots 1 through 8"}]
+    by_number = {}
     problems: list[dict[str, Any]] = []
+    for entry in hub_presets:
+        number = entry.get("number") if isinstance(entry, dict) else None
+        if type(number) is not int or number not in range(1, 9) or number in by_number:
+            problems.append({"problem": "invalid or duplicate hub slot", "slot": number})
+            continue
+        by_number[number] = entry
     for n in range(1, 9):
         entry = by_number.get(n)
         if entry is None:
             problems.append({"slot": n, "problem": "missing from the hub's catalog"})
             continue
-        stored = device_slots.get(n)
+        stored = device_slots[n]
+        if stored is not None and (not isinstance(stored, list) or len(stored) != 8 or any(
+                type(i) is not int or i not in range(1, 9) for i in stored)):
+            problems.append({"slot": n, "problem": "invalid device routing"})
+            continue
         expected = {} if stored is None else {str(o): i for o, i in enumerate(stored, start=1)}
-        reported = {str(k): v for k, v in (entry.get("routing") or {}).items()}
-        if entry.get("routing_source") != "matrix" or reported != expected:
+        reported = entry.get("routing")
+        if (entry.get("routing_source") != "matrix" or reported != expected
+                or any(type(v) is not int for v in reported.values())):
             problems.append({"slot": n, "routing_source": entry.get("routing_source"),
                              "hub": reported, "device": expected})
     return problems
@@ -957,13 +972,19 @@ class Runner:
                         break
                     await asyncio.sleep(0.25)
             elif isinstance(exp, PresetCatalog):
-                status, body, exchange = await helper.request("GET", "/api/presets")
-                hub_reads.append(exchange)
+                # A retry could hide fallback data returned by the action under test.
+                status, body = result.status, result.body
                 slots = await dev.preset_slots()
-                problems = compare_preset_catalog(resolve(body, "data.presets"), slots)
-                verdict = "pass" if status == 200 and not problems else "fail"
-                detail = (f"HTTP {status}; 8 slots agree ({sum(v is not None for v in slots.values())} stored, "
-                          f"{sum(v is None for v in slots.values())} empty)") if verdict == "pass" else                     f"HTTP {status}; disagreements: {json.dumps(problems)[:600]}"
+                data = body.get("data") if isinstance(body, dict) else None
+                catalog = data.get("presets") if isinstance(data, dict) else None
+                problems = compare_preset_catalog(catalog, slots)
+                ok = status == 200 and isinstance(body, dict) and body.get("success") is True and not problems
+                verdict = "pass" if ok else "fail"
+                if ok:
+                    stored_count = sum(v is not None for v in slots.values())
+                    detail = f"HTTP {status}; 8 slots agree ({stored_count} stored, {8 - stored_count} empty)"
+                else:
+                    detail = f"HTTP {status}; disagreements: {json.dumps(problems)[:600]}"
             elif isinstance(exp, ClientState):
                 if not client.observes:
                     return {"description": exp.describe(), "result": "n/a",

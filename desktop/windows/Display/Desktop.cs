@@ -20,9 +20,13 @@ internal sealed class Desktop
         config = configuration;
         this.ports = ports;
         this.names = names;
+        // Decode strips query-specific status. Inspect every raw snapshot, including
+        // the last pre-write query, readback and the active-session watchdog.
+        if (config.Paths.Any(p => p.Active && !Available(p)))
+            throw new InvalidOperationException("An active display is unavailable or not a desktop output.");
         Active = config.Paths.Where(p => p.Active).Select(config.Decode).ToArray();
         if (Active.Select(r => r.Target).Distinct().Count() != Active.Length ||
-            Active.Any(r => r.Path.Target.Available == 0 || !ports.ContainsKey(r.Target)))
+            Active.Any(r => !ports.ContainsKey(r.Target)))
             throw new InvalidOperationException("An active display is missing or ambiguous.");
 
         // Clone followers share desktop origin with the primary. Keep the highest
@@ -63,7 +67,7 @@ internal sealed class Desktop
         var locals = Active.Where(r => r.Target != output).ToArray();
         if (locals.Length == 0 || !locals.Any(r => targets[r.Target].Primary))
             throw new InvalidOperationException("Keep the primary display and at least one local screen.");
-        if (locals.Any(r => !Available(r.Path) || !ports[r.Target].Connector.Complete ||
+        if (locals.Any(r => !ports[r.Target].Connector.Complete ||
             ports[r.Target].Color == null || string.IsNullOrWhiteSpace(names[r.Source]) ||
             !r.Signal.Known || r.Surface.Width == 0 || r.Surface.Height == 0))
             throw new InvalidOperationException("Cannot verify the remaining local desktop.");
