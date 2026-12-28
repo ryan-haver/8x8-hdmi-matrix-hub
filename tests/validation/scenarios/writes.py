@@ -83,7 +83,8 @@ SCENARIOS = [
         action=act("request", method="POST", path="/api/input/8/name", json={"name": "  Media PC  "}),
         expect=(
             Response(status=200, json={"success": True, "error": None, "data": {
-                "input": 8, "name": "Media PC", "message": "Input 8 renamed to 'Media PC'",
+                "input": 8, "name": "Media PC", "hardware_updated": True, "persisted": False,
+                "message": "Input 8 renamed to 'Media PC' on the matrix only. The saved installation is unchanged.",
             }}),
             Device("inputs[7].name", equals="Media PC"),
             Hub("/api/status", "data.input_names.8", equals="Media PC"),

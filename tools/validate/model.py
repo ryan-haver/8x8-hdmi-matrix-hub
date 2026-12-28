@@ -174,7 +174,7 @@ INTENTS: dict[str, str] = {
     "scene_conflicts": "open scene `scene_id` and read the saved profiles' conflicts",
     "kiosk_route": (
         "kiosk routing wizard: route input `input` to output `output` (a number or \"all\") with the wizard's "
-        "options `mute` and `arc` (browser client only)"
+        "optional booleans `mute` and `arc` (omit to leave unchanged, browser client only)"
     ),
     "request": "raw HTTP `method` `path` with optional `json` body (api client only)",
     "uc_command": "Remote 3 entity command `cmd_id` with optional `params` on `entity_id` (uc client only)",

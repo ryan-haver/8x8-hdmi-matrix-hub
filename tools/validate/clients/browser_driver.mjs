@@ -315,17 +315,22 @@ Object.assign(FLOWS, {
     else await page.locator(`#wizardOutputsList .wizard-option-btn[data-output="${p.output}"]`).click();
     await page.locator('#routingStep2').waitFor({ state: 'visible' });
     steps.push(p.output === 'all' ? 'choose "Route to All Outputs"' : `choose output ${p.output}`);
-    await page.locator('#routingMuteAudio').setChecked(!!p.mute);
-    await page.locator('#toggleAdvancedRouting').click();
-    await page.locator('#routingArc').setChecked(!!p.arc);
-    steps.push(`set "Mute output audio" ${p.mute ? 'on' : 'off'} and ARC ${p.arc ? 'on' : 'off'}`);
+    // Leave omitted options untouched so the scenario checks the actual wizard defaults.
+    if (p.mute !== undefined) {
+      await page.locator('#routingMuteAudio').selectOption(String(p.mute));
+      steps.push(`set output audio to ${p.mute ? 'Mute' : 'Unmute'}`);
+    }
+    if (p.arc !== undefined) {
+      await page.locator('#toggleAdvancedRouting').click();
+      await page.locator('#routingArc').selectOption(String(p.arc));
+      steps.push(`set ARC to ${p.arc ? 'Enable' : 'Disable'}`);
+    }
     const routed = waitForCall(page, 'POST', '/api/switch', p.output === 'all' ? '/api/switch' : `/api/output/${p.output}/source`);
     await page.locator('#routingApplyBtn').click();
     steps.push('click Apply Routing');
     const response = await routed;
     const deadline = Date.now() + 20_000;
-    // UI-46: only the options that changed from their defaults (both boxes start unchecked) are sent.
-    const expected = targets * ((p.mute ? 1 : 0) + (p.arc ? 1 : 0));
+    const expected = targets * [p.mute, p.arc].filter((value) => value !== undefined).length;
     while (settings.length < expected && Date.now() < deadline) await page.waitForTimeout(100);
     await page.waitForTimeout(500);
     const statuses = await Promise.all(settings.map(async (r) => `${new URL(r.url()).pathname} ${r.status()}`));

@@ -30,7 +30,7 @@ SCENARIOS = [
         writes=("routing",),
         # output 1 muted, output 2 (soundbar, audio-only scaler) with ARC on: both must stay as they are
         sim_state={"outputs": {"0": {"audio_mute": 1}, "1": {"arc": 1}}},
-        action=act("kiosk_route", input=5, output="all", mute=False, arc=False),
+        action=act("kiosk_route", input=5, output="all"),
         expect=(
             *(Device(f"outputs[{i}].source", equals=5) for i in range(8)),
             Device("outputs[1].scaler", equals=4),
@@ -47,11 +47,11 @@ SCENARIOS = [
     ),
     Scenario(
         id="kiosk.route_one_muted",
-        title="Kiosk: route input 3 to output 3 with 'Mute output audio' checked; only that is sent",
+        title="Kiosk: route input 3 to output 3 with Output audio set to Mute and all other options unchanged",
         features=("F-KIO-002",),
         clients=("browser",),
         writes=("routing", "outputs"),
-        action=act("kiosk_route", input=3, output=3, mute=True, arc=False),
+        action=act("kiosk_route", input=3, output=3, mute=True),
         expect=(
             Device("outputs[2].source", equals=3),
             Device("outputs[2].audio_mute", equals=1),
