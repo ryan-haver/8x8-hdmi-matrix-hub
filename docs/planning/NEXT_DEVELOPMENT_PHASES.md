@@ -1,5 +1,10 @@
 # Runtime completion and release plan
 
+For the planned desktop client, start with
+[D1 in the cross-platform desktop plan](CROSS_PLATFORM_DESKTOP.md#d1-extract-the-shared-core).
+This work can proceed alongside Windows hardware qualification. Track it
+separately from the historical runtime phases below.
+
 Latest diagnostic review (2026-11-04): [comprehensive source/evidence review](../audits/COMPREHENSIVE_PROJECT_REVIEW_20261104.md) and [corrective crosswalk](COMPREHENSIVE_REMEDIATION_20261104.md). These record current gaps and proposed acceptance work; the accepted phase packet, historical outcomes and owner gates remain authoritative. No implementation phase or workers were launched by the review.
 
 

@@ -1,5 +1,16 @@
 # Unified master plan
 
+## Planned desktop work · 2026-12-28
+
+Track the shared Windows, macOS and Linux sender in the
+[project roadmap](../../ROADMAP.md#5-what-comes-next) and
+[desktop delivery plan](CROSS_PLATFORM_DESKTOP.md). The Windows preview
+continues through its own acceptance checks. Each additional platform
+and sharing mode needs its own evidence. The runtime campaign and release
+sequence below keep their original scope.
+
+## Runtime planning record
+
 Latest diagnostic review (2026-11-04): [comprehensive source/evidence review](../audits/COMPREHENSIVE_PROJECT_REVIEW_20261104.md) and [corrective crosswalk](COMPREHENSIVE_REMEDIATION_20261104.md). These record current gaps and proposed acceptance work; the accepted phase packet, historical outcomes and owner gates remain authoritative. No implementation phase or workers were launched by the review.
 
 

@@ -4,6 +4,10 @@ Design input, 2026-12-27. Base `82d50efcae7608a7668c4290a2b7f07423f17870`.
 This document describes the proposed behavior. It is not evidence that a
 PC, capture device, or physical matrix has passed these checks.
 
+The [cross-platform desktop plan](CROSS_PLATFORM_DESKTOP.md) carries these
+operator and safety requirements into the shared app. The Windows preview
+remains the reference during that migration.
+
 ## Operator experience
 
 1. Install the per-user tray app on Windows 10 or 11. Choose whether it

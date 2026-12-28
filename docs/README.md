@@ -13,6 +13,10 @@ For the next release-validation work, use the
 software proof, hardware gates and field qualification; they do not promote
 feature levels or authorize execution.
 
+For Windows, macOS and Linux sender milestones, platform limits and acceptance
+criteria, see the [cross-platform desktop plan](planning/CROSS_PLATFORM_DESKTOP.md).
+For current Windows setup, use the [Windows preview guide](../desktop/windows/README.md).
+
 The next development work is specified in the
 [runtime-completion plan](planning/NEXT_DEVELOPMENT_PHASES.md), with a
 [model/agent inventory](planning/MODEL_AND_AGENT_INVENTORY.md). The future roster

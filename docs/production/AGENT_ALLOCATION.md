@@ -1,5 +1,13 @@
 # Agent allocation and execution ledger
 
+## Cross-platform desktop roadmap — 2026-12-28
+
+From `0f7c7c87`, the lead owns the roadmap, desktop delivery plan, links
+and documentation checks. A fresh read-only reviewer checks the staged
+tree against that base, including the Windows consent and recovery rules,
+platform assumptions and release boundaries. This is planning only.
+No desktop implementation, deployment or hardware work is assigned.
+
 ## Full correctness audit — 2026-12-28
 
 Starting from `e33452b0`, the lead owns all edits and verification. Native

@@ -186,6 +186,25 @@ is "below target" when the ledger says so.
 
 ## 5. What comes next
 
+### Matrix Hub Desktop for Windows, macOS and Linux
+
+**Planned as of 2026-12-28.** Build and maintain one desktop app. A single
+release workflow will package the same revision for each supported OS and
+processor. The [Windows preview](desktop/windows/README.md) is the working
+reference. Its simulator results leave physical HDMI qualification open.
+
+| Order | Milestone | What operators should be able to do |
+| --- | --- | --- |
+| D1–D2 | Shared .NET core and capability checks | Pair once, see permitted scenes and understand what this computer can safely send before accepting an invitation. |
+| D3 | Shared desktop UI and Windows parity | Keep the familiar status indicators, source selection, approvals, background operation and local Stop while retaining the Windows native drivers. |
+| D4–D5 | macOS and Linux adapters | Control scenes from either platform. Enable extended desktop, mirroring and single-window sharing separately as each is proven. |
+| D6–D7 | Mixed-platform acceptance and packaging | Invite another OS into the same scene, stop safely on failure and install or roll back a tested package. |
+
+Start with the [desktop delivery plan](docs/planning/CROSS_PLATFORM_DESKTOP.md).
+It identifies the first implementation task, platform experiments and release
+criteria. Windows hardware acceptance can proceed independently. This track
+does not change the existing v1.0.0 gates or commit to a release date.
+
 ### Phases 6–7 — Repository hygiene, runtime completion and documentation
 
 - **`wp-g1-packaging-version-locks`** — delete `setup.py`, single
