@@ -6185,7 +6185,7 @@ features:
     env: [MULTI_MATRIX_ENABLED, MULTI_MATRIX_ONLY, API_LOOPBACK_ONLY]
   target: V3
   current: V2
-  basis: 'tests/sim/test_sim_multi_matrix_api.py drives three simulated matrices (V2). tests/sim/test_sim_rest_reads.py checks retired IDs and sender availability. tests/sim/test_sim_computers.py checks group routing, isolation, recovery, control-only enrollment and expiring capabilities. tests/test_installation_registry.py checks import recovery. No hardware tests yet.'
+  basis: 'tests/sim/test_sim_multi_matrix_api.py drives three simulated matrices (V2). tests/sim/test_sim_rest_reads.py checks retired IDs and sender availability. tests/sim/test_sim_computers.py checks group routing, isolation, recovery, control-only enrollment, expiring capabilities, audio and restart holds. tests/test_installation_registry.py checks import recovery. No hardware tests yet.'
   evidence: []
   findings: []
   scenarios: []

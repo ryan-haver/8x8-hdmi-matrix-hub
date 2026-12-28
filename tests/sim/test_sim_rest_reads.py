@@ -46,7 +46,8 @@ async def test_profile_cec_preview_leaves_saved_targets_unchanged(data_hub, simu
     assert not sim_writes(simulator)
 
 
-@pytest.mark.parametrize(("path", "body"), [("admin", {}), ("pair", {}), ("pair", {"action": "features"}), ("session", {})])
+@pytest.mark.parametrize(("path", "body"), [("admin", {}), ("pair", {}), ("pair", {"action": "features"}), ("session", {}),
+                                          ("session", {"action": "poll"})])
 async def test_computer_endpoints_fail_closed_without_shared_control(data_hub, simulator, path, body):
     response = await data_hub.post(f"/api/multi-matrix/computers/{path}", json=body)
     assert response.status == 503

@@ -90,13 +90,70 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build headless controls for the loopback hub
+        run: |
+          dotnet restore desktop/AppChecks --locked-mode
+          dotnet build --no-restore -c Release desktop/AppChecks
+      - name: Build Windows senders for the shared dashboard test
+        if: runner.os == 'Windows'
+        run: dotnet build -c Release desktop/windows/ClientChecks
       - name: Exercise the compiled control station against the loopback hub
         env:
           CHECK_PORTABLE_CLIENT: '1'
+          CHECK_DESKTOP_UI: '1'
+          CHECK_WINDOWS_CLIENT: '1'
           USE_MOCK_MATRIX: '1'
         run: |
           python -m pip install --require-hashes -r requirements-dev.txt
-          python -m pytest -p no:tests.route_inventory -q --tb=short tests/sim/test_sim_computers.py::test_portable_control_client_with_running_hub
+          python -m pytest -p no:tests.route_inventory -q --tb=short tests/sim/test_sim_computers.py::test_portable_control_client_with_running_hub tests/sim/test_sim_portable_ui.py
+
+  desktop-packages:
+    name: Desktop test package (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, rid: win-x64}
+          - {os: windows-11-arm, rid: win-arm64}
+          - {os: macos-latest, rid: osx-arm64}
+          - {os: macos-15-intel, rid: osx-x64}
+          - {os: ubuntu-24.04, rid: linux-x64}
+          - {os: ubuntu-24.04-arm, rid: linux-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check desktop UI and local platform fixtures without physical devices
+        shell: pwsh
+        run: |
+          dotnet restore desktop/AppChecks --locked-mode
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --no-restore -c Release --project desktop/AppChecks
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run -c Release --project desktop/PlatformChecks
+      - name: Compile the separate single-window Metal bench without running it
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx15.2" desktop/Platforms/Mac/*.swift -o "$RUNNER_TEMP/WindowBench"
+      - name: Check the portal guard and prepare the AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          python3 -I -B desktop/LinuxBench/window_preview.py --self-test
+          if ! command -v mksquashfs >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends squashfs-tools
+          fi
+      - name: Verify unsigned native packages without installing or publishing them
+        shell: pwsh
+        run: |
+          ./desktop/Packaging/Build.ps1 -Rid '${{ matrix.rid }}' -Version "1.0.0-preview.$env:GITHUB_RUN_NUMBER" -AppImage:$IsLinux
 
   lint:
     name: Lint (ruff)
@@ -786,6 +843,7 @@ jobs:
     needs:
       - desktop
       - portable
+      - desktop-packages
       - lint
       - typecheck
       - test

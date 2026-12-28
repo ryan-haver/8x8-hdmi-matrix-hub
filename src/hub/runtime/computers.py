@@ -288,6 +288,8 @@ class Computers:
                 if not self.modes(sender):
                     reason = "A required sender has no current verified mode"
                     break
+            if self.reserved and self.group is None:
+                reason = "HDMI recovery required. Check Computers on the hub"
             result.append({"scene_id": scene["scene_id"], "name": scene["name"], "revision": item["revision"],
                            "setup_revision": c["setup"],
                            "available": not reason, "unavailable_reason": reason,
@@ -323,7 +325,8 @@ class Computers:
             return {"participants": [], **hold, "state": "uncertain"} if hold else None
         return {"session_id": g["session_id"], "scene_id": g["scene_id"], "state": g["state"],
                 "requester": g["requester"], "scope": g["scope"], "destinations": g["labels"],
-                "participants": [{"client_id": cid, "name": self.data["clients"][cid]["name"], "status": member["status"], "mode": member.get("mode")}
+                "participants": [{"client_id": cid, "name": self.data["clients"][cid]["name"],
+                                  "status": member["status"], "mode": member.get("mode"), "audio": member.get("audio")}
                                  for cid, member in g["members"].items()], "reason": g.get("reason", "")}
 
     def halt(self, message: str) -> None:

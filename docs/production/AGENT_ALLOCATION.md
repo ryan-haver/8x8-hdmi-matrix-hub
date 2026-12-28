@@ -1,5 +1,15 @@
 # Agent allocation and execution ledger
 
+## Desktop shell, adapters and package checks - 2026-12-28
+
+The lead integrates the reviewed session core into the desktop shell,
+controller recovery notices, participant audio, packaging, loopbacks and
+documentation. The desktop_native and desktop_mac drafts include local
+credential stores, opt-in login, Linux and macOS benches and native
+archive checks. An independent reviewer checks the exact staged result.
+Unsigned packages are for local validation only. No accounts or live
+hardware are commissioned by automation.
+
 ## Desktop implementation (D1-D7) - 2026-12-28
 
 Starting at 35196833, the lead owns core, shell, integration, packaging,

@@ -254,7 +254,10 @@ Only `system_optional` permits a request for system audio, always subject
 to local consent. Window sharing requires silence. Report verified output
 and current availability separately. Never include window metadata or
 pixels. The controller returns `available`, `unavailable_reason` and
-`modes` per scene. The admin list includes the latest report and version.
+`modes` per scene. A recovery hold after restart makes scenes unavailable until an administrator
+verifies the outputs. A participant's optional `audio` field is null before
+consent, true for system audio and false for silence. The admin list
+includes the latest report and version.
 The report expires after 15 seconds. A change during participation ends
 the invitation or requires a verified Stop. The hub remembers adoption
 across restarts and requires a fresh report before the sender is eligible

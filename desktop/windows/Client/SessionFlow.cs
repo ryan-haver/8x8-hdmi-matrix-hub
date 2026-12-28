@@ -23,6 +23,7 @@ internal sealed partial class Tray
 
     private void Connect(Account a)
     {
+        firstCatalog = true;
         received = stale = false;
         transientStatus = false;
         deadline = 0;
@@ -260,6 +261,7 @@ internal sealed partial class Tray
     }
 
     private bool transientStatus;
+    private bool firstCatalog = true;
 
     private async Task Exchange(object request, string? command = null)
     {
@@ -318,14 +320,16 @@ internal sealed partial class Tray
     private object? HandleStatus(Status reply)
     {
         var a = account!;
-        var previous = (scenes.SelectedItem as Scene)?.SceneId;
+        var previous = scenes.SelectedItem as Scene;
         if (!reply.Scenes.SequenceEqual(scenes.Items.Cast<Scene>()))
         {
             scenes.Items.Clear();
             scenes.Items.AddRange(reply.Scenes);
             if (reply.Scenes.Length > 0)
-                scenes.SelectedIndex = Math.Max(0, Array.FindIndex(reply.Scenes, s => s.SceneId == previous));
+                scenes.SelectedIndex = firstCatalog && reply.Scenes.Length == 1 ? 0 :
+                    Array.FindIndex(reply.Scenes, s => s.SamePlan(previous));
         }
+        firstCatalog = false;
         var g = session = reply.Session;
         if (approvedSession != null && (g?.SessionId != approvedSession.SessionId || reply.Stale))
         {

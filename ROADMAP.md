@@ -188,10 +188,10 @@ is "below target" when the ledger says so.
 
 ### Matrix Hub Desktop for Windows, macOS and Linux
 
-**Planned as of 2026-12-28.** Build and maintain one desktop app. A single
-release workflow will package the same revision for each supported OS and
-processor. The [Windows preview](desktop/windows/README.md) is the working
-reference. Its simulator results leave physical HDMI qualification open.
+**In development, 28 December 2026.** The [shared desktop preview](desktop/README.md)
+controls authorized scenes. The existing Windows sender uses the same
+session core and retains local HDMI control. Native sending on macOS and
+Linux stays disabled pending connector and recovery qualification.
 
 | Order | Milestone | What operators should be able to do |
 | --- | --- | --- |
@@ -201,7 +201,7 @@ reference. Its simulator results leave physical HDMI qualification open.
 | D6–D7 | Mixed-platform acceptance and packaging | Invite another OS into the same scene, stop safely on failure and install or roll back a tested package. |
 
 Start with the [desktop delivery plan](docs/planning/CROSS_PLATFORM_DESKTOP.md).
-It identifies the first implementation task, platform experiments and release
+It tracks the implementation, platform experiments and release
 criteria. Windows hardware acceptance can proceed independently. This track
 does not change the existing v1.0.0 gates or commit to a release date.
 

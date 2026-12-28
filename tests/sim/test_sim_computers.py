@@ -241,7 +241,8 @@ async def test_invite_every_sender_and_verify_switches_before_live(tmp_path, mat
         await sender(api, a, "ready", session_id=sid, source_active=True)
         assert all(routes(unit) == [5] * 8 for unit in matrices.values())
         await sender(api, b, "ready", session_id=sid, source_active=True)
-        await wait_for(api, a, "live")
+        live = await wait_for(api, a, "live")
+        assert all(p["audio"] is False for p in live["participants"])
         assert all(routes(unit)[0] == 1 for unit in matrices.values())
         with pytest.raises(SceneRefusedError, match="caller is unknown"):
             await api.service.run("together", "operator", "other", None)
@@ -258,7 +259,10 @@ async def test_preparing_restart_requires_physical_reset(tmp_path, matrices):
         g = await call(api, "admin", action="request", scene_id="desk", request_id="admin")
         await accept(api, pc, g)
     async with hub(tmp_path) as api:
-        assert (await sender(api, pc))["session"] is None
+        poll = await sender(api, pc)
+        assert poll["session"] is None
+        assert not poll["scenes"][0]["available"]
+        assert "recovery" in poll["scenes"][0]["unavailable_reason"]
         assert (await call(api, "admin", action="list"))["session"]["state"] == "uncertain"
         await call(api, "admin", status=409, action="clear", session_id=g["session_id"])
         await call(api, "admin", action="clear", session_id=g["session_id"], verified_off=True)

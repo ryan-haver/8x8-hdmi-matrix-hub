@@ -203,6 +203,10 @@ What that means for the user:
 
 ## 🚀 Quick start
 
+**Control scenes from Windows, macOS or Linux** with the
+[desktop preview](desktop/README.md). A control-only computer can invite
+authorized senders without reserving a cable or changing its own displays.
+
 **Want to share from Windows?** The [Windows 10/11 client](desktop/windows/README.md)
 supports pairing, scene invitations and a dedicated HDMI connector. Follow its
 commissioning checklist before using it. Physical output and privacy behavior

@@ -21,9 +21,12 @@ internal sealed record ControlPairing(string InstallationId, string ClientId, st
 internal sealed record Scene(string SceneId, string Name, string Role, string Revision, string SetupRevision,
                              bool Available = true, string? UnavailableReason = null)
 {
+    public bool SamePlan(Scene? previous) => previous != null && SceneId == previous.SceneId &&
+        Revision == previous.Revision && SetupRevision == previous.SetupRevision && Role == previous.Role;
+
     public override string ToString() => !Available ? $"{Name} - {UnavailableReason}" : $"{Name}   ·   {(Role == "send" ? "Send from this PC" : "Invite senders")}";
 }
-internal sealed record Participant(string ClientId, string Name, string Status, string? Mode);
+internal sealed record Participant(string ClientId, string Name, string Status, string? Mode, bool? Audio = null);
 internal sealed record Receiver(string ClientId, string Name, string Port, bool Capture);
 internal sealed record Session(string SessionId, string SceneId, string State, string Requester, string Scope,
                                Receiver[] Destinations, Participant[] Participants, string Reason, bool? SelfRequested)
@@ -127,9 +130,14 @@ internal sealed class Hub : IDisposable
         var reply = await Post<Status>("session", action, identity.Token);
         if (reply.InstallationId != identity.InstallationId || reply.ClientId != identity.ClientId ||
             !reply.ControlOnly || reply.CapabilitiesVersion != 1 || reply.LeaseSeconds is < 2 or > 15 ||
-            reply.Scenes == null || reply.Scenes.Any(s => s.Role != "control") ||
+            reply.Scenes == null || reply.Scenes.Any(s => s is not { Role: "control" } ||
+                string.IsNullOrWhiteSpace(s.SceneId) || string.IsNullOrWhiteSpace(s.Name)) ||
             reply.Session is { } group && (group.SelfRequested != true ||
-                group.Participants.Any(p => p.ClientId == identity.ClientId)))
+                string.IsNullOrWhiteSpace(group.SessionId) ||
+                group.Participants is not { Length: > 0 } || group.Destinations is not { Length: > 0 } ||
+                group.Participants.Any(p => p == null || p.ClientId == identity.ClientId ||
+                    group.State == "live" && (p.Status != "ready" || p.Mode == null)) ||
+                group.Destinations.Any(d => d == null || !group.Participants.Any(p => p.ClientId == d.ClientId))))
             throw new InvalidOperationException("Control identity or permissions changed.");
         return reply;
     }

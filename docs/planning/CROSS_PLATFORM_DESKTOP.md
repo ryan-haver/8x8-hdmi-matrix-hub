@@ -1,6 +1,6 @@
 # Matrix Hub Desktop delivery plan
 
-**Planned · 28 December 2026** · [Project roadmap](../../ROADMAP.md#5-what-comes-next)
+**In development · 28 December 2026** · [Project roadmap](../../ROADMAP.md#5-what-comes-next)
 
 An operator should be able to move between Windows, macOS and Linux, pick
 an authorized scene, see this computer's role and start or stop sharing
@@ -16,7 +16,7 @@ Windows 10/11 and uses .NET 10, Windows Forms, native display configuration
 and a Direct3D presenter. [CI](https://github.com/ryan-haver/8x8-hdmi-matrix-hub/actions/runs/52366615237)
 exercises the compiled client against a loopback controller and simulated
 matrices. Display, audio and capture devices are simulated in those checks.
-macOS and Linux desktop apps have yet to be built. The Linux controller
+That baseline predates the shared desktop app. The Linux controller
 deployment is independent of Linux desktop support.
 
 Use the [Windows design](WINDOWS_HDMI_CLIENT.md) for consent and recovery
@@ -28,16 +28,33 @@ changes, publication, merge or release.
 
 ## Delivery sequence
 
-All items below are open. Each milestone ends with a demonstrable result.
-Record the tested commit, configuration, evidence link, limitations and
-remaining decisions when marking an item complete.
+See the [desktop preview and test procedure](../../desktop/README.md).
+The following table separates software delivered in this branch from
+evidence still needed before closing a milestone. Keep incomplete
+qualification items open until the actual build and signal path are recorded.
+
+| Milestone | Implemented for evaluation | Remaining evidence |
+| --- | --- | --- |
+| D1 | [Core](../../desktop/Core/), Windows project reference, portable contract and lost-reply tests | Native sender shell parity and migration rehearsal |
+| D2 | Expiring capabilities, source-free control enrollment, catalog filtering and recovery holds | Physical connector continuity, isolation and verified rollback |
+| D3 | Avalonia control station, brand and tray states, secure local account, optional login, packaged Windows sender | Native focus, scaling, tray and keyring tests, consent parity and approved cutover |
+| D4 | Core Graphics diagnostics, Keychain adapter and standalone single-window Metal experiment | Apple Silicon and Intel tests, supported output disable and verified restore |
+| D5 | X11 and portal diagnostics, Secret Service, XRandR fixture adapter and PipeWire preview experiment | GNOME and KDE sessions, Wayland output control and fail-safe recovery |
+| D6 | [Dashboard loopbacks](../../tests/sim/test_sim_portable_ui.py) against three simulated switches and separate Windows senders | Physical mixed-platform trials and signal measurements |
+| D7 | Native package matrix, dependency inventory, archive extraction and checksum verification | Clean installs, upgrades, rollback, signing and distribution decisions |
+
+The shared shell is provisional. It reuses the control protocol and
+delegates sending to the existing Windows app. Its control identity cannot
+take over an existing sender, sign in to a sender automatically or unlock
+an unqualified connector. The native capture experiments are standalone
+bench programs. No non-Windows sender is enabled by this work.
 
 ### D1 Extract the shared core
 
 - [ ] **First change**. Capture the existing pairing, catalog, invitation,
   lease, readiness and Stop behavior in contract tests. Extract the HTTP
   client and portable records from [Account.cs](../../desktop/windows/Client/Account.cs)
-  into a proposed `desktop/Core` library targeting plain `net10.0`.
+  into the `desktop/Core` library targeting plain `net10.0`.
   Leave Windows account protection and connector handles in the adapter.
   Compare the existing Windows flow and the extracted core against the
   same controller responses, including expiry, denial and a lost reply.
@@ -72,7 +89,7 @@ or remains unverified.
   window titles, process lists, credentials or captured pixels. Invalidate
   the report on changes to displays, login session or permissions.
 - [ ] Separate a computer that controls a particular scene from a computer
-  that can never send. Today [pairing](../../src/hub/runtime/computers.py)
+  that can never send. Legacy [pairing](../../src/hub/runtime/computers.py)
   requires a wired source. Add an explicit control-only enrollment with
   scoped grants and no output reservation. Test that it cannot advertise
   readiness, be recruited as a sender or gain send rights on upgrade.
@@ -98,7 +115,7 @@ another computer.
 
 Depends on D1 and the D2 capability contract. Evaluate
 [Avalonia](https://docs.avaloniaui.net/docs/supported-platforms) with .NET 10
-as the preferred shared UI. Before committing to it, prove native picker
+as the preferred shared UI. Before replacing the sender shell, prove native picker
 integration, independent GPU presentation, keyboard navigation, scaling,
 accessibility, background lifecycle and packaging on each OS. Record the
 decision and any gaps. Keep video frames out of the shared UI render loop.

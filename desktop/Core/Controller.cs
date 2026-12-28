@@ -55,7 +55,9 @@ internal sealed class Controller(Hub hub, ControlPairing credential, Func<long> 
         {
             var reply = await hub.SendControl(credential, action);
             deadline = sent + reply.LeaseSeconds * 1000L;
-            review = SessionActions.ReviewDeadline(sent, deadline, reply.InvitationMs);
+            // Display the full invitation timer only while connected. Sender
+            // approval still uses the shorter of the lease and invitation.
+            review = sent + Math.Max(0, reply.InvitationMs ?? 0);
             Last = reply;
             if (!Connected) throw new InvalidOperationException("Expired controller reply.");
         }
