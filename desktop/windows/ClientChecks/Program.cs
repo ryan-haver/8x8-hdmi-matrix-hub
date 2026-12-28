@@ -8,6 +8,25 @@ static void Check(bool truth)
     if (!truth) throw new Exception("Client contract mismatch");
 }
 
+if (args is ["--render", var sample, var width])
+{
+    WindowChecks.Render(sample, int.Parse(width));
+    return;
+}
+
+WindowChecks.VerifyStatus();
+
+if (args is ["--sender-ui", var portNumber, var scenario])
+{
+    try { SenderExercise.Run(ushort.Parse(portNumber), scenario); }
+    catch (Exception e)
+    {
+        Console.Error.WriteLine(e.GetBaseException().Message);
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 // Only the simulator fixture may supply a one-time code on stdin. No tray,
 // display calls, local account or startup registration are involved.
 if (args is ["--simulator", var rawPort])

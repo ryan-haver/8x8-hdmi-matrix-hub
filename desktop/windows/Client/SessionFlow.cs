@@ -18,17 +18,22 @@ internal sealed partial class Tray
         }
         if (mirror.Items.Count > 0) mirror.SelectedIndex = 0;
         if (account != null) account.Output.Resolve(devices);
+        UpdateOutputHint();
     }
 
     private void Connect(Account a)
     {
+        received = stale = false;
+        transientStatus = false;
+        deadline = 0;
         account = a;
         hub = new Hub(a.Server);
         server.Text = a.Server;
         heading.Text = $"{a.Pair.Name}   ·   {a.Pair.Source.DeviceId} / {a.Pair.Source.PortId}";
         feed.Off(a.Output);
-        armed = !a.Paused && Interactive() && unlocked;
+        armed = !a.Paused && local.Interactive() && unlocked;
         State(armed ? "Paired · HDMI off" : "Invitations paused · HDMI off");
+        transientStatus = true;
     }
 
     private async Task Pair()
@@ -38,6 +43,8 @@ internal sealed partial class Tray
         ControlsState();
         try
         {
+            if (server.Text.Trim().Length == 0) throw new InvalidOperationException("Enter your controller URL.");
+            if (code.Text.Trim().Length == 0) throw new InvalidOperationException("Enter the one-time code from Computers.");
             var target = (output.SelectedItem as MonitorItem)?.Target ??
                 throw new InvalidOperationException("Choose your dedicated HDMI output.");
             var endpoint = server.Text.Trim();
@@ -45,17 +52,16 @@ internal sealed partial class Tray
             var credential = await client.Pair(code.Text.Trim());
             code.Clear();
             if (IsDisposed || exiting) return;
-            if (MessageBox.Show(this, $"Installation {credential.InstallationId}\nPair {credential.Name} with {credential.Source.DeviceId} / " +
+            if (!local.Confirm(this, $"Installation {credential.InstallationId}\nPair {credential.Name} with {credential.Source.DeviceId} / " +
                 $"{credential.Source.PortId}?\n\nWindows will disconnect {target.Name}, port {target.Connector.Instance}, " +
                 "now and at sign-in. Only proceed with a dedicated connector. Keep private feeds physically isolated.",
-                "Verify the connector", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                "Verify the connector"))
             {
                 State("Code consumed. Revoke the unused pairing on the hub.");
                 return;
             }
             var a = new Account(endpoint, credential, target.Connector, feed.Displays.CaptureTiming(target.Connector), new());
-            a.Save();
+            local.Save(a);
             Connect(a);
             RefreshDisplays();
         }
@@ -75,7 +81,7 @@ internal sealed partial class Tray
         feed.SourceMode, armed, unlocked, Environment.TickCount64, deadline) == true;
 
     private long nextIdleCheck;
-    private void Watch()
+    internal void Watch()
     {
         if (account == null || sick || feed.Uncertain) return;
         try
@@ -131,20 +137,21 @@ internal sealed partial class Tray
         {
             sick = false;
             account.Paused = true;
-            try { account.Save(); }
+            try { local.Save(account); }
             catch (Exception) { warning.Text = "Could not save pause. Revoke this PC on the hub before restarting."; }
         }
     }
 
     private async Task Consent(bool remember)
     {
-        if (busy || session == null || account == null || !Interactive() || !unlocked)
+        if (busy || session == null || account == null || !local.Interactive() || !unlocked)
         {
             State("Approval unavailable. Wait for a fresh invitation on the local desktop.");
             return;
         }
         var before = generation;
         var group = session;
+        commandError.Text = "";
         busy = true;
         ControlsState();
         try
@@ -175,9 +182,8 @@ internal sealed partial class Tray
                 $"{Describe(group, scene)}\n\n{details}\n{preview.Width} × {preview.Height} at {preview.Refresh} " +
                 $"({preview.Refresh.Numerator}/{preview.Refresh.Denominator} Hz)\n" +
                 $"{audio}\n\n" + (keep ? "Allow automatic starts for this exact request for 24 hours?" : "Share once?");
-            if (MessageBox.Show(this, question, "Approve HDMI sharing", MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes || IsDisposed) return;
-            if (generation != before || !armed || session != group || !unlocked || !Interactive() ||
+            if (!local.Confirm(this, question, "Approve HDMI sharing") || IsDisposed) return;
+            if (generation != before || !armed || session != group || !unlocked || !local.Interactive() ||
                 (source.Mode == "window" && feed.Window?.MatchesSelection != true))
                 throw new InvalidOperationException("Sharing conditions changed. Review a fresh invitation.");
             if (SessionActions.SecondsLeft(Environment.TickCount64, deadline) == 0)
@@ -189,9 +195,9 @@ internal sealed partial class Tray
                 DateTimeOffset.UtcNow.AddHours(24));
             Begin(group, preview, source);
             busy = false;
-            await Exchange(Acceptance(group, source));
+            await Exchange(Acceptance(group, source), "Approval");
         }
-        catch (Exception error) { State(error.Message); }
+        catch (Exception error) { commandError.Text = error.Message; }
         finally { busy = false; if (!IsDisposed) ControlsState(); }
     }
 
@@ -216,15 +222,18 @@ internal sealed partial class Tray
         action = "accept", group.SessionId, group.Scope, source.Mode, source.Audio
     };
 
-    private async Task Poll()
+    internal async Task Poll()
     {
         if (busy || hub == null || exiting) return;
         await Exchange(new { action = "poll" });
     }
 
-    private async Task Exchange(object request)
+    private bool transientStatus;
+
+    private async Task Exchange(object request, string? command = null)
     {
         if (busy || account == null || hub == null) return;
+        if (command != null) commandError.Text = "";
         var epoch = generation;
         busy = true;
         ControlsState();
@@ -238,6 +247,8 @@ internal sealed partial class Tray
                 if (generation != epoch || IsDisposed) return;
                 deadline = sent + reply.LeaseSeconds * 1000L;
                 if (deadline <= Environment.TickCount64) throw new InvalidOperationException("Expired reply.");
+                received = true;
+                stale = reply.Stale;
                 var next = HandleStatus(reply);
                 if (next == null) return;
                 request = next;
@@ -247,13 +258,23 @@ internal sealed partial class Tray
         {
             if (generation != epoch || IsDisposed) return;
             if (feed.Enabled || feed.Arming || approvedSession != null) StopLocal(error.Message);
+            received = true;
             session = null;
             deadline = 0;
             scenes.Items.Clear();
-            info.Text = "Unable to verify the session. Refreshing…";
-            State(feed.Uncertain ? "CHECK HDMI NOW" : error.Message);
+            ReportExchangeError(command, error.Message);
         }
         finally { busy = false; if (!IsDisposed) ControlsState(); }
+    }
+
+    private void ReportExchangeError(string? command, string message)
+    {
+        // A successful poll replaces the connection note. Only a new action dismisses
+        // a failed command. Never overwrite StopLocal's independent safety warning.
+        if (command != null) commandError.Text = $"{command} unconfirmed. {message}";
+        info.Text = command == null ? $"Unable to verify the session. Refreshing… {message}"
+                                    : "Checking the session with the controller…";
+        if (transientStatus) state.Text = "";
     }
 
     private static string Describe(Session g, Scene? scene) =>
@@ -282,6 +303,11 @@ internal sealed partial class Tray
         if (stopId != null && g?.SessionId != stopId) stopId = null;
         if (g == null)
         {
+            if (transientStatus && !feed.Uncertain && feed.CaptureWarning == null)
+            {
+                state.Text = "";
+                transientStatus = false;
+            }
             info.Text = reply.Stale ? "Grants changed. Ask the hub operator to review access." :
                 armed ? "Choose a scene. Other senders will receive an invitation." : "Invitations paused.";
             return null;
@@ -315,7 +341,7 @@ internal sealed partial class Tray
             if (expiredInvitation != g.SessionId && a.Approvals.TryGetValue(g.Scope, out var known) &&
                 known.Selection.Mode is "extend" or "mirror" &&
                 g.AllowsSavedSource(known.Selection, Selected) &&
-                known.Until > DateTimeOffset.UtcNow && Interactive())
+                known.Until > DateTimeOffset.UtcNow && local.Interactive())
             {
                 var plan = savedPreview.Try(g, known, () => feed.Preview(a.Output, known.Selection, a.Timing, known.Color));
                 if (plan != null && Environment.TickCount64 < deadline)
@@ -328,11 +354,12 @@ internal sealed partial class Tray
             if (!Visible) Reveal();
             if (failed != null) info.Text += $"\nSaved approval unavailable · {failed}";
             State("Invitation · choose a source or stop to decline");
+            transientStatus = true;
             return null;
         }
         if (approvedSession?.SessionId != g.SessionId) throw new InvalidOperationException("Local approval missing.");
         if (g.State == "invited") return null;
-        if (!Permitted() || !Interactive()) throw new InvalidOperationException("Session unavailable.");
+        if (!Permitted() || !local.Interactive()) throw new InvalidOperationException("Session unavailable.");
         if (g.State == "preparing" && member.Status == "accepted" && !readySent)
         {
             if (member.Mode != feed.SourceMode) throw new InvalidOperationException("Source mode changed.");
@@ -344,7 +371,7 @@ internal sealed partial class Tray
                 if (feed.Enabled) State("Preparing · HDMI on · waiting for routing");
             }
             if (!Permitted()) return null;
-            var ready = SessionActions.Ready(g, member.Mode, feed.Check, () => Interactive() && Permitted(),
+            var ready = SessionActions.Ready(g, member.Mode, feed.Check, () => local.Interactive() && Permitted(),
                 () => feed.WindowReady);
             if (ready == null) return null;
             readySent = true;
@@ -358,7 +385,7 @@ internal sealed partial class Tray
             if (pendingApproval is Approval approved)
             {
                 a.Approvals[approved.Scope] = approved with { Color = feed.Color };
-                a.Save();
+                local.Save(a);
                 pendingApproval = null;
             }
             State("LIVE · " + scene.Name + " · " + feed.Signal);

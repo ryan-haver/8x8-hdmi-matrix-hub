@@ -7,13 +7,28 @@ namespace MatrixHub.Client;
 
 internal static class Program
 {
+    internal static void ConfigureTheme()
+    {
+#pragma warning disable WFO5001 // Optional native dark chrome on supported Windows versions.
+        if (!SystemInformation.HighContrast) Application.SetColorMode(SystemColorMode.Dark);
+#pragma warning restore WFO5001
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
         using var mutex = new Mutex(true, @"Local\MatrixHub.HdmiSender", out var own);
-        if (!own) return;
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\MatrixHub.ShowSender");
+        bool background = args.Contains("--background");
+        if (!own)
+        {
+            if (!background) show.Set();
+            return;
+        }
         ApplicationConfiguration.Initialize();
-        Application.Run(new Tray(args.Contains("--background")));
+        ConfigureTheme();
+        using var tray = new Tray(background, show);
+        Application.Run(tray);
     }
 }
 
@@ -25,23 +40,24 @@ internal sealed record MonitorItem(DisplayTarget Target)
 
 internal sealed partial class Tray : Form
 {
-    private readonly Feed feed = new();
-    private readonly NotifyIcon icon = new() { Icon = SystemIcons.Application, Text = "Matrix Hub" };
+    private readonly Feed feed;
+    private readonly LocalServices local;
+    private readonly NotifyIcon icon = new() { Text = "Matrix Hub" };
     private readonly Timer clock = new() { Interval = 1000 };
     private readonly Timer watchdog = new() { Interval = 300 };
-    private readonly TextBox server = new() { PlaceholderText = "https://your-hub", Width = 300 };
-    private readonly TextBox code = new() { PlaceholderText = "Pairing code", Width = 225, UseSystemPasswordChar = true };
+    private readonly TextBox server = new() { PlaceholderText = "https://your-hub" };
+    private readonly TextBox code = new() { PlaceholderText = "One-time code", UseSystemPasswordChar = true };
     private readonly ComboBox output = Choice(), mirror = Choice(), scenes = Choice();
-    private readonly ComboBox mode = Choice(245);
+    private readonly ComboBox mode = Choice();
     private readonly CheckBox sound = new() { Text = "Allow HDMI system audio", AutoSize = true };
     private readonly CheckBox startup = new() { Text = "Open at Windows sign-in", AutoSize = true };
     private readonly Label heading = Note(), state = Note(), info = Note(), window = Note(), warning = Note();
     private readonly Label invitation = Note(), captureWarning = Note();
     private readonly SavedPreview savedPreview = new();
     private string? expiredInvitation;
-    private readonly Button pair = Button("Pair and disable output"), start = Button("Request scene"),
-        accept = Button("Accept once"), approve = Button("Allow for 24 hours"), pick = Button("Choose window…"),
-        stop = Button("Stop sharing"), forget = Button("Unpair"), scan = Button("Refresh displays"),
+    private readonly Button pair = Button("Pair and disable output", Emphasis.Primary), start = Button("Request scene", Emphasis.Primary),
+        accept = Button("Accept once", Emphasis.Primary), approve = Button("Allow for 24 hours"), pick = Button("Choose window…"),
+        stop = Button("Stop sharing", Emphasis.Stop), forget = Button("Unpair"), scan = Button("Refresh displays"),
         arm = Button("Enable invitations"), forgetGrants = Button("Clear approvals");
     private Account? account;
     private Hub? hub;
@@ -60,7 +76,7 @@ internal sealed partial class Tray : Form
     [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32.dll")] private static extern bool CloseDesktop(IntPtr desktop);
 
-    private static bool Interactive()
+    private static bool InteractiveDesktop()
     {
         if (SystemInformation.TerminalServerSession) return false;
         var input = OpenInputDesktop(0, false, 1);
@@ -69,79 +85,28 @@ internal sealed partial class Tray : Form
         return true;
     }
 
-    private static ComboBox Choice(int width = 475) => new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = width };
-    private static Button Button(string label) => new() { Text = label, AutoSize = true, Padding = new(5, 3, 5, 3) };
-    private static Label Note() => new() { AutoSize = true, MaximumSize = new(580, 0), Padding = new(0, 4, 0, 5) };
+    internal Tray() : this(new Feed(), LocalServices.Windows(InteractiveDesktop)) { }
 
-    private void Build()
+    internal Tray(Feed source, LocalServices services)
     {
-        Text = "Matrix Hub   /   HDMI sharing";
-        Font = new("Segoe UI", 10);
-        AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new(540, 530);
-        ClientSize = new(685, 775);
-        StartPosition = FormStartPosition.CenterScreen;
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown,
-            WrapContents = false, AutoScroll = true, Padding = new(20, 12, 20, 20) };
-        Controls.Add(panel);
-        void Row(params Control[] controls)
-        {
-            var row = new FlowLayoutPanel { AutoSize = true, MaximumSize = new(615, 0), Margin = new(0) };
-            row.Controls.AddRange(controls);
-            panel.Controls.Add(row);
-        }
-        void Title(string title) => Row(new Label { Text = title, AutoSize = true,
-            Font = new("Segoe UI Semibold", 11), Margin = new(2, 9, 2, 3) });
-        heading.Font = new("Segoe UI Semibold", 17);
-        heading.Text = "Pair this PC";
-        state.Text = "Output status unknown";
-        Row(heading);
-        Row(state);
-        Row(stop, arm, startup);
-        Row(warning);
-        captureWarning.ForeColor = Color.DarkRed;
-        Row(captureWarning);
-        Title("Controller and dedicated HDMI connector");
-        server.AccessibleName = "Controller URL";
-        code.AccessibleName = "One-time code";
-        Row(server, code);
-        output.AccessibleName = "Dedicated HDMI output";
-        Row(output, scan);
-        Row(pair, forget, forgetGrants);
-        Title("What to share");
-        mode.Items.AddRange(["Extended desktop", "Mirror a display", "One application window"]);
-        mode.SelectedIndex = 0;
-        mode.AccessibleName = "Source";
-        mirror.AccessibleName = "Display to mirror";
-        Row(mode, sound);
-        Row(mirror);
-        Row(pick, window);
-        Title("Authorized scenes");
-        scenes.AccessibleName = "Authorized scenes";
-        Row(scenes);
-        Row(start);
-        Row(info);
-        Row(invitation);
-        Row(accept, approve);
-        stop.BackColor = Color.FromArgb(152, 29, 42);
-        stop.ForeColor = Color.White;
-        warning.ForeColor = Color.DarkRed;
-        info.Text = "Pair using a code from Computers on the hub.";
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Show HDMI sharing", null, (_, _) => Reveal());
-        menu.Items.Add("Stop sharing", null, (_, _) => StopLocal("Stopped locally"));
-        menu.Items.Add("Stop and exit", null, (_, _) => ExitClient());
-        icon.ContextMenuStrip = menu;
-        icon.DoubleClick += (_, _) => Reveal();
-        icon.Visible = true;
+        feed = source;
+        local = services;
+        Build();
+        ControlsState();
     }
 
-    public Tray(bool background)
+    internal void BindCommands()
     {
-        Build();
+        Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Hide(); };
         mode.SelectedIndexChanged += (_, _) => ControlsState();
+        stop.Click += (_, _) => StopLocal("Stopped locally");
         pair.Click += async (_, _) => await Pair();
-        scan.Click += (_, _) => Try(RefreshDisplays);
+        scan.Click += (_, _) => Try(() =>
+        {
+            RefreshDisplays();
+            if (state.Text == "Choose your dedicated HDMI output.") state.Text = "";
+            ControlsState();
+        });
         pick.Click += (_, _) => Try(() =>
         {
             feed.Pick(this);
@@ -151,22 +116,25 @@ internal sealed partial class Tray : Form
         {
             StopLocal("Invitations paused");
             account!.Approvals.Clear();
-            account.Save();
+            local.Save(account);
             info.Text = "Cleared approvals";
         });
         arm.Click += (_, _) => Try(() =>
         {
-            if (account == null || !Interactive() || !unlocked || stopId != null) return;
+            if (account == null || !local.Interactive() || !unlocked || stopId != null) return;
             feed.Off(account.Output);
             account.Paused = false;
-            account.Save();
+            local.Save(account);
             armed = true;
+            commandError.Text = "";
             State("Ready · HDMI off");
+            transientStatus = true;
         });
         forget.Click += (_, _) => Try(() =>
         {
             if (!StopLocal("Unpairing")) return;
-            Account.Forget();
+            local.Forget();
+            commandError.Text = "";
             account = null;
             hub?.Dispose();
             hub = null;
@@ -174,18 +142,24 @@ internal sealed partial class Tray : Form
             scenes.Items.Clear();
             stopId = null;
             heading.Text = "Pair this PC";
-            info.Text = "Unpaired locally. Revoke this computer in the hub before pairing again.";
+            state.Text = "Unpaired locally. Revoke this computer in the hub before pairing again.";
             ControlsState();
         });
         start.Click += async (_, _) =>
         {
             if (scenes.SelectedItem is Scene scene && armed && SessionActions.CanChoose(busy, Environment.TickCount64, deadline))
                 await Exchange(new { action = "request", scene.SceneId, scene.Revision, scene.SetupRevision,
-                    RequestId = Guid.NewGuid().ToString("N") });
+                    RequestId = Guid.NewGuid().ToString("N") }, "Scene request");
             else State("Request unavailable. Wait for a fresh controller reply.");
         };
         accept.Click += async (_, _) => await Consent(false);
         approve.Click += async (_, _) => await Consent(true);
+    }
+
+    public Tray(bool background, EventWaitHandle show) : this()
+    {
+        BindCommands();
+        icon.Visible = true;
         using (var key = Registry.CurrentUser.OpenSubKey(AutoKey))
             startup.Checked = key?.GetValue("MatrixHub.HDMI") != null;
         startup.Click += (_, _) => Try(() =>
@@ -196,6 +170,12 @@ internal sealed partial class Tray : Form
         });
         Shown += (_, _) =>
         {
+            var area = Screen.FromControl(this).WorkingArea;
+            if (Height > area.Height)
+            {
+                Height = area.Height;
+                Top = area.Top;
+            }
             if (!RegisterHotKey(Handle, Hotkey, 0x4003, (uint)Keys.F12))
                 warning.Text = "Ctrl+Alt+F12 unavailable. Use Stop in the tray.";
             else stop.Text = "Stop sharing  ·  Ctrl+Alt+F12";
@@ -212,7 +192,12 @@ internal sealed partial class Tray : Form
             if (background && account != null && !feed.Uncertain) Hide();
         };
         clock.Tick += async (_, _) => await Poll();
-        watchdog.Tick += (_, _) => { Watch(); UpdateInvitation(); };
+        watchdog.Tick += (_, _) =>
+        {
+            Watch();
+            UpdateInvitation();
+            if (show.WaitOne(0) && !exiting && unlocked) Reveal();
+        };
         FormClosing += (_, e) =>
         {
             if (!exiting && e.CloseReason == CloseReason.UserClosing)
@@ -225,10 +210,7 @@ internal sealed partial class Tray : Form
             UnregisterHotKey(Handle, Hotkey);
             SystemEvents.SessionSwitch -= SessionChanged;
             SystemEvents.PowerModeChanged -= PowerChanged;
-            icon.Dispose();
-            clock.Dispose();
-            watchdog.Dispose();
-            hub?.Dispose();
+            icon.Visible = false;
         };
     }
 
@@ -249,7 +231,9 @@ internal sealed partial class Tray : Form
         base.WndProc(ref m);
     }
 
-    private void Reveal() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+    protected override bool ShowWithoutActivation => !ShowInTaskbar;
+
+    private void Reveal() { Show(); WindowState = FormWindowState.Normal; if (ShowInTaskbar) Activate(); }
     private async void ExitClient()
     {
         if (exiting) return;
@@ -286,10 +270,7 @@ internal sealed partial class Tray : Form
         if (feed.Uncertain && !message.StartsWith("CHECK HDMI NOW", StringComparison.Ordinal))
             message = "CHECK HDMI NOW · " + message;
         state.Text = message;
-        var tip = feed.Uncertain ? message : feed.CaptureWarning ?? message;
-        icon.Text = tip[..Math.Min(60, tip.Length)];
-        icon.Icon = feed.Uncertain || feed.CaptureWarning != null ? SystemIcons.Warning :
-            feed.Enabled ? SystemIcons.Error : SystemIcons.Application;
+        transientStatus = false;
         ControlsState();
     }
 
@@ -305,27 +286,25 @@ internal sealed partial class Tray : Form
         captureWarning.Text = feed.CaptureWarning ?? "";
         bool choice = paired && !active && !feed.Uncertain && feed.CaptureWarning == null;
         pair.Enabled = !paired && !busy;
-        server.Enabled = code.Enabled = output.Enabled = !paired;
-        scan.Enabled = !active;
+        pair.Text = busy && !paired ? "Pairing…" : "Pair and disable output";
+        server.Enabled = code.Enabled = output.Enabled = !paired && !busy;
+        scan.Enabled = !active && (paired || !busy);
         forget.Enabled = paired && !busy && session == null;
         forgetGrants.Enabled = paired;
         arm.Enabled = paired && !armed && !busy && stopId == null && feed.CaptureWarning == null;
         stop.Enabled = paired;
         mode.Enabled = choice;
-        pick.Visible = window.Visible = mode.SelectedIndex == 2;
         pick.Enabled = choice;
         sound.Enabled = choice && mode.SelectedIndex != 2;
         if (mode.SelectedIndex == 2) sound.Checked = false;
-        mirror.Visible = mode.SelectedIndex == 1;
         mirror.Enabled = choice;
         UpdateInvitation();
-        approve.Visible = mode.SelectedIndex != 2;
     }
 
     private void UpdateInvitation()
     {
         var now = Environment.TickCount64;
-        bool available = account != null && armed && !exiting && !feed.Enabled && !feed.Arming &&
+        bool available = account != null && armed && !exiting && !stale && !feed.Enabled && !feed.Arming &&
             !feed.Uncertain && feed.CaptureWarning == null && approvedSession == null;
         bool invited = available && session?.State == "invited" &&
             session.Participants.Any(p => p.ClientId == account!.Pair.ClientId && p.Status == "invited");
@@ -336,5 +315,6 @@ internal sealed partial class Tray : Form
         invitation.Text = !invited ? "" :
             (expiredInvitation == session?.SessionId ? "Previous consent expired. Review again. " : "") +
             (left == 0 ? "Review expired. Refreshing…" : $"Review within {left} s before refresh.");
+        Present(invited, now);
     }
 }

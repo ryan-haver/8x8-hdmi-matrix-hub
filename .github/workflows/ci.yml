@@ -62,11 +62,11 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements-dev.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -m pytest -p no:tests.route_inventory -q --tb=short --junitxml=client.xml tests/sim/test_sim_computers.py::test_windows_client_contract_with_running_hub
+          python -m pytest -p no:tests.route_inventory -q --tb=short --junitxml=client.xml tests/sim/test_sim_computers.py::test_windows_client_contract_with_running_hub tests/sim/test_sim_windows_sender_ui.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           [xml]$report = Get-Content -Raw -LiteralPath client.xml
           $suite = $report.testsuites.testsuite
-          if ($suite.tests -ne '1' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
+          if ($suite.tests -ne '9' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
 
   lint:
     name: Lint (ruff)

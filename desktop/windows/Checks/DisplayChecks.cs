@@ -258,7 +258,7 @@ internal static class DisplayChecks
         }
     }
 
-    private sealed class Driver : IDisplayConfig
+    internal sealed class Driver : IDisplayConfig
     {
         private static PathInfo Path(Endpoint source, Endpoint target, uint technology, uint flags) =>
             new(new(source, 0, 0), new(target, 0, technology, 1, 1, Timing.Vertical, 1, 1, 0), flags);

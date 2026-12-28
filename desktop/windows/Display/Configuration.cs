@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Checks")]
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("ClientChecks")]
 
 namespace MatrixHub.Display;
 

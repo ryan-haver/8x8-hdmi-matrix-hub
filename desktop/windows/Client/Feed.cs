@@ -6,8 +6,20 @@ namespace MatrixHub.Client;
 /// The UI thread owns the selected window and the one-shot display preview.
 internal sealed class Feed
 {
-    public readonly WindowsDisplays Displays = new();
-    public WindowPresenter? Window { get; private set; }
+    public readonly WindowsDisplays Displays;
+    private readonly Action requireSilent;
+    private readonly Func<IWin32Window, IWindowSource?> pick;
+
+    public Feed() : this(new WindowsDisplays(), AudioGuard.RequireSilentHdmi, WindowPresenter.Pick) { }
+
+    internal Feed(WindowsDisplays displays, Action checkAudio, Func<IWin32Window, IWindowSource?> choose)
+    {
+        Displays = displays;
+        requireSilent = checkAudio;
+        pick = choose;
+    }
+
+    public IWindowSource? Window { get; private set; }
     public string? WindowKey { get; private set; }
     public DisplayColor? Color => active?.Color;
     public string? SourceMode => selection?.Mode;
@@ -28,7 +40,7 @@ internal sealed class Feed
     public void Pick(IWin32Window owner)
     {
         if (Enabled || Arming || Uncertain) throw new InvalidOperationException("Stop the current feed first.");
-        var selected = WindowPresenter.Pick(owner);
+        var selected = pick(owner);
         if (selected == null) return;
         DiscardWindow();
         Window = selected;
@@ -55,7 +67,7 @@ internal sealed class Feed
         if (Enabled || Uncertain || Arming) throw new InvalidOperationException("Verify the output is off first.");
         if (source.Mode == "window" && (Window?.MatchesSelection != true || source.WindowKey != WindowKey || source.Audio))
             throw new InvalidOperationException("Select an application window locally. Window mode requires silent HDMI.");
-        if (!source.Audio) AudioGuard.RequireSilentHdmi();
+        if (!source.Audio) requireSilent();
         var action = source.Mode switch
         {
             "mirror" => DisplayAction.Mirror,
@@ -104,7 +116,7 @@ internal sealed class Feed
     public void Check()
     {
         if (active == null || selection == null || applied == null) throw new InvalidOperationException("Not sharing.");
-        if (!selection.Audio) AudioGuard.RequireSilentHdmi();
+        if (!selection.Audio) requireSilent();
         Displays.VerifyActive(applied, active);
     }
 

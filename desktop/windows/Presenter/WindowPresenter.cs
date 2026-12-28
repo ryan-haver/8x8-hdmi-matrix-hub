@@ -3,9 +3,18 @@ using System.Runtime.InteropServices;
 
 namespace MatrixHub.Presenter;
 
+public interface IWindowSource : IDisposable
+{
+    string LocalName { get; }
+    bool MatchesSelection { get; }
+    bool IsReady { get; }
+    void Start(Rectangle targetBounds, Func<bool> guardValid, Action ready, Action<string> failed);
+    bool Stop();
+}
+
 /// Single-use local selection. Call every public method on the same STA WinForms
 /// thread. Keep the external guard active until the connector is safely detached.
-public sealed class WindowPresenter : IDisposable
+public sealed class WindowPresenter : IWindowSource
 {
     private readonly WindowChoice choice;
     private readonly Capture capture;

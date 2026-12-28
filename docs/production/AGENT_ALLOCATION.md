@@ -1,5 +1,29 @@
 # Agent allocation and execution ledger
 
+## Windows sender matrix emulation — 2026-12-28
+
+The owner requested end-to-end emulation. The lead adds isolated display,
+audio, window, approval and account substitutes in the Windows checks and
+drives the actual sender controls through the loopback controller. Verify
+three simulated matrices including a simultaneous two-sender scene, Stop
+and fault behavior. Require these tests on Windows in CI. The production
+entry point always uses the Windows services. No live pairing, desktop
+manipulation or hardware qualification. The prior visual revision was
+approved by `review_tray` after correcting command feedback on reconnect.
+The decline test exposed an unbound main Stop button. Connect it to the
+same local shutdown as the tray and check both declining and live detach.
+Use a fresh read-only reviewer on the staged emulation revision.
+
+## Windows sender visual refresh — 2026-12-28
+
+The owner requested a controller-style Windows interface, a branded icon
+and tray monitoring. Starting at `85d4d240`, the lead owns the Windows
+sender, its checks and user guidance. Use the controller's cyan palette,
+prioritize pairing and live status, and keep consent and display operations
+on their existing paths. Check state transitions and render the window
+offline at multiple sizes. Use an independent read-only staged review
+before committing. No web baselines, installation or hardware operations.
+
 ## Remediation integration checks — 2026-12-27
 
 Native independent reviewer `review_senders` approved tree `02071a21`

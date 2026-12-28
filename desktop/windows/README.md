@@ -20,6 +20,64 @@ before running the newer installer. Only enable sign-in launch after pairing
 and proving Stop works. Boot firmware and the pre-login screen are outside
 the client's control.
 
+## Exercise the sender with emulated matrices
+
+Build the Windows checks, then from the repository root run the following
+with the project's Python environment. The tests start and stop their own
+controller and three simulated BK-808s on loopback. They use generated
+pairing codes and require no changes to an existing controller or account.
+
+```powershell
+$env:CHECK_WINDOWS_CLIENT = '1'
+try {
+    .\.venv\Scripts\python.exe -B -m pytest -q tests/sim/test_sim_computers.py tests/sim/test_sim_windows_sender_ui.py
+    if ($LASTEXITCODE) { throw 'Sender simulation failed' }
+} finally {
+    Remove-Item Env:CHECK_WINDOWS_CLIENT -ErrorAction SilentlyContinue
+}
+```
+
+The Windows CI job requires one protocol and eight sender UI cases with
+zero skips. The UI cases run the actual form, controls, sharing logic,
+display planner, REST handlers and route executor. They use in-memory
+display configuration, synthetic audio and window readiness, scripted
+confirmation answers and a temporary in-memory account. Only the checks
+executable implements those substitutes. It does not register a tray icon
+or hotkey, modify startup settings or capture a real desktop.
+
+Check the session before accepting, the complete simulated routing tables
+after sharing, and the pause and release behavior after Stop. Missing frames,
+declines and an unacknowledged disconnect must never count as success.
+Leave physical HDMI quality, capture latency, audio isolation, real consent
+dialogs, notifications and keyboard registration for the bench checklist.
+
+## Monitor the sender
+
+Click the Matrix Hub icon in the Windows notification area to reopen the
+window. Right-click for controller and HDMI status, **Stop sharing** and
+**Stop and exit**. Minimize, close and **Hide to tray** keep monitoring
+running. None of those three actions stops a share.
+
+The status strip separates controller contact, the local HDMI output and
+the sharing session. **Unmanaged** means this app has no paired output.
+**Off** refers to the paired Windows output. It does not prove that every
+physical path is silent. The tray tooltip omits device names, scene names
+and window titles.
+
+| Tray mark | Meaning |
+| --- | --- |
+| Plain monitor | Pair this PC first |
+| Green check | Ready for requests |
+| Amber pause or dash | Invitations paused or controller unreachable |
+| Amber exclamation | Review an invitation in the window |
+| Ring | A transition is in progress. Check the HDMI indicator before disconnecting |
+| Green play | Locally verified sharing with a live controller session |
+| Red exclamation | Open the window and review the warning immediately |
+
+After pairing, **Connection** opens connector details, refresh, approval
+management and unpairing while idle. A share request brings the sharing
+controls back into view. Use **Stop sharing** to decline.
+
 ## Commission a computer
 
 1. Back up the entire installation using the [upgrade procedure](../../docs/planning/MULTI_MATRIX_UPGRADE.md).

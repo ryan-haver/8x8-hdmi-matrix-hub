@@ -4,9 +4,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>MatrixHub</AssemblyName>
+    <ApplicationIcon>MatrixHub.ico</ApplicationIcon>
     <RootNamespace>MatrixHub.Client</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="MatrixHub.ico" />
     <ProjectReference Include="../Display/Display.csproj" />
     <ProjectReference Include="../Presenter/Presenter.csproj" />
     <InternalsVisibleTo Include="ClientChecks" />
