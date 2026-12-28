@@ -42,6 +42,8 @@ async def test_http_only_is_degraded(matrix):
 
 async def test_telnet_up_is_connected_and_drop_is_degraded(matrix_with_telnet, simulator, monkeypatch):
     m = matrix_with_telnet
+    changes = []
+    m.events.on(Events.STATE_CHANGED, changes.append)
     assert await m.connect()
     assert m.connection_state is ConnectionState.CONNECTED
     monkeypatch.setattr(m._telnet, "_schedule_reconnect", lambda: None)
@@ -51,6 +53,7 @@ async def test_telnet_up_is_connected_and_drop_is_degraded(matrix_with_telnet, s
     await m.get_all_cable_status(force_refresh=True)
     assert m.connection_state is ConnectionState.DEGRADED
     assert m.connected  # HTTP still works
+    assert [change["link_state"] for change in changes if "link_state" in change] == ["connected", "degraded"]
 
 
 @pytest.mark.parametrize(

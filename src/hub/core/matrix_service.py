@@ -310,14 +310,15 @@ class MatrixService:
             {"connected": connected, "host": self.host, "port": self.port, "error": self._last_error},
         )
 
-    def _sync_connection(self) -> None:
-        """Take the client's view of the link (it notices drops on any request)."""
+    def _sync_connection(self) -> bool:
+        """Return transport availability, announcing readiness only after initial video status."""
         try:
             connected = bool(self._client.connected)
         except Exception:
             _LOG.exception("Reading the matrix client's connection state failed")
-            return
-        self._set_connected(connected)
+            return False
+        self._set_connected(connected and "video" in self._raw)
+        return connected
 
     async def _safe(self, what: str, call: Awaitable[_T]) -> _T | None:
         generation = self._client_generation
@@ -342,10 +343,11 @@ class MatrixService:
             self._set_connected(False, "no matrix host configured")
             return False
         ok = bool(await self._safe("connect", self._client.connect()))
-        self._set_connected(ok, None if ok else (self._last_error or "connect failed"))
-        if ok:
-            await self.refresh_snapshot()
-        return ok
+        if not ok:
+            self._set_connected(False, self._last_error or "connect failed")
+            return False
+        await self.refresh_snapshot()
+        return self.connected
 
     async def disconnect(self) -> None:
         await self._safe("disconnect", self._client.disconnect())
@@ -403,11 +405,19 @@ class MatrixService:
                         or generation != self._write_generation):
                     self._sync_connection()
                     return False
+            # Announce the link and project power, routing and names in one
+            # event-loop turn, before waiting on any optional telemetry.
             if generation == self._write_generation:  # no write landed meanwhile
-                self._apply_video_status(video)
                 self._raw["video"] = deepcopy(video)
+                self._sync_connection()
+                self._apply_video_status(video)
+                # Routing, power and names emit synchronously. Expose the first
+                # REST snapshot only after all three have been projected.
                 self._raw["status"] = {"routing": deepcopy(video.get("allsource", [])),
                                        "power": "on" if video.get("power") == 1 else "off"}
+                if "status" not in previous_raw:
+                    self._bus.publish("snapshot", {})
+                    previous_raw = deepcopy(self._raw)
 
             input_status = await self._safe("input status read", client.get_input_status(force_refresh=True))
             if client_generation != self._client_generation:

@@ -227,10 +227,19 @@ class HubRuntime:
         if events is None:
             return
 
-        def changed(*_):
-            self.request_refresh()
-
         generation = self.service._client_generation
+
+        def changed(change=None, *_):
+            if generation != self.service._client_generation or self._stopping:
+                return
+            # Telnet may recover after HTTP without any change in the raw port
+            # values. Wake snapshot consumers even when there is nothing to diff.
+            if isinstance(change, dict) and "link_state" in change:
+                if not self.service.connected:
+                    # HTTP startup already owns the first read, including cables.
+                    return
+                self.bus.publish("snapshot", {})
+            self.request_refresh()
 
         def link_changed(*_):
             # Keep both edges even if the next refresh runs after a fast reconnect.
@@ -298,11 +307,11 @@ class HubRuntime:
 
     async def refresh(self, *, force_refresh=False):
         async with self.operation():
-            self.service._sync_connection()
+            transport_up = self.service._sync_connection()
             if force_refresh:
                 self.service.invalidate_preset_cache()
                 self.service.invalidate_cec_cache()
-            return self.service.connected and await self.service.refresh_snapshot(require_routing=force_refresh)
+            return transport_up and await self.service.refresh_snapshot(require_routing=force_refresh)
 
     async def _refresh_loop(self):
         while True:

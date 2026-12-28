@@ -207,6 +207,7 @@ class Events(IntEnum):
     CONFIG_CHANGED = 5
     #: The device state may have changed: a write was accepted (``{"write": comhead}``) or the
     #: matrix pushed an event over Telnet (``{"push": {"inputs": {port: bool}, "outputs": {...}}}``).
+    #: A Telnet-only transition reports {"link_state": "connected" | "degraded"}.
     #: The hub's event stream reads the matrix when it sees one (rest_api/events.py).
     STATE_CHANGED = 6
 
@@ -513,7 +514,10 @@ class OreiMatrix:
     def _set_state(self, new_state: ConnectionState) -> None:
         if new_state is not self._state:
             _LOG.info("Matrix connection state: %s -> %s", self._state.value, new_state.value)
+            transport_changed = self._state in _LINK_UP and new_state in _LINK_UP
             self._state = new_state
+            if transport_changed:
+                self.events.emit(Events.STATE_CHANGED, {"link_state": new_state.value})
 
     def _link_up_state(self) -> ConnectionState:
         return ConnectionState.CONNECTED if self.telnet_connected else ConnectionState.DEGRADED

@@ -19,7 +19,7 @@ from pyee.asyncio import AsyncIOEventEmitter
 import run
 from hub.runtime.composition import build_runtime
 from hub.runtime.config import MatrixAddress, resolve_matrix_address
-from orei_matrix import Events
+from orei_matrix import ConnectionState, Events
 
 
 class MatrixDouble:
@@ -196,12 +196,139 @@ async def test_runtime_publishes_transient_link_changes_before_refresh(runtime_b
     unsubscribe = runtime.bus.subscribe(events.append)
     try:
         runtime._listen()
-        for online in (True, False, True):
+        matrix.connected = True
+        matrix.events.emit(Events.CONNECTED)
+        assert not runtime.service.connected
+        assert runtime._wake.is_set()
+        runtime._wake.clear()
+        matrix.events.emit(Events.STATE_CHANGED, {"link_state": "connected"})
+        assert not runtime._wake.is_set()
+        assert await runtime.connect()
+        assert "video" in matrix.calls
+        for online in (False, True):
             matrix.connected = online
             matrix.events.emit(Events.CONNECTED if online else Events.DISCONNECTED)
         assert [e.data["connected"] for e in events if e.topic == "hub_connection"] == [True, False, True]
     finally:
         unsubscribe()
+        await runtime.stop()
+
+
+async def test_first_websocket_status_contains_complete_video_before_optional_reads(runtime_builder):
+    runtime, factory = runtime_builder()
+    matrix = factory.instances[0]
+    matrix.read_gate = asyncio.Event()
+    optional = asyncio.Event()
+    release = asyncio.Event()
+    original = matrix.get_input_status
+
+    async def delayed_input(**kwargs):
+        optional.set()
+        await release.wait()
+        return await original(**kwargs)
+
+    matrix.get_input_status = delayed_input
+    await runtime.start()
+    try:
+        await asyncio.wait_for(matrix.read_entered.wait(), 2)
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(f"http://127.0.0.1:{runtime.settings.api_port}/ws") as ws:
+                assert (await ws.receive_json(timeout=2))["event"] == "connected"
+                matrix.read_gate.set()
+                await asyncio.wait_for(optional.wait(), 2)
+                assert (await ws.receive_json(timeout=2))["event"] == "matrix_connection"
+                first = await ws.receive_json(timeout=2)
+                assert first["event"] == "status"
+                assert first["data"]["power"] == "on"
+                assert first["data"]["preset_names"]["3"] == "Movie"
+    finally:
+        matrix.read_gate.set()
+        release.set()
+        await runtime.stop()
+
+
+async def test_telnet_transitions_reach_websocket_with_identical_status(runtime_builder):
+    runtime, factory = runtime_builder()
+    matrix = factory.instances[0]
+    matrix.connection_state = ConnectionState.CONNECTED
+    await runtime.start()
+    try:
+        await runtime._connect_task
+        async with aiohttp.ClientSession() as session:
+            async with session.ws_connect(f"http://127.0.0.1:{runtime.settings.api_port}/ws") as ws:
+                assert (await ws.receive_json(timeout=2))["event"] == "connected"
+                assert (await ws.receive_json(timeout=2))["event"] == "status"
+                for state in (ConnectionState.DEGRADED, ConnectionState.CONNECTED):
+                    matrix.connection_state = state
+                    matrix.events.emit(Events.STATE_CHANGED, {"link_state": state.value})
+                    event = await ws.receive_json(timeout=2)
+                    assert event["event"] == "matrix_connection"
+                    assert event["data"]["connected"] and event["data"]["state"] == state.value
+    finally:
+        await runtime.stop()
+
+
+async def test_first_video_failure_retries_without_publishing_defaults(runtime_builder):
+    runtime, factory = runtime_builder()
+    matrix = factory.instances[0]
+    original = matrix.get_video_status
+
+    async def unavailable():
+        return None
+
+    try:
+        matrix.get_video_status = unavailable
+        assert not await runtime.connect()
+        assert matrix.connected and not runtime.service.connected
+        matrix.get_video_status = original
+        assert await runtime.refresh()
+        assert runtime.snapshot().connected and runtime.snapshot().power
+    finally:
+        await runtime.stop()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+async def test_local_readiness_waits_only_for_video(runtime_builder, automatic):
+    runtime, factory = runtime_builder()
+    matrix = factory.instances[0]
+    matrix.read_gate = asyncio.Event()
+    optional = asyncio.Event()
+    release = asyncio.Event()
+    original = matrix.get_input_status
+
+    async def delayed_input(**kwargs):
+        optional.set()
+        await release.wait()
+        return await original(**kwargs)
+
+    matrix.get_input_status = delayed_input
+    runtime._listen()
+    seen = []
+    unsubscribe = runtime.local.subscribe(seen.append)
+    if automatic:
+        matrix.connected = True
+        matrix.events.emit(Events.CONNECTED)
+    connection = asyncio.create_task(runtime.refresh() if automatic else runtime.connect())
+    try:
+        await asyncio.wait_for(matrix.read_entered.wait(), 2)
+        assert not (await runtime.local.snapshot()).connected
+        assert not any(e.kind == "hub_connection" and e.data["connected"] for e in seen)
+        matrix.read_gate.set()
+        await asyncio.wait_for(optional.wait(), 2)
+        state = await asyncio.wait_for(runtime.local.snapshot(), 2)
+        assert state.connected and state.power
+        assert state.preset_names[3] == "Movie"
+        assert any(e.kind == "power" and e.data["on"] for e in seen)
+        assert any(e.kind == "presets" and e.data["preset_names"].get(3) == "Movie" for e in seen)
+        matrix.connected = False
+        matrix.events.emit(Events.DISCONNECTED)
+        await asyncio.sleep(0)
+        assert [e.data["connected"] for e in seen if e.kind == "hub_connection"][-2:] == [True, False]
+    finally:
+        unsubscribe()
+        matrix.read_gate.set()
+        release.set()
+        await connection
         await runtime.stop()
 
 
