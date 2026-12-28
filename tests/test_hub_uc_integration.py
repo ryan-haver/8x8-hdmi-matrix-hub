@@ -470,6 +470,48 @@ async def test_dispatcher_select_source_and_select_option() -> None:
     hub.switch.assert_not_awaited()
 
 
+@pytest.mark.parametrize(("first", "second"), [("PS5", "PS5"), (" TV  Box ", "TV Box"), ("Input 2", " Input 2 ")])
+@pytest.mark.parametrize(("entity", "command", "field", "options", "current"), [
+    ("media_player.output_1", "select_source", "source", "source_list", "source"),
+    ("select.output_1_source", "select_option", "option", "options", "current_option"),
+])
+async def test_source_labels_and_commands_survive_duplicate_names(
+    first: str, second: str, entity: str, command: str, field: str, options: str, current: str
+) -> None:
+    hub = _make_mock_hub()
+    proj = EntityStateProjector()
+    snap = _sample_snapshot()
+    snap["input_names"] = {1: first, 2: second, 3: f"[2] {second.strip()}"}
+    proj.project_snapshot(snap, force=True)
+    disp = UCCommandDispatcher(hub, proj)
+    labels = proj.projected_attributes(entity)[options]
+    assert len(set(labels)) == 8
+    assert proj.projected_attributes(entity)[current] == labels[0]
+    for build in (build_entities, build_compatible_entities):
+        media = next(e for e in build(snap) if e["entity_id"] == "media_player.output_1")
+        assert media["attributes"]["source_list"] == labels
+
+    for raw in (first, second):
+        assert await disp.dispatch(entity, command, {field: raw}) == 400
+    hub.switch.assert_not_awaited()
+    assert await disp.dispatch(entity, command, {field: labels[1]}) == 200
+    hub.switch.assert_awaited_once_with(2, 1)
+    assert proj.projected_attributes(entity)[current] == labels[1]
+
+    hub.switch.reset_mock()
+    proj.apply_event("names", {"inputs": {2: "PC"}})
+    assert proj.projected_attributes(entity)[current] == "PC"
+    assert await disp.dispatch(entity, command, {field: labels[1]}) == 400
+    assert await disp.dispatch(entity, command, {field: "Input 1"}) == 400
+    proj.apply_event("names", {"inputs": {1: " PC "}})
+    assert await disp.dispatch(entity, command, {field: "PC"}) == 400
+    hub.switch.assert_not_awaited()
+    updated = proj.projected_attributes(entity)[options]
+    assert updated[0] != updated[1] == proj.projected_attributes(entity)[current]
+    assert await disp.dispatch(entity, command, {field: updated[0]}) == 200
+    hub.switch.assert_awaited_once_with(1, 1)
+
+
 async def test_dispatcher_select_source_after_live_rename() -> None:
     hub = _make_mock_hub()
     proj = EntityStateProjector()

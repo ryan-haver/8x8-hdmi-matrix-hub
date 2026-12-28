@@ -42,7 +42,7 @@ from typing import Any
 from hub.core.errors import safe_action_error
 from hub.core.matrix_service import MatrixService
 from password import attempt_pin, check_pin_lockout, verify_passcode_async
-from profile_execution import apply_profile_state
+from profile_execution import apply_profile_state, profile_output_error
 from system_shortcuts import execute_shortcut
 
 _LOG = logging.getLogger(__name__)
@@ -556,6 +556,10 @@ class ActionRunner:
         steps: list[StepResult] = []
         errors: list[str] = []
         power_on_macro: dict[str, Any] | None = None
+
+        error = profile_output_error(profile)
+        if error:
+            return _bad_request("profile", action_id, error)
 
         if profile.power_on_macro:
             step, power_on_macro, macro_errors = await self._run_power_on_macro(profile.power_on_macro)

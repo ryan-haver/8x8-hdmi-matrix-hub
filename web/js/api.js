@@ -505,38 +505,6 @@ class MatrixAPI {
         return this.post('/api/power/off');
     }
 
-    /**
-     * Ensure the matrix is awake. Call this at app startup.
-     * Returns true if matrix is responsive, false otherwise.
-     */
-    async ensureAwake() {
-        try {
-            // First try to get status - if it works, matrix is awake
-            const status = await this.getStatus();
-            if (status?.success) {
-                console.log('[Matrix] Already awake');
-                return true;
-            }
-        } catch (e) {
-            console.log('[Matrix] Status check failed, attempting power on...');
-        }
-
-        // Try to power on
-        try {
-            const result = await this.powerOn();
-            if (result?.success) {
-                console.log('[Matrix] Wake command sent successfully');
-                // Wait a moment for the matrix to fully wake
-                await new Promise(resolve => setTimeout(resolve, 1000));
-                return true;
-            }
-        } catch (e) {
-            console.error('[Matrix] Power on failed:', e);
-        }
-
-        return false;
-    }
-
     async powerCycle() {
         // This endpoint is not currently registered on the backend.
         // Use reboot() or powerOff()/powerOn() instead.

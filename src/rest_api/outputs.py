@@ -18,6 +18,7 @@ from device_codes import (
     hdr_from_device,
     scaler_from_device,
 )
+from orei_matrix import OreiMatrix
 
 from .utils import _json_response, get_input_names, get_matrix_device, safe_error_message
 from .validation import BadRequestError, optional_bool, parse_json_object, validate_int, validate_port
@@ -256,13 +257,6 @@ async def handle_edid_status(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix not connected", status=503)
 
     try:
-        # Import OreiMatrix for static method access
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         status = await matrix_device.get_edid_status()
         if status:
             inputs = []
@@ -287,12 +281,6 @@ async def handle_edid_status(request: web.Request) -> web.Response:
 async def handle_edid_modes(request: web.Request) -> web.Response:
     """Get available EDID modes."""
     try:
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         modes = OreiMatrix.get_edid_modes()
         return _json_response(True, {"modes": modes})
     except Exception as e:
@@ -310,12 +298,6 @@ async def handle_set_input_edid(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix not connected", status=503)
 
     try:
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         input_num = int(request.match_info.get("input", 0))
         if input_num < 1 or input_num > 8:
             return _json_response(False, error="Invalid input number (1-8)", status=400)

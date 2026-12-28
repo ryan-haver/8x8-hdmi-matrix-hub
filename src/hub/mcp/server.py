@@ -48,13 +48,19 @@ The setup, logins, blocked outputs, buttons and schedules can only be changed by
 class App:
     hub: Hub
     has_key: bool
-    #: What was asked for, by key, so that a run whose answer nobody received can still be found.
-    asked: dict[str, m.AskedRun] = field(default_factory=dict)
+    #: The same key may identify a direct scene request and one press per trigger.
+    asked: dict[tuple[str | None, str | None, str], m.AskedRun] = field(default_factory=dict)
 
     def remember(self, key: str, *, scene_id: str | None = None, trigger_id: str | None = None) -> m.AskedRun:
-        known = self.asked.pop(key, None)
-        self.asked[key] = asked = m.AskedRun(scene_id=scene_id, trigger_id=trigger_id, key=key,
-                                             run_id=known.run_id if known else None, asked_at=datetime.now(UTC).isoformat())
+        identity = (scene_id, trigger_id, key)
+        asked = self.asked.pop(identity, None)
+        now = datetime.now(UTC).isoformat()
+        if asked is None:
+            asked = m.AskedRun(scene_id=scene_id, trigger_id=trigger_id, key=key, run_id=None, asked_at=now)
+        else:
+            # A delayed reply to a concurrent retry must still update this entry.
+            asked.asked_at = now
+        self.asked[identity] = asked
         while len(self.asked) > MAX_ASKED:
             del self.asked[next(iter(self.asked))]
         # Also in the log of the client, because this process may be ended before the hub answers.
@@ -397,15 +403,18 @@ async def press_button(
                                                 {"event_id": event_id, "preview_digest": preview_digest}))
     except AnswerLostError:
         # Also after a long run: the hub goes on without us, and its history says whether the press arrived.
+        recovered = None
         with contextlib.suppress(HubError):
-            if found := await _event(app.hub, trigger_id, event_id):
-                return _read(m.Occurrence, found)
-        raise AnswerLostError(
-            "answer_lost", "The answer of the hub got lost. It is unknown whether the button was pressed.",
-            "Look at get_trigger_history for this event_id. To repeat the press, send the same event_id: it never runs twice.",
-            event_id=event_id,
-        ) from None
-    asked.run_id = occurrence["run"]["run_id"] if occurrence["run"] else None
+            recovered = await _event(app.hub, trigger_id, event_id)
+        if recovered is None:
+            raise AnswerLostError(
+                "answer_lost", "The answer of the hub got lost. It is unknown whether the button was pressed.",
+                "Look at get_trigger_history for this event_id. To repeat the press, send the same event_id: it never runs twice.",
+                event_id=event_id,
+            ) from None
+        occurrence = recovered
+    if occurrence["run"]:
+        asked.run_id = occurrence["run"]["run_id"]
     return _read(m.Occurrence, occurrence)
 
 

@@ -44,7 +44,7 @@ class KeyboardShortcuts {
         });
         KeyboardShortcuts.register('r', 'Refresh status', () => {
             if (window.app) {
-                window.app.loadInitialData();
+                window.app.refresh();
             }
         });
 

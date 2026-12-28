@@ -203,7 +203,8 @@ async def test_later_recorder_input_is_protected_even_after_reload(matrices, tmp
         direct["steps"] = [{"kind": "route", "device_id": "bk-pc", "source_port_id": "in1",
                             "destination_port_id": "out3"}]
         await api.service.save_scene(direct, None)
-    async with hub(tmp_path) as api:
+    clock = [datetime(2026, 6, 15, 10, 59, 50, tzinfo=UTC)]
+    async with hub(tmp_path, lambda: clock[0]) as api:
         await api.ready()
         for action in ("preview", "run"):
             body = {"idempotency_key": "k"} if action == "run" else None
@@ -215,6 +216,14 @@ async def test_later_recorder_input_is_protected_even_after_reload(matrices, tmp
         assert "policy_rejected" in str(event)
         refusal = await api("POST", "/scenes/direct/run", {"idempotency_key": "direct"}, 409)
         assert refusal["code"] == "policy_rejected"
+        when = {"kind": "weekly", "days": [0], "time": "07:00"}
+        timer = {**button, "trigger_id": "timed", "when": when}
+        await api("PUT", "/triggers/timed", {"revision": None, "trigger": timer})
+        clock[0] += timedelta(seconds=15)
+        await api.service._scheduler.tick()
+        await api.service._scheduler.wait_for_runs()
+        [occurrence] = await api("GET", "/triggers/timed/history")
+        assert "policy_rejected" in str(occurrence)
     assert routes(matrices["bk-pc"]) == [5] * 8
 
 

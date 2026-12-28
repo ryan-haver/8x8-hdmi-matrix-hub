@@ -228,7 +228,6 @@ async function runScenario(mode) {
     const slowRequestGate = new Promise((resolve) => { releaseSlowRequest = resolve; });
 
     globalThis.api = {
-      ensureAwake: async () => true,
       getInfo: () => { slowRequestStarted(); return slowRequestGate; },
       getStatus: async () => (
         mode === 'ws_retained_when_rest_unavailable' || mode === 'both_unavailable'
@@ -419,29 +418,18 @@ async function runScenario(mode) {
       };
     }
 
-    if (mode === 'ws_during_ensure_awake_then_later_rest') {
-      let releaseAwake;
-      let awakeStarted;
-      const reachedAwake = new Promise((resolve) => { awakeStarted = resolve; });
-      const awakeGate = new Promise((resolve) => { releaseAwake = resolve; });
-
-      globalThis.api.ensureAwake = () => { awakeStarted(); return awakeGate; };
+    if (mode === 'ws_before_later_rest') {
+      let statusReads = 0;
       globalThis.api.getInfo = async () => ({ data: { model: 'BK-808', connected: true } });
-      globalThis.api.getStatus = async () => ({ data: captures.reconnect_snapshot });
-
+      globalThis.api.getStatus = async () => {
+        statusReads += 1;
+        return { data: captures.reconnect_snapshot };
+      };
       app.handleWebSocketMessage({ type: 'status', data: captures.initial_ws.data });
-      const loading = app.loadInitialData();
-      await reachedAwake;
-
-      // WS routing_change (to 2) arrives during ensureAwake, BEFORE api.getStatus() is issued.
       app.handleWebSocketMessage({ type: 'routing_change', data: captures.routing_change.data });
-      const afterWsDuringAwake = state.routing[1];
-
-      // Release ensureAwake; api.getStatus() now starts and returns genuinely later REST route 7.
-      releaseAwake(true);
-      await loading;
-      const afterLaterRest = state.routing[1];
-      return { afterWsDuringAwake, afterLaterRest };
+      const beforeRest = state.routing[1];
+      await app.loadInitialData();
+      return { beforeRest, afterLaterRest: state.routing[1], statusReads };
     }
   })()`, context);
 }
@@ -455,7 +443,7 @@ async function runScenario(mode) {
   const bothUnavailableResult = await runScenario('both_unavailable');
   const manualRefreshResult = await runScenario('manual_refresh_ws_during_load');
   const overlappingResult = await runScenario('overlapping_initial_and_keyboard_refresh');
-  const awakeBoundaryResult = await runScenario('ws_during_ensure_awake_then_later_rest');
+  const boundaryResult = await runScenario('ws_before_later_rest');
 
   console.log(JSON.stringify({
     changeResult,
@@ -466,7 +454,7 @@ async function runScenario(mode) {
     bothUnavailableResult,
     manualRefreshResult,
     overlappingResult,
-    awakeBoundaryResult,
+    boundaryResult,
   }));
 
   assert.equal(changeResult.afterWs, 2);
@@ -511,8 +499,9 @@ async function runScenario(mode) {
   assert.equal(overlappingResult.afterOlderLoadCompletes, 7, 'older load completing after newer load must not overwrite newer REST status');
   assert.equal(overlappingResult.afterSubsequentRefresh, 3, 'subsequent intentional refresh after completion applies REST status');
 
-  assert.equal(awakeBoundaryResult.afterWsDuringAwake, 2);
-  assert.equal(awakeBoundaryResult.afterLaterRest, 7, 'WS update during ensureAwake must not override a getStatus request started after ensureAwake');
+  assert.equal(boundaryResult.beforeRest, 2);
+  assert.equal(boundaryResult.statusReads, 1, 'startup must make one read with no wake probe');
+  assert.equal(boundaryResult.afterLaterRest, 7, 'a prior WS update must not override a later REST read');
 })().catch((err) => {
   console.error(err);
   process.exitCode = 1;

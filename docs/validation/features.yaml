@@ -4718,7 +4718,7 @@ features:
     rest: [GET /api/settings, POST /api/settings/matrix-host, POST /api/settings/test-connection]
   target: V2
   current: V1
-  basis: 'Registered-route simulator reads and writes: tests/sim/test_sim_rest_reads.py, tests/sim/test_sim_rest_writes.py, and tests/test_settings_matrix_host.py. GET /api/settings defaults matrix_port to HTTPS 443 (distinct from Telnet 23) and POST /api/settings/matrix-host returns boolean data.applied (distinct from profile/scene recall string-list data.applied), recorded in OpenAPI 3.1 and docs/API_REFERENCE.md. Shipped-image scenarios cover saved readback and device effects; grouped routes have additional scope beyond these scenarios.'
+  basis: 'Registered-route simulator reads and writes: tests/sim/test_sim_rest_reads.py, tests/sim/test_sim_rest_writes.py, and tests/test_settings_matrix_host.py. The connection test checks a fresh device reply. GET /api/settings defaults matrix_port to HTTPS 443 (distinct from Telnet 23) and POST /api/settings/matrix-host returns boolean data.applied (distinct from profile/scene recall string-list data.applied), recorded in OpenAPI 3.1 and docs/API_REFERENCE.md. Shipped-image scenarios cover saved readback and device effects; grouped routes have additional scope beyond these scenarios.'
   evidence:
   - docs/validation/evidence/F-API-027/2026-10-04-V2-7dbc4dc7-contracts.settings-api.json
   - docs/validation/evidence/F-API-027/2026-10-04-V2-7dbc4dc7-writes.connection_test-api.json
@@ -6125,7 +6125,9 @@ features:
     ui: [drawer/presets/expanded]
   target: V3
   current: V1
-  basis: 'Scenario presets.save_custom_mapping (V2); tests/sim/test_sim_preset_save.py custom preset save tests (fresh routing, lock, refusal without a readable routing).'
+  basis: 'Scenario presets.save_custom_mapping (V2); tests/sim/test_sim_preset_save.py and
+    tests/test_runtime_preset_remediation.py exercise fresh routing, serialization, restore
+    readback and recovery after a partial save. A reconciliation request sends no save.'
   evidence:
   - docs/validation/evidence/F-DOM-034/2026-10-04-V2-7dbc4dc7-preset_read.saved_partial_1-api.json
   - docs/validation/evidence/F-DOM-034/2026-10-04-V2-7dbc4dc7-preset_read.saved_partial_2-api.json

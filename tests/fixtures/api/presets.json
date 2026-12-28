@@ -65,7 +65,8 @@
         "routing_source": "saved",
         "save_endpoint": "/api/preset/8/save"
       }
-    ]
+    ],
+    "restore_warning": null
   },
   "error": null,
   "success": true

@@ -18,8 +18,9 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.device_registry import format_mac
 
 from .api import HubClient, HubError, HubResponseError
 from .const import (
@@ -43,6 +44,21 @@ _MAC = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
 def is_mac(unique_id: str | None) -> bool:
     """Entries created before HA-11 (or while the matrix was offline) use the address instead."""
     return bool(unique_id and _MAC.match(unique_id))
+
+
+async def async_migrate_registry(hass: HomeAssistant, entry: ConfigEntry, old: str, new: str) -> None:
+    """Preserve the entity and device IDs when changing the entry's address-based prefix."""
+
+    @callback
+    def _rename(reg_entry: er.RegistryEntry) -> dict[str, str] | None:
+        if reg_entry.unique_id.startswith(f"{old}_"):
+            return {"new_unique_id": f"{new}_{reg_entry.unique_id[len(old) + 1:]}"}
+        return None
+
+    await er.async_migrate_entries(hass, entry.entry_id, _rename)
+    registry = dr.async_get(hass)
+    if device := registry.async_get_device(identifiers={(DOMAIN, old)}):
+        registry.async_update_device(device.id, new_identifiers={(DOMAIN, new)})
 
 
 def _schema(host: str = "", port: int = DEFAULT_PORT, api_key: str = "") -> vol.Schema:
@@ -121,7 +137,7 @@ async def async_probe(
         mac = (await client.device()).get("mac_address")
     except HubError:
         mac = None
-    return (format_mac(str(mac)) if mac else None), {}
+    return (dr.format_mac(str(mac)) if mac else None), {}
 
 
 class HdmiMatrixConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -167,10 +183,23 @@ class HdmiMatrixConfigFlow(ConfigFlow, domain=DOMAIN):
             api_key = _entered_key(user_input)
             mac, errors = await self._probe(host, port, api_key)
             if not errors:
-                if mac and is_mac(entry.unique_id):
+                old = entry.unique_id
+                new = old if is_mac(old) else mac or f"{host}:{port}"
+                if mac and is_mac(old):
                     # The new address must reach the matrix this entry controls.
                     await self.async_set_unique_id(mac)
                     self._abort_if_unique_id_mismatch(reason="wrong_device")
+                if any(
+                    other.entry_id != entry.entry_id and (
+                        other.unique_id == new
+                        or (other.data[CONF_IP_ADDRESS] == host and other.data[CONF_PORT] == port)
+                    )
+                    for other in self.hass.config_entries.async_entries(DOMAIN)
+                ):
+                    return self.async_abort(reason="already_configured")
+                if old and new and old != new:
+                    # Use the original prefix before replacing the address and triggering the reload.
+                    await async_migrate_registry(self.hass, entry, old, new)
                 # The whole data, not an update: a cleared key is removed, not stored as "".
                 # Options lose their old copy of the key, which would otherwise win at setup.
                 new_data = _with_api_key({**entry.data, CONF_IP_ADDRESS: host, CONF_PORT: port}, api_key)
@@ -180,6 +209,7 @@ class HdmiMatrixConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
                 changed = self.hass.config_entries.async_update_entry(
                     entry,
+                    unique_id=new,
                     data=new_data,
                     options=new_options,
                 )

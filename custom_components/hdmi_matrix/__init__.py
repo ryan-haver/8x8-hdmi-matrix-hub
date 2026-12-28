@@ -5,12 +5,11 @@ from __future__ import annotations
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .api import HubClient, HubError
-from .config_flow import stored_api_key
+from .config_flow import async_migrate_registry, is_mac, stored_api_key
 from .const import CONF_API_KEY, CONF_IP_ADDRESS, CONF_PORT, DOMAIN, LOGGER, PLATFORMS
 from .coordinator import HdmiMatrixConfigEntry, HdmiMatrixCoordinator, HdmiMatrixRuntimeData
 from .services import async_setup_services
@@ -91,31 +90,18 @@ async def _async_options_updated(hass: HomeAssistant, entry: HdmiMatrixConfigEnt
 
 
 async def _async_migrate_unique_id(hass: HomeAssistant, entry: HdmiMatrixConfigEntry, mac: str | None) -> None:
-    """Move an entry identified by its address (before HA-11) to the matrix MAC.
-
-    Entities and the device keep their history: their unique ids / identifiers
-    are rewritten from the old prefix to the new one.
-    """
-    if not mac:
-        return
-    new = dr.format_mac(mac)
+    """Adopt a discovered MAC and repair entries moved by older versions."""
     old = entry.unique_id
+    if not old or is_mac(old):
+        return
     host, port = entry.data[CONF_IP_ADDRESS], entry.data[CONF_PORT]
-    if old == new or old not in (host, f"{host}:{port}"):
+    new = dr.format_mac(mac) if mac else f"{host}:{port}"
+    if old == new or (not mac and old == host):
         return
     if any(e.unique_id == new for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id):
         LOGGER.warning("Another entry already uses matrix %s; keeping %s for %s", new, old, entry.title)
         return
 
-    @callback
-    def _rename(reg_entry: er.RegistryEntry) -> dict[str, str] | None:
-        if reg_entry.unique_id.startswith(f"{old}_"):
-            return {"new_unique_id": f"{new}_{reg_entry.unique_id[len(old) + 1:]}"}
-        return None
-
-    await er.async_migrate_entries(hass, entry.entry_id, _rename)
-    registry = dr.async_get(hass)
-    if device := registry.async_get_device(identifiers={(DOMAIN, old)}):
-        registry.async_update_device(device.id, new_identifiers={(DOMAIN, new)})
+    await async_migrate_registry(hass, entry, old, new)
     hass.config_entries.async_update_entry(entry, unique_id=new)
-    LOGGER.info("Matrix %s is now identified by its MAC %s", old, new)
+    LOGGER.info("Matrix %s is now identified by %s", old, new)

@@ -111,7 +111,9 @@ async def test_shared_runtime_preset_catalog_after_explicit_ws_refresh(
     client = await aiohttp_client(create_rest_app(runtime=runtime))
     try:
         assert await runtime.connect()
-        warm = (await _get(client, "/api/presets"))["data"]["presets"]
+        catalog = (await _get(client, "/api/presets"))["data"]
+        assert catalog["restore_warning"] is None
+        warm = catalog["presets"]
         simulator.state.presets[0].routing = [8] * 8
         simulator.state.presets[0].saved = True
         simulator.state.presets[7].saved = False

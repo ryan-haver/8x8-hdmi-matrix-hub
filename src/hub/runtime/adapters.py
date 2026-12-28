@@ -152,8 +152,9 @@ class MatrixFacade:
         return self.runtime.snapshot().routing.get(port)
 
     async def get_status(self, force_refresh=False):
-        if force_refresh:
-            await self.runtime.refresh(force_refresh=True)
+        if force_refresh and not await self.runtime.refresh(force_refresh=True):
+            # A failed forced read must not certify our last good routing as current.
+            return {"connected": self.connected, "host": self.host, "port": self.port}
         return self.runtime.service.raw_snapshot().get(
             "status", {"connected": self.connected, "host": self.host, "port": self.port}
         )
@@ -162,6 +163,12 @@ class MatrixFacade:
         if force_refresh:
             await self.runtime.refresh()
         return self.runtime.service.raw_snapshot().get(key)
+
+    async def get_device_info(self):
+        async with self.runtime.operation():
+            info = await self.runtime.protocol("get_device_info")
+            self.runtime.service._sync_connection()
+            return info if self.connected else None
 
     async def get_video_status(self):
         return await self._read("video")

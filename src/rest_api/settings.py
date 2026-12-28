@@ -10,6 +10,7 @@ import socket
 
 from aiohttp import web
 
+from hub.runtime.actions import command_operation
 from orei_matrix import Events, default_telnet_port
 from telnet_client import _PERMITTED_MATRIX_NETWORKS, is_permitted_matrix_ip
 
@@ -135,6 +136,7 @@ async def handle_set_matrix_host(request: web.Request) -> web.Response:
                 host, port, telnet_port, body.get("user"), password if has_password else None))
             connected = result.success and result.connected
             if result.success:
+                telnet_port = runtime.address.telnet_port
                 message = f"Matrix host updated to {host}:{port}" + (" - Connected!" if connected else " - Connection failed")
             else:
                 # The runtime went back to the matrix it had: never report a change that did not happen.
@@ -198,23 +200,26 @@ async def handle_test_matrix_connection(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix device not configured", status=503)
 
     try:
-        # Try to get device info as a connection test
-        if not matrix_device.connected:
-            await matrix_device.connect()
+        async with command_operation():
+            if not matrix_device.connected:
+                await matrix_device.connect()
+            device_info = await matrix_device.get_device_info() if matrix_device.connected else None
+            if (
+                matrix_device.connected
+                and isinstance(device_info, dict)
+                and all(isinstance(device_info.get(k), str) and device_info[k].strip() for k in ("model", "version"))
+            ):
+                return _json_response(
+                    True,
+                    {
+                        "connected": True,
+                        "host": matrix_device.host,
+                        "port": matrix_device.port,
+                        "model": device_info["model"],
+                        "firmware_version": device_info["version"],
+                    },
+                )
 
-        if matrix_device.connected:
-            device_info = await matrix_device.get_device_info()
-            return _json_response(
-                True,
-                {
-                    "connected": True,
-                    "host": matrix_device.host,
-                    "port": matrix_device.port,
-                    "model": device_info.get("model", "Unknown") if device_info else "Unknown",
-                    "firmware_version": device_info.get("version", "") if device_info else "",
-                },
-            )
-        else:
             # FIX (F13.2): return success=False with status 503 instead of
             # success=True with connected=False. Previously monitoring tools
             # checking HTTP 200 → "OK" missed the failed connection.

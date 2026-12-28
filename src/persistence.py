@@ -198,6 +198,7 @@ def migrate_legacy_file(target_file: Path, filename: str, *, legacy_dirs: tuple[
         _WRITE_FAILURES,
         DEFAULT_REGISTRY,
         MigrationError,
+        ShortcutIdentityConflictError,
         block_path,
         validate_payload,
         write_backup,
@@ -220,6 +221,9 @@ def migrate_legacy_file(target_file: Path, filename: str, *, legacy_dirs: tuple[
                 else:
                     validate_payload(filename, current)
             return False  # Valid target already exists
+        except ShortcutIdentityConflictError as exc:
+            block_path(target_file, str(exc))
+            raise
         except ValueError as exc:
             if managed:
                 block_path(target_file, "unsafe existing migration target")

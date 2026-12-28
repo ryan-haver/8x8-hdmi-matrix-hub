@@ -56,6 +56,12 @@ test.describe('WP-E1 UI flows', () => {
     });
     const dialog = page.getByRole('alertdialog', { name: 'Delete?' });
     await expect(dialog).toBeFocused();
+    const prevented = await dialog.evaluate((node) => {
+      const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      node.dispatchEvent(space);
+      return space.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
     await page.keyboard.press('Enter');
     await expect(dialog).toBeFocused();
     await page.keyboard.press('Tab');
@@ -544,6 +550,184 @@ test.describe('WP-E1 UI flows', () => {
     await expect(page.locator('#matrix-grid .matrix-route')).toHaveCount(0);
   });
 
+  test('startup, keyboard and menu refresh are read-only through timeout, disconnect and standby', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true, storage: {
+      orei_phase7_migration_done: null, orei_favorites: JSON.stringify({ presets: [2] }),
+    } });
+    const writes: string[] = [];
+    let reads = 0;
+    await page.route('**/api/**', async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== 'GET') {
+        writes.push(path);
+        await route.abort();
+      } else if (path === '/api/status') {
+        reads += 1;
+        if (reads === 1) await route.abort('timedout');
+        else if (reads === 2) await route.fulfill({ status: 503, json: { success: false, data: { connected: false } } });
+        else await route.fulfill({ json: { success: true, data: { connected: true, routing: { 1: 1 }, power: 'off' } } });
+      } else await route.fallback();
+    });
+    await openUi(page, { ready: false });
+    await expect(page.locator('#matrix-status-note')).toHaveText('Matrix not reachable');
+    expect(reads).toBe(1);
+    await page.keyboard.press('r');
+    await expect.poll(() => reads).toBe(2);
+    await page.locator('#menu-toggle').click();
+    await page.locator('#drawer-refresh-btn').click();
+    await expect(page.locator('#matrix-status-note')).toHaveText('Standby');
+    expect(reads).toBe(3);
+    expect(writes).toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Wake', exact: true }).click();
+    await expect.poll(() => writes).toEqual(['/api/power/on']);
+  });
+
+  test('power events supersede an older REST reply and update Wake', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    await openUi(page);
+    await page.evaluate(() => {
+      const { app } = window as unknown as Json;
+      const scope = app.beginStatusLoad();
+      app.handleWebSocketMessage({ type: 'status', data: {
+        routing: { 1: 1 }, inputs: [{ number: 1, signalActive: true }],
+        outputs_detail: [{ number: 1, connected: true, cableConnected: true }],
+      } });
+      app.handleWebSocketMessage({ type: 'power_change', data: { power: 'off' } });
+      app.applyRestStatus({ routing: { 1: 1 }, power: 'on', inputs: [{ number: 1, signalActive: false }],
+        outputs_detail: [{ number: 1, connected: false, cableConnected: false }] }, scope);
+    });
+    expect(await page.evaluate(() => (window as unknown as Json).state.outputs[1].signalActive)).toBe(true);
+    await expect(page.locator('#matrix-wake')).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as Json).app.handleWebSocketMessage({ type: 'power_change', data: { power: 'on' } });
+    });
+    await expect(page.locator('#matrix-wake')).toBeHidden();
+    await expect(page.locator('#matrix-status-note')).not.toHaveText('Standby');
+  });
+
+  test('a partial favorites import is repeatable and keeps the original until confirmed', async ({ page }) => {
+    const original = JSON.stringify({ presets: [2], scenes: ['desk'] });
+    await preparePage(page, { storage: { orei_phase7_migration_done: null, orei_favorites: original } });
+    await openUi(page);
+    let writes = 0;
+    await page.route('**/api/device-settings/favorite-presets', async (route) => {
+      if (route.request().method() === 'GET') return route.fallback();
+      expect(route.request().postDataJSON()).toEqual({ favorite_presets: [2], merge: true });
+      await route.fulfill({ json: { success: true, data: { favorite_presets: [2, 3] } } });
+    });
+    await page.route('**/api/profile/desk/favorite', async (route) => {
+      expect(route.request().method()).toBe('PUT');
+      writes++;
+      if (writes === 1) await route.fulfill({ status: 500, json: { success: false } });
+      else await route.fulfill({ json: { success: true, data: { favorite: true } } });
+    });
+    const button = page.locator('#import-favorites');
+    await button.click();
+    await expect(button).toBeEnabled();
+    expect(await page.evaluate(() => localStorage.getItem('orei_favorites'))).toBe(original);
+    await button.click();
+    await expect(button).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('orei_favorites'))).toBeNull();
+    expect(writes).toBe(2);
+  });
+
+  test('a single snapshot derives signal and failed refresh keeps stale routing without claiming success', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    let cable = true;
+    let offline = false;
+    await page.route(/\/api\/status(?:\/(?:inputs|outputs))?$/, (route) => {
+      if (offline) return route.fulfill({ status: 503, json: { success: false } });
+      const path = new URL(route.request().url()).pathname;
+      const data = path.endsWith('/inputs') ? { inputs: [{ number: 1, signalActive: true }] }
+        : path.endsWith('/outputs') ? { outputs: [{ number: 1, connected: true, cableConnected: cable }] }
+        : { routing: { 1: 1 }, connected: true };
+      return route.fulfill({ json: { success: true, data } });
+    });
+    await openUi(page, { ready: false });
+    const signal = () => page.evaluate(() => (window as unknown as Json).state.outputs[1].signalActive);
+    await expect.poll(signal).toBe(true);
+    cable = false;
+    await page.evaluate(() => (window as unknown as Json).app.refresh());
+    expect(await signal()).toBe(false);
+    offline = true;
+    await page.evaluate(async () => {
+      document.querySelector('#toast-container')?.replaceChildren();
+      await (window as unknown as Json).app.refresh();
+    });
+    await expect(page.locator('#matrix-status-note')).toHaveText('Matrix data is stale');
+    expect(await page.evaluate(() => {
+      const state = (window as unknown as Json).state;
+      return [state.connected, state.routing[1]];
+    })).toEqual([false, 1]);
+    expect((await toasts(page)).join(' ')).not.toMatch(/Refreshed|Connected to matrix/);
+  });
+
+  test('integration setup follows UC health and regenerates both Flic examples for output CEC', async ({ page }) => {
+    await preparePage(page);
+    let integrations: Json = {};
+    await page.route('**/api/health', (route) => route.fulfill({ json: { success: true, data: { integrations } } }));
+    await openUi(page);
+    await page.locator('#menu-toggle').click();
+    await page.locator('#drawer-integrations-btn').click();
+    await page.locator('#flic-target-type').selectOption('cec');
+    await page.locator('#flic-cec-cmd').selectOption('play');
+    await expect(page.locator('#flic-out-url')).toContainText('/api/cec/input/1/play');
+    await page.locator('#flic-cec-target-type').selectOption('output');
+    await expect(page.locator('#flic-cec-cmd option:is([value="play"], [value="pause"])')).toHaveCount(0);
+    for (const id of ['flic-out-url', 'flic-sdk-code-block']) {
+      await expect(page.locator('#' + id)).toContainText('/api/cec/output/1/power_on');
+    }
+    const drawer = page.locator('#integrations-drawer');
+    await drawer.getByText('Unfolded Circle', { exact: true }).click();
+    await expect(drawer).toContainText('driver disabled');
+    await expect(drawer).not.toContainText('9095');
+    integrations = { unfolded_circle: { enabled: true, running: true, port: 19095, status: 'ok' } };
+    await drawer.getByText('Unfolded Circle', { exact: true }).click();
+    await expect(drawer).toContainText('Driver active');
+    await expect(drawer.locator('.info-value').first()).toHaveText('19095');
+    await expect(drawer).toContainText(':19095/');
+  });
+
+  test('a failed picture restore stays visible after reopening without repeating the save', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    let saves = 0;
+    const warning = {
+      preset: 2, saved: true, restored: false, failed_restore: [3], expected: { '3': 5 },
+      reconciliation_required: true,
+    };
+    await page.route('**/api/presets', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.data.restore_warning = saves ? warning : null;
+      await route.fulfill({ response, json: body });
+    });
+    await page.route('**/api/preset/2/save', async (route) => {
+      saves++;
+      await route.fulfill({ status: 500, json: { success: false, error: 'Restore failed', data: warning } });
+    });
+    async function open() {
+      await page.locator('#menu-toggle').click();
+      await page.locator('#drawer-presets-btn').click();
+      await page.locator('#presets-drawer.open').waitFor();
+    }
+    await open();
+    const drawer = page.locator('#presets-drawer');
+    await drawer.locator('.preset-row[data-preset-number="2"] .preset-expand-btn').click();
+    await drawer.locator('.btn-save-custom[data-preset="2"]').click();
+    const message = drawer.getByRole('alert');
+    await expect(message).toContainText('Preset 2 · saved');
+    await expect(message).toContainText('output 3 to input 5');
+    await drawer.locator('.drawer-close').click();
+    await page.reload();
+    await page.locator('#menu-toggle').waitFor();
+    await open();
+    await expect(message).toContainText('output 3 to input 5');
+    expect(saves).toBe(1);
+  });
+
   test('UI-04: a preset recall shows one toast on the page that recalled it and none on other pages', async ({ page, sim, browser }, info) => {
     await preparePage(page, { storage: { 'matrix-view-mode': 'grid' } });
     await openUi(page);
@@ -774,7 +958,7 @@ test.describe('WP-E1 UI flows', () => {
     const sent = outputSettingRequests(page);
     await page.locator('#kioskGrid .kiosk-btn').nth(2).click();
     await page.locator('#wizardOutputsList .wizard-option-btn[data-output="3"]').click();
-    await page.locator('#routingMuteAudio').check();
+    await page.locator('#routingMuteAudio').selectOption('true');
     await page.locator('#toggleAdvancedRouting').click();
     await page.locator('#routingHdrMode').selectOption({ label: 'SDR' });
     await page.locator('#routingApplyBtn').click();
@@ -792,6 +976,65 @@ test.describe('WP-E1 UI flows', () => {
     const expected = settingsOf(before);
     expected[2] = { ...expected[2], audio_mute: 1, hdr: 1 };
     expect(settingsOf(after)).toEqual(expected);
+  });
+
+  test('kiosk unmute and Auto affect only the chosen output', async ({ page, sim }) => {
+    await sim.patch({ outputs: { '0': { audio_mute: 1 }, '1': { audio_mute: 1 } } });
+    await preparePage(page);
+    await openKiosk(page);
+    const sent = outputSettingRequests(page);
+    await page.locator('#kioskGrid .kiosk-btn').nth(2).click();
+    await page.locator('#wizardOutputsList [data-output="1"]').click();
+    await expect(page.locator('#routingAudioFollowVideo')).toHaveCount(0);
+    await page.locator('#routingMuteAudio').selectOption({ label: 'Unmute' });
+    await page.locator('#toggleAdvancedRouting').click();
+    await page.locator('#routingHdrMode').selectOption({ label: 'Auto' });
+    await page.locator('#routingApplyBtn').click();
+    await expect(page.locator('#kioskToast')).toContainText('Routing and output parameters applied');
+    expect(sent.map((r) => [r.path, r.body]).sort()).toEqual([
+      ['/api/output/1/hdr', '{"mode":3}'], ['/api/output/1/mute', '{"muted":false}'],
+    ]);
+    expect((await sim.state()).outputs.slice(0, 2).map((o) => o.audio_mute)).toEqual([0, 1]);
+  });
+
+  test('kiosk takes one copy of edits and reports each unconfirmed output without retry', async ({ page }) => {
+    await preparePage(page);
+    await openKiosk(page);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const sent: number[] = [];
+    await page.route('**/api/switch', async (route) => {
+      await held;
+      await route.fulfill({ json: { success: true } });
+    });
+    await page.route('**/api/output/*/mute', async (route) => {
+      const output = Number(new URL(route.request().url()).pathname.split('/')[3]);
+      sent.push(output);
+      if (output === 1) await route.fulfill({ status: 500, json: { success: true } });
+      else if (output === 2) await route.fulfill({ json: { success: false } });
+      else if (output === 3) await route.fulfill({ body: 'unreadable' });
+      else if (output === 4) await route.abort();
+      else await route.fulfill({ json: { success: true } });
+    });
+    const begin = async () => {
+      await page.locator('#kioskGrid .kiosk-btn').first().click();
+      await page.locator('#routeToAllBtn').click();
+    };
+    await begin();
+    const apply = page.locator('#routingApplyBtn');
+    await apply.click();
+    await begin();
+    await page.locator('#routingMuteAudio').selectOption('true');
+    await expect(apply).toBeDisabled();
+    release();
+    await expect(apply).toBeEnabled();
+    expect(sent).toEqual([]);
+    await apply.click();
+    const result = page.locator('#kioskToast');
+    await expect(result).toHaveClass(/error/);
+    await expect(result).toContainText('Unconfirmed settings: Output 1: mute · Output 2: mute · Output 3: mute · Output 4: mute');
+    await expect(result).not.toContainText('Output 5');
+    expect(sent.sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
   // ----- UI-48: kiosk passcode -------------------------------------------------------

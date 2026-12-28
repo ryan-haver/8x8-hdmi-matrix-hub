@@ -6,7 +6,7 @@ Unifies Phase 7 shortcuts and Phase 8 system actions.
 
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -441,7 +441,7 @@ class SystemShortcutManager:
         self._ensure_loaded()
 
     def _ensure_loaded(self) -> None:
-        from hub.persistence.migrations import load_versioned_json
+        from hub.persistence.migrations import canonical_shortcut_map, load_versioned_json
         from hub.persistence.startup import prepare_shortcut_files
         from persistence import migrate_legacy_file
 
@@ -453,11 +453,11 @@ class SystemShortcutManager:
             from hub.persistence import MigrationError
 
             try:
-                for key, data in raw.items():
+                for key, data in canonical_shortcut_map(raw).items():
                     if key in self._defaults:
                         self._prefs[key] = _ShortcutPrefs.from_dict(data)
                     elif key.startswith("user."):
-                        self._user_shortcuts[key] = SystemShortcut.from_dict(data)
+                        self._user_shortcuts[key] = SystemShortcut.from_dict({**data, "key": key, "builtin": False})
                     else:
                         self._unknown_top_keys[key] = data
             except (TypeError, ValueError, AttributeError) as exc:
@@ -499,7 +499,11 @@ class SystemShortcutManager:
                 _LOG.info("Renamed built-in shortcut %s from %r to %r", key, old, new)
         return changed
 
-    def _save(self) -> bool:
+    def _save(
+        self,
+        prefs: dict[str, _ShortcutPrefs] | None = None,
+        users: dict[str, SystemShortcut] | None = None,
+    ) -> bool:
         if _write_blocked(self.prefs_path):
             _LOG.error(
                 "Refusing to save system_shortcuts.json: %s",
@@ -508,18 +512,24 @@ class SystemShortcutManager:
             return False
         try:
             ensure_data_dir(self.data_dir)
-            raw = {}
-            for key, prefs in self._prefs.items():
-                raw[key] = prefs.to_dict()
-            for key, us in self._user_shortcuts.items():
-                raw[key] = us.to_dict()
-            from hub.persistence.migrations import save_versioned_json as atomic_write_json
+            if prefs is None:
+                prefs = self._prefs
+            if users is None:
+                users = self._user_shortcuts
+            raw = {key: item.to_dict() for key, item in prefs.items()}
+            raw.update({key: item.to_dict() for key, item in users.items()})
+            from hub.persistence.migrations import save_versioned_json
 
-            atomic_write_json(self.prefs_path, raw)
-            return True
+            return save_versioned_json(self.prefs_path, raw)
         except Exception as e:
             _LOG.error("Error saving system shortcut prefs: %s", e)
             return False
+
+    def _commit(self, prefs: dict[str, _ShortcutPrefs], users: dict[str, SystemShortcut]) -> bool:
+        if not self._save(prefs, users):
+            raise OSError("Failed to save shortcuts")
+        self._prefs, self._user_shortcuts = prefs, users
+        return True
 
     def list_shortcuts(self, enabled_only: bool = False, include_builtin: bool = True) -> list[SystemShortcut]:
         """Return all shortcuts with user preferences applied."""
@@ -573,52 +583,31 @@ class SystemShortcutManager:
         favorite: bool | None = None,
         dashboard_visible: bool | None = None,
     ) -> bool:
-        key = _normalize_key(key)
-        if key.startswith("user."):
-            us = self._user_shortcuts.get(key)
-            if not us:
-                return False
-            if label is not None:
-                us.label = label
-            if icon is not None:
-                us.icon = icon
-            if enabled is not None:
-                us.enabled = enabled
-            if order is not None:
-                us.order = order
-            if favorite is not None:
-                us.favorite = favorite
-            if dashboard_visible is not None:
-                us.dashboard_visible = dashboard_visible
-            return self._save()
+        changes = {
+            "label": label,
+            "icon": icon,
+            "enabled": enabled,
+            "order": order,
+            "favorite": favorite,
+            "dashboard_visible": dashboard_visible,
+        }
+        return self._edit([(_normalize_key(key), {k: v for k, v in changes.items() if v is not None})])
 
-        if key not in self._defaults:
-            return False
-        existing = self._prefs.get(key)
-        if existing:
-            if label is not None:
-                existing.label = label
-            if icon is not None:
-                existing.icon = icon
-            if enabled is not None:
-                existing.enabled = enabled
-            if order is not None:
-                existing.order = order
-            if favorite is not None:
-                existing.favorite = favorite
-            if dashboard_visible is not None:
-                existing.dashboard_visible = dashboard_visible
-        else:
-            d = self._defaults[key]
-            self._prefs[key] = _ShortcutPrefs(
-                label=label if label is not None else d.label,
-                icon=icon if icon is not None else d.icon,
-                enabled=enabled if enabled is not None else d.enabled,
-                order=order if order is not None else d.order,
-                favorite=favorite if favorite is not None else d.favorite,
-                dashboard_visible=dashboard_visible if dashboard_visible is not None else d.dashboard_visible,
-            )
-        return self._save()
+    def _edit(self, changes: list[tuple[str, dict[str, Any]]]) -> bool:
+        """Materialize missing built-in preferences only in the candidate catalog."""
+        prefs = self._prefs.copy()
+        users = self._user_shortcuts.copy()
+        changed = False
+        for key, updates in changes:
+            if key in users:
+                users[key] = replace(users[key], **updates)
+            elif key in self._defaults:
+                base = prefs.get(key) or _ShortcutPrefs.from_dict(self._defaults[key].to_dict())
+                prefs[key] = replace(base, **updates)
+            else:
+                continue
+            changed = True
+        return changed and self._commit(prefs, users)
 
     def get(self, key: str) -> SystemShortcut | None:
         """Return a single shortcut by key, or None."""
@@ -651,36 +640,20 @@ class SystemShortcutManager:
         return [s for s in self.list_shortcuts() if s.dashboard_visible and s.enabled]
 
     def toggle_favorite(self, key: str) -> bool:
-        key = _normalize_key(key)
-        if key.startswith("user."):
-            us = self._user_shortcuts.get(key)
-            if us:
-                us.favorite = not us.favorite
-                self._save()
-                return us.favorite
+        shortcut = self.get(key)
+        if shortcut is None:
             return False
-        existing = self._prefs.get(key)
-        if existing:
-            existing.favorite = not existing.favorite
-            self._save()
-            return existing.favorite
-        return False
+        favorite = not shortcut.favorite
+        self.update_prefs(key, favorite=favorite)
+        return favorite
 
     def toggle_dashboard_visible(self, key: str) -> bool:
-        key = _normalize_key(key)
-        if key.startswith("user."):
-            us = self._user_shortcuts.get(key)
-            if us:
-                us.dashboard_visible = not us.dashboard_visible
-                self._save()
-                return us.dashboard_visible
+        shortcut = self.get(key)
+        if shortcut is None:
             return False
-        existing = self._prefs.get(key)
-        if existing:
-            existing.dashboard_visible = not existing.dashboard_visible
-            self._save()
-            return existing.dashboard_visible
-        return False
+        visible = not shortcut.dashboard_visible
+        self.update_prefs(key, dashboard_visible=visible)
+        return visible
 
     def add_user_shortcut(
         self,
@@ -714,29 +687,22 @@ class SystemShortcutManager:
             dashboard_visible=False,
             order=len(self._defaults) + len(self._user_shortcuts),
         )
-        self._user_shortcuts[key] = us
-        if self._save():
-            return us
-        return None
+        self._commit(self._prefs, {**self._user_shortcuts, key: us})
+        return us
 
     def delete(self, key: str) -> bool:
         key = _normalize_key(key)
-        if not key.startswith("user."):
+        if key not in self._user_shortcuts:
             return False
-        if key in self._user_shortcuts:
-            del self._user_shortcuts[key]
-            return self._save()
-        return False
+        users = self._user_shortcuts.copy()
+        del users[key]
+        return self._commit(self._prefs, users)
 
     def reorder(self, ordered_keys: list[str]) -> bool:
-        for index, raw_key in enumerate(ordered_keys):
-            key = _normalize_key(raw_key)
-            if key.startswith("user."):
-                if key in self._user_shortcuts:
-                    self._user_shortcuts[key].order = index
-            elif key in self._prefs:
-                self._prefs[key].order = index
-        return self._save()
+        keys = [_normalize_key(key) for key in ordered_keys]
+        if not keys or len(set(keys)) != len(keys) or any(self.get(key) is None for key in keys):
+            return False
+        return self._edit([(key, {"order": i}) for i, key in enumerate(keys)])
 
 
 # =============================================================================

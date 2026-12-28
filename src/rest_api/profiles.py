@@ -11,8 +11,7 @@ from typing import Any
 
 from aiohttp import web
 
-from config import SCALER_FIELDS
-from device_codes import SCALER_MODES
+from hub.persistence.migrations import MigrationError, validate_payload
 from hub.runtime.actions import catalog_changes, pin_response, run_rest_action
 from password import (
     PIN_CLEAR,
@@ -115,7 +114,6 @@ async def _pin_updates(action: str | None, new_pin: str | None) -> dict[str, Any
 PROFILE_UPDATE_FIELDS = frozenset({
     "name",
     "icon",
-    "description",
     "favorite",
     "dashboard_visible",
     "pinned",
@@ -134,58 +132,16 @@ REORDER_UPDATE_FIELDS = frozenset({
 })
 
 
-def _validate_outputs(outputs) -> str | None:
-    """Check a profile's ``outputs`` map; the one validator for create and edit (API-30).
-
-    Output numbers and inputs are 1-8, every output names its input, and the
-    optional settings pass :func:`_validate_output_settings`. Returns an error
-    string, or None if the map is valid.
-    """
-    if not isinstance(outputs, dict):
-        return "'outputs' must be an object"
-    for output_key, config in outputs.items():
-        try:
-            output_num = int(output_key)
-            if output_num < 1 or output_num > 8:
-                return f"Invalid output number: {output_num}"
-            if not isinstance(config, dict):
-                return f"Output {output_num} must be an object"
-            input_num = config.get("input")
-            if input_num is None:
-                return f"Output {output_num} missing 'input'"
-            if int(input_num) < 1 or int(input_num) > 8:
-                return f"Invalid input for output {output_num}"
-        except (ValueError, TypeError) as e:
-            return f"Invalid output configuration: {e}"
-    return _validate_output_settings(outputs)
-
-
-def _validate_output_settings(outputs) -> str | None:
-    """Check the optional ``scaler_mode`` / ``scaler`` and ``arc`` of each output (API-22).
-
-    Shared by create and edit. The scaler is the 1-based API value of
-    :data:`device_codes.SCALER_MODES` and may be sent as ``scaler_mode`` or as
-    its ``scaler`` alias (``config.SCALER_FIELDS``); ``arc`` is a boolean. Null
-    or absent leaves the setting unset. Other output fields keep their existing
-    checks.
-    """
-    if not isinstance(outputs, dict):
-        return None
-    modes = ", ".join(f"{key}={name}" for key, name in SCALER_MODES.items())
-    for output_key, config in outputs.items():
-        if not isinstance(config, dict):
-            continue
-        # Both spellings of the same setting: they have to agree, or the saved
-        # value would depend on which one the caller happened to send.
-        asked = {field: config[field] for field in SCALER_FIELDS if config.get(field) is not None}
-        if len(set(asked.values())) > 1:
-            return f"Output {output_key}: scaler_mode and scaler disagree ({asked})"
-        for field, value in asked.items():
-            if type(value) is not int or value not in SCALER_MODES:
-                return f"Output {output_key}: {field} must be one of {sorted(SCALER_MODES)} ({modes})"
-        arc = config.get("arc")
-        if arc is not None and not isinstance(arc, bool):
-            return f"Output {output_key}: arc must be true or false"
+def _validate_profile_fields(profile_id: str, fields: dict) -> str | None:
+    """Check only writable fields against the same record schema used on disk."""
+    if "description" in fields:
+        return "Profile descriptions are not supported"
+    record = {key: fields[key] for key in PROFILE_UPDATE_FIELDS if key in fields}
+    record["id"] = profile_id
+    try:
+        validate_payload("profiles.json", {"profiles": [record]})
+    except MigrationError as exc:
+        return str(exc)
     return None
 
 
@@ -284,9 +240,9 @@ async def handle_create_profile(request: web.Request) -> web.Response:
         if not outputs:
             return _json_response(False, error="Missing 'outputs' parameter", status=400)
 
-        outputs_error = _validate_outputs(outputs)
-        if outputs_error:
-            return _json_response(False, error=outputs_error, status=400)
+        error = _validate_profile_fields(profile_id, data)
+        if error:
+            return _json_response(False, error=error, status=400)
 
         # Validate macro references if provided
         if macros and macro_manager:
@@ -315,6 +271,8 @@ async def handle_create_profile(request: web.Request) -> web.Response:
             macros=macros,
             power_on_macro=power_on_macro,
             power_off_macro=power_off_macro,
+            pinned=data.get("pinned"),
+            pin_order=data.get("pin_order"),
             **await _pin_updates(action, new_pin),
         )
         _LOG.info(f"Profile '{name}' ({profile_id}) created/updated")
@@ -347,6 +305,10 @@ async def handle_update_profile(request: web.Request) -> web.Response:
         if not isinstance(data, dict):
             return _json_response(False, error="Body must be a JSON object", status=400)
 
+        error = _validate_profile_fields(profile_id, data)
+        if error:
+            return _json_response(False, error=error, status=400)
+
         # FIX (F12.3): whitelist fields to prevent mass assignment of
         # internal fields like passcode_hash, created_at, etc.
         updates = {k: v for k, v in data.items() if k in PROFILE_UPDATE_FIELDS}
@@ -366,10 +328,6 @@ async def handle_update_profile(request: web.Request) -> web.Response:
                 error="No valid fields to update",
                 status=400,
             )
-        if "outputs" in updates:
-            outputs_error = _validate_outputs(updates["outputs"])
-            if outputs_error:
-                return _json_response(False, error=outputs_error, status=400)
 
         # PIN (SEC-05): set, change or clear; changing or clearing an existing
         # PIN needs the current one ("current_passcode" or the X-Passcode header).
@@ -636,6 +594,7 @@ async def handle_reorder_profiles(request: web.Request) -> web.Response:
 
         updated = []
         errors = []
+        changes = []
 
         for item in profiles:
             profile_id = item.get("id")
@@ -648,18 +607,16 @@ async def handle_reorder_profiles(request: web.Request) -> web.Response:
                 errors.append(f"Profile '{profile_id}' not found")
                 continue
 
-            updates = {}
-            if "pinned" in item:
-                updates["pinned"] = item["pinned"]
-            if "pin_order" in item:
-                updates["pin_order"] = item["pin_order"]
-
+            updates = {key: item[key] for key in REORDER_UPDATE_FIELDS if key in item}
             if updates:
-                result = profile_manager.update_profile(profile_id, **updates)
-                if result:
-                    updated.append(profile_id)
-                else:
-                    errors.append(f"Failed to update '{profile_id}'")
+                error = _validate_profile_fields(profile_id, updates)
+                if error:
+                    return _json_response(False, error=error, status=400)
+                changes.append((profile_id, updates))
+                updated.append(profile_id)
+
+        if changes:
+            profile_manager.reorder_profiles(changes)
 
         _LOG.info(f"Reordered {len(updated)} profiles")
         return _json_response(
@@ -738,7 +695,9 @@ async def handle_set_profile_favorite(request: web.Request) -> web.Response:
         body = await request.json()
         if "favorite" not in body:
             return _json_response(False, error="Missing 'favorite' field", status=400)
-        favorite = bool(body["favorite"])
+        favorite = body["favorite"]
+        if not isinstance(favorite, bool):
+            return _json_response(False, error="favorite must be a boolean", status=400)
         profile = manager.set_favorite(profile_id, favorite)
         if profile is None:
             return _json_response(False, error=f"Profile '{profile_id}' not found", status=404)
@@ -795,7 +754,9 @@ async def handle_set_profile_dashboard(request: web.Request) -> web.Response:
         body = await request.json()
         if "dashboard_visible" not in body:
             return _json_response(False, error="Missing 'dashboard_visible' field", status=400)
-        visible = bool(body["dashboard_visible"])
+        visible = body["dashboard_visible"]
+        if not isinstance(visible, bool):
+            return _json_response(False, error="dashboard_visible must be a boolean", status=400)
         profile = manager.set_dashboard_visible(profile_id, visible)
         if profile is None:
             return _json_response(False, error=f"Profile '{profile_id}' not found", status=404)

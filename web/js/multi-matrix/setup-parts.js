@@ -296,10 +296,16 @@ const SetupParts = (() => {
     };
 
     function rules(desk) {
-        const { draft } = desk.state;
+        const { draft, saved } = desk.state;
+        const savedMarks = new Set(saved.setup.policy.capture_inputs.map(M.keyOf));
+        const missing = M.portsOf(saved.setup, 'input').filter(({ device, key }) =>
+            device.model_id === 'hdmi-capture' && !savedMarks.has(key));
         return part('mm-part-rules', 'Rules', 'setup.policy',
             el('p', { class: 'mm-hint' }, el('strong', {}, 'The rules cover shared scenes only. '),
                 'The old screen for a single matrix, the buttons on a matrix and its own web page do not follow them.'),
+            missing.length > 0 && el('p', { class: 'mm-refusal', role: 'status' },
+                `The saved rules left out recording inputs: ${missing.map(({ key }) => M.label(saved.setup, key)).join(', ')}. `,
+                'All capture inputs are protected. Save to update the rules.'),
             el('div', { class: 'mm-cards' }, Object.entries(RULES).map(([rule, [title, direction, does]]) => {
                 const marked = new Set(draft.policy[rule].map(M.keyOf));
                 // The ports of a matrix are not offered, but one that is marked must not be hidden.
@@ -307,11 +313,19 @@ const SetupParts = (() => {
                 return el('fieldset', { class: 'mm-card', 'data-path': `setup.policy.${rule}`, 'aria-describedby': `mm-${rule}` },
                     el('legend', { tabindex: '-1' }, title),
                     el('p', { id: `mm-${rule}`, class: 'mm-note' }, does),
-                    offered.length ? offered.map(({ key }) => tick(`mm-${rule}-${key}`, marked.has(key), (event) => {
-                        const rest = draft.policy[rule].filter((ref) => M.keyOf(ref) !== key);
-                        draft.policy[rule] = event.target.checked ? [...rest, M.refOf(key)] : rest;
-                        desk.edited();
-                    }, named(desk, key))) : el('p', {}, `Add a ${direction === 'output' ? 'source' : 'display or a capture card'} first.`));
+                    offered.length ? offered.map(({ key, device }) => {
+                        const id = `mm-${rule}-${key}`;
+                        if (rule === 'capture_inputs' && device.model_id === 'hdmi-capture') {
+                            return el('label', { class: 'mm-tick' },
+                                el('input', { id, type: 'checkbox', checked: true, disabled: true }),
+                                el('span', {}, named(desk, key), ' (always records)'));
+                        }
+                        return tick(id, marked.has(key), (event) => {
+                            const rest = draft.policy[rule].filter((ref) => M.keyOf(ref) !== key);
+                            draft.policy[rule] = event.target.checked ? [...rest, M.refOf(key)] : rest;
+                            desk.edited();
+                        }, named(desk, key));
+                    }) : el('p', {}, `Add a ${direction === 'output' ? 'source' : 'display or a capture card'} first.`));
             })));
     }
 

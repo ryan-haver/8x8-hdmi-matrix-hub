@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, is_dataclass
 from typing import Any
@@ -171,6 +172,21 @@ def normalize_snapshot(snapshot: Any) -> dict[str, Any]:
             if val is not None:
                 result[attr] = val
     return result
+
+
+def source_labels(names: Mapping[int, str]) -> dict[int, str]:
+    """Qualify duplicate source names without shadowing any literal name."""
+    counts = Counter(" ".join(name.split()) for name in names.values())
+    labels = {}
+    for port, name in sorted(names.items()):
+        label = name.strip()
+        if counts[" ".join(label.split())] > 1:
+            # A user can also name a source "[2] PS5". Never accept an
+            # ambiguous raw name as a generated label for another port.
+            while " ".join(label.split()) in counts:
+                label = f"[{port}] {label}"
+        labels[port] = label
+    return labels
 
 
 def extract_input_names(snapshot: Any = None, count: int = 8) -> dict[int, str]:
@@ -830,7 +846,7 @@ def build_compatible_entities(snapshot: Any = None) -> list[dict[str, Any]]:
     input_names = extract_input_names(snap, count=port_count)
     output_names = extract_output_names(snap, count=port_count)
     presets = extract_presets(snap, count=port_count)
-    source_list = [input_names[i] for i in range(1, port_count + 1)]
+    source_list = list(source_labels(input_names).values())
 
     entities: list[dict[str, Any]] = []
 
@@ -1015,7 +1031,7 @@ def build_entities(
     input_names = extract_input_names(snap, count=port_count)
     output_names = extract_output_names(snap, count=port_count)
     presets = extract_presets(snap, count=port_count)
-    source_list = [input_names[i] for i in range(1, port_count + 1)]
+    source_list = list(source_labels(input_names).values())
 
     entities: list[dict[str, Any]] = []
 

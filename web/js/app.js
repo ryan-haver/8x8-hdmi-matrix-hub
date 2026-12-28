@@ -7,9 +7,10 @@ class MatrixApp {
     constructor() {
         this.components = {};
         this.ws = null;
-        this.isInitialLoad = true; // Track if this is the first load (page refresh)
         this._wsRouteSeq = 0;
         this._wsStatusSeq = 0;
+        this._wsPowerSeq = 0;
+        this._wsPortSeq = new Map();
         this._wsRouteAt = new Map();
         this._statusLoadId = 0;
         this._appliedStatusLoadId = 0;
@@ -25,8 +26,27 @@ class MatrixApp {
         await import('./components/editor-shell.js');
         window.EditorShell.installSceneEditor(window.sceneEditor, state);
 
-        // Phase 7: Migrate localStorage favorites/dashboard to server before initial load
-        await this.migrateLocalStorageToServer();
+        // Importing old favorites changes the server, so offer it as a separate action.
+        if (!localStorage.getItem('orei_phase7_migration_done') && localStorage.getItem('orei_favorites')) {
+            const offer = document.getElementById('import-favorites-action');
+            offer.hidden = false;
+            const button = document.getElementById('import-favorites');
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                try {
+                    await this.migrateLocalStorageToServer();
+                    offer.hidden = true;
+                    await state.loadAllFavorites();
+                    toast.success('Favorites imported');
+                } catch {
+                    toast.error('Import incomplete. Your local favorites are saved for another try.');
+                } finally {
+                    button.disabled = false;
+                }
+            });
+        } else {
+            this.finishLocalMigration();
+        }
 
         // Initialize components first - renders UI immediately with default/cached state
         this.initComponents();
@@ -51,47 +71,44 @@ class MatrixApp {
     }
 
     /**
-     * Migrate localStorage favorites/dashboard config to server (Phase 7)
-     * Runs once on first load after Phase 7 migration flag is set
+     * Explicit, repeatable import. A partial failure must leave the original
+     * intact and a retry must never toggle an existing favorite off.
      */
     async migrateLocalStorageToServer() {
+        const raw = localStorage.getItem('orei_favorites');
+        if (!raw) return;
+        const favorites = JSON.parse(raw);
+        const presets = favorites.presets ?? [];
+        const profiles = favorites.scenes ?? [];
+        if ((!Array.isArray(favorites.presets) && !Array.isArray(favorites.scenes))
+            || !Array.isArray(presets) || !Array.isArray(profiles)
+            || !presets.every(n => ['number', 'string'].includes(typeof n) && /^[1-8]$/.test(String(n)))
+            || !profiles.every(id => typeof id === 'string' && id.length)) {
+            throw new Error('Unrecognized favorites');
+        }
+        if (presets.length) {
+            const result = await api.put('/api/device-settings/favorite-presets', {
+                favorite_presets: presets.map(Number), merge: true,
+            });
+            if (!result?.success || !presets.every(n => result.data.favorite_presets.includes(Number(n)))) {
+                throw new Error('Preset import unconfirmed');
+            }
+        }
+        for (const id of new Set(profiles)) {
+            const result = await api.setProfileFavorite(encodeURIComponent(id), true);
+            if (!result?.success || result.data?.favorite !== true) throw new Error('Profile import unconfirmed');
+        }
+        if (localStorage.getItem('orei_favorites') !== raw) throw new Error('Favorites changed during import');
+        localStorage.removeItem('orei_favorites');
+        this.finishLocalMigration();
+    }
+
+    finishLocalMigration() {
         const migrationKey = 'orei_phase7_migration_done';
         if (localStorage.getItem(migrationKey)) return;
-
-        try {
-            // Migrate favorites
-            const favRaw = localStorage.getItem('orei_favorites');
-            if (favRaw) {
-                const favs = JSON.parse(favRaw);
-                // POST each preset favorite
-                if (Array.isArray(favs.presets)) {
-                    for (const presetNum of favs.presets) {
-                        await window.api.toggleFavoritePreset(Number(presetNum)).catch(() => {});
-                    }
-                }
-                // POST each scene (profile) favorite
-                if (Array.isArray(favs.scenes)) {
-                    for (const profileId of favs.scenes) {
-                        await window.api.toggleProfileFavorite(profileId).catch(() => {});
-                    }
-                }
-                localStorage.removeItem('orei_favorites');
-                console.info('Phase 7: migrated favorites from localStorage to server');
-            }
-
-            // Migrate dashboard config (if dashboard_manager stored anything)
-            const dashRaw = localStorage.getItem('orei_dashboard_config');
-            if (dashRaw) {
-                // The 3 legacy aggregate widgets may have been unpinned
-                // We just clear localStorage; server already has the default layout
-                localStorage.removeItem('orei_dashboard_config');
-                console.info('Phase 7: cleared legacy dashboard localStorage config');
-            }
-
-            localStorage.setItem(migrationKey, 'true');
-        } catch (err) {
-            console.warn('Phase 7 migration failed (non-fatal):', err);
-        }
+        // The server already has the default layout.
+        localStorage.removeItem('orei_dashboard_config');
+        localStorage.setItem(migrationKey, 'true');
     }
 
     /**
@@ -157,6 +174,20 @@ class MatrixApp {
         // Connection status: the hub's WebSocket and the matrix link it reports
         state.on('wsConnection', () => this.updateConnectionStatus());
         state.on('matrixLink', () => this.updateConnectionStatus());
+        state.on('connection', () => this.updateConnectionStatus());
+        document.getElementById('matrix-wake').addEventListener('click', async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            try {
+                const answer = await api.powerOn();
+                if (answer?.success !== true) throw new Error('Wake not confirmed');
+                await this.refresh();
+            } catch {
+                toast.error('Wake not confirmed. Check matrix power.');
+            } finally {
+                button.disabled = false;
+            }
+        });
 
         // Dynamic header title update
         state.on('info', (info) => {
@@ -433,7 +464,11 @@ class MatrixApp {
         this.ws = new MatrixWebSocket({
             onMessage: (msg) => this.handleWebSocketMessage(msg),
             onStatusChange: (connected) => state.setWsConnected(connected),
-            onMatrixStatus: (link) => state.setMatrixLink(link),
+            onMatrixStatus: (link) => {
+                const recovered = state.matrixLink?.connected === false && link?.connected === true;
+                state.setMatrixLink(link);
+                if (recovered && (!state.connected || state.ui.statusError)) this.ws.requestStatus();
+            },
             // UI-03: the header shows the retry as its own state
             onReconnecting: () => this.updateConnectionStatus(),
             onError: (error) => console.error('WebSocket error:', error)
@@ -456,6 +491,23 @@ class MatrixApp {
                 const seq = ++this._wsRouteSeq;
                 this._wsStatusSeq = seq;
                 const payload = data?.data || data || {};
+                if (['on', 'off'].includes(payload.power)) this._wsPowerSeq = seq;
+                if (Array.isArray(payload.inputs)) {
+                    for (const input of payload.inputs) {
+                        if (!state.inputs[input.number]) continue;
+                        this._wsPortSeq.set('signal:' + input.number, seq);
+                        this._wsPortSeq.set('input:' + input.number, seq);
+                    }
+                }
+                if (Array.isArray(payload.outputs_detail)) {
+                    for (const output of payload.outputs_detail) {
+                        if (!state.outputs[output.number]) continue;
+                        if (output.connected !== undefined) this._wsPortSeq.set('display:' + output.number, seq);
+                        if (output.connected !== undefined || output.cableConnected !== undefined) {
+                            this._wsPortSeq.set('output:' + output.number, seq);
+                        }
+                    }
+                }
                 if (payload.routing && typeof payload.routing === 'object') {
                     Object.entries(payload.routing).forEach(([output, input]) => {
                         this._wsRouteAt.set(Number(output), { input, seq });
@@ -480,6 +532,7 @@ class MatrixApp {
 
             case 'signal_change':
                 if (state.inputs[data.input]) {
+                    this._wsPortSeq.set('signal:' + data.input, ++this._wsRouteSeq);
                     state.inputs[data.input].signalActive = data.has_signal;
                     state.updateOutputSignals();
                     state.emit('inputs', state.inputs);
@@ -487,15 +540,17 @@ class MatrixApp {
                 break;
 
             case 'connection_change':
+                if (state.outputs[data.output]) this._wsPortSeq.set('display:' + data.output, ++this._wsRouteSeq);
                 state.setOutputConnected(data.output, data.connected);
-                state.updateOutputSignals();
                 break;
 
             case 'cable_change':
                 if (data.type === 'input' && state.inputs[data.port]) {
+                    this._wsPortSeq.set('input:' + data.port, ++this._wsRouteSeq);
                     state.inputs[data.port].cableConnected = data.connected;
                     state.emit('inputs', state.inputs);
                 } else if (data.type === 'output' && state.outputs[data.port]) {
+                    this._wsPortSeq.set('output:' + data.port, ++this._wsRouteSeq);
                     state.outputs[data.port].cableConnected = data.connected;
                     state.updateOutputSignals();
                 }
@@ -537,7 +592,13 @@ class MatrixApp {
                 break;
 
             // matrix_connection: handled by MatrixWebSocket (onMatrixStatus).
-            // power_change, scene_execution_error: not shown by this page yet.
+            case 'power_change':
+                if (['on', 'off'].includes(data?.power)) {
+                    this._wsPowerSeq = ++this._wsRouteSeq;
+                    state.power = data.power;
+                    this.updateConnectionStatus();
+                }
+                break;
         }
     }
 
@@ -595,21 +656,49 @@ class MatrixApp {
      * Apply a resolved REST status payload unless superseded by a newer completed REST load,
      * preserving any WebSocket routing updates received while this load was in flight.
      */
-    applyRestStatus(status, scope, { setErrorWhenUnavailable = false } = {}) {
-        if (scope && scope.loadId < this._appliedStatusLoadId) {
+    applyRestStatus(status, scope, inputStatus, outputStatus, info = null) {
+        if (scope.loadId < this._appliedStatusLoadId) return;
+        this._appliedStatusLoadId = scope.loadId;
+        if (info) state.applyInfo(info);
+
+        const merged = this.mergeStatusWithWsRoutes(status, scope);
+        const data = merged?.data ?? merged;
+        const hasRoutes = data?.outputs?.length || Object.keys(data?.routing ?? {}).length;
+        if (!hasRoutes || merged.success === false || data.connected === false) {
+            // A full WebSocket snapshot delivered during this load is still fresh.
+            if (this._wsStatusSeq <= scope.startSeq) {
+                state.markStatusUnavailable();
+                toast.error(state.ui.statusError);
+            }
             return;
         }
-        if (status) {
-            if (scope) {
-                this._appliedStatusLoadId = scope.loadId;
-            }
-            state.applyStatus(this.mergeStatusWithWsRoutes(status, scope));
-        } else if (setErrorWhenUnavailable) {
-            if (!state.ui.statusLoaded && this._wsStatusSeq === 0 && this._wsRouteSeq === 0) {
-                // UI-29: the grid says the matrix is not reachable instead of a made-up routing
-                state.setStatusError('Matrix not reachable');
-            }
-        }
+        const inputs = inputStatus?.success === false ? undefined : inputStatus?.data?.inputs ?? data.inputs;
+        const outputs = outputStatus?.success === false ? undefined : outputStatus?.data?.outputs ?? data.outputs_detail;
+        const partial = !Array.isArray(inputs) || !inputs.length || !Array.isArray(outputs) || !outputs.length;
+        const power = this._wsPowerSeq > scope.startSeq ? state.power : data.power;
+        const newer = key => this._wsPortSeq.get(key) > scope.startSeq;
+        const currentInputs = Array.isArray(inputs) ? inputs.map(input => {
+            const port = input.number;
+            const current = state.inputs[port];
+            if (!current) return input;
+            const copy = { ...input };
+            if (newer('signal:' + port)) copy.signalActive = current.signalActive;
+            if (newer('input:' + port)) copy.cableConnected = current.cableConnected;
+            return copy;
+        }) : undefined;
+        const currentOutputs = Array.isArray(outputs) ? outputs.map(output => {
+            const port = output.number;
+            const current = state.outputs[port];
+            if (!current) return output;
+            const copy = { ...output };
+            if (newer('display:' + port)) copy.connected = current.displayConnected;
+            if (newer('output:' + port)) copy.cableConnected = current.cableConnected;
+            return copy;
+        }) : undefined;
+        state.applyStatus({ ...data, power, inputs: currentInputs, outputs_detail: currentOutputs }, { partial });
+        if (partial) toast.error(state.ui.statusError);
+        else if (state.power === 'off') toast.info('Matrix in standby');
+        else if (state.ui.dataLoaded) toast.success('Refreshed');
     }
 
     /**
@@ -638,7 +727,12 @@ class MatrixApp {
         const titleEl = document.getElementById('header-title-text');
         if (!titleEl) return;
         const matrix = state.matrixLink;
-        const matrixUp = !matrix || matrix.connected !== false;
+        const matrixUp = state.connected && matrix?.connected !== false && !state.ui.statusError;
+        const standby = state.power === 'off' && state.connected && matrix?.connected !== false;
+        const note = document.getElementById('matrix-status-note');
+        note.textContent = state.ui.statusError || (standby ? 'Standby' : '');
+        note.hidden = !note.textContent;
+        document.getElementById('matrix-wake-action').hidden = !standby;
         const connected = state.wsConnected && matrixUp;
         const reconnecting = !state.wsConnected && this.ws?.status === 'reconnecting';
         titleEl.classList.toggle('connected', connected);
@@ -647,7 +741,7 @@ class MatrixApp {
         if (!state.wsConnected) {
             titleEl.title = 'Disconnected from the hub (reconnecting)';
         } else if (!matrixUp) {
-            titleEl.title = `Matrix not reachable (${matrix.state})`;
+            titleEl.title = state.ui.statusError || `Matrix not reachable (${matrix?.state || 'unknown'})`;
         } else {
             titleEl.title = 'Connected';
         }
@@ -674,14 +768,6 @@ class MatrixApp {
         state.setLoading(true);
         
         try {
-            // First, ensure the matrix is awake (not in standby)
-            // This sends a power-on command if the status check fails
-            const isAwake = await api.ensureAwake();
-            if (!isAwake) {
-                console.warn('Matrix may be in standby or unreachable');
-                // Continue anyway - the API calls below will provide more info
-            }
-            
             // Load info and status in parallel
             // UI-27: profiles and CEC macros come from their own routes (the
             // Profiles tab read /api/v2/scenes with the wrong response path, and
@@ -698,20 +784,7 @@ class MatrixApp {
                 state.loadCecMacros().catch(() => [])
             ]);
 
-            if (info) {
-                state.applyInfo(info);
-            }
-
-            this.applyRestStatus(status, statusScope, { setErrorWhenUnavailable: true });
-
-            // Apply HDMI status data
-            if (inputStatus?.data?.inputs) {
-                this.applyInputStatus(inputStatus.data.inputs);
-            }
-            
-            if (outputStatus?.data?.outputs) {
-                this.applyOutputStatus(outputStatus.data.outputs);
-            }
+            this.applyRestStatus(status, statusScope, inputStatus, outputStatus, info);
 
             // Phase 7: Load server-backed favorites and dashboard
             await Promise.all([
@@ -726,105 +799,16 @@ class MatrixApp {
                 state.loadSystemActions().catch(() => {})
             ]);
 
-            state.setConnected(true);
             state.ui.dataLoaded = true;
-            
-            // Only show toast on reconnection, not on initial page load
-            if (!this.isInitialLoad) {
-                toast.success('Connected to matrix');
-            }
-            this.isInitialLoad = false;
-            
         } catch (error) {
             console.error('Failed to load initial data:', error);
-            state.setConnected(false);
-            toast.error('Failed to connect to matrix');
+            state.markStatusUnavailable();
+            toast.error(state.ui.statusError);
         } finally {
             state.setLoading(false);
         }
     }
     
-    /**
-     * Apply input status data (signal detection)
-     */
-    applyInputStatus(inputs) {
-        if (!Array.isArray(inputs)) {
-            console.warn('applyInputStatus: inputs is not an array', inputs);
-            return;
-        }
-        
-        Logger.state('inputStatus', inputs);
-        
-        inputs.forEach(input => {
-            const num = input.number;
-            if (state.inputs[num]) {
-                // Set input name from API
-                if (input.name) {
-                    state.inputs[num].name = input.name;
-                }
-                
-                // Use the API's signalActive field if available (preferred),
-                // otherwise fall back to deriving from inactive
-                // NOTE: The matrix's 'inactive' field reports cable/+5V/HPD presence,
-                // NOT active video sync. Devices in standby often still provide +5V.
-                const hasSignal = input.signalActive !== undefined 
-                    ? input.signalActive 
-                    : (input.inactive === false);
-                state.inputs[num].signalActive = hasSignal;
-                
-                // Use Telnet-based cable detection if available
-                // cableConnected from Telnet is more reliable than HTTP for physical connection
-                // null means telnet not available, we can still infer from signal
-                if (input.cableConnected !== undefined && input.cableConnected !== null) {
-                    state.inputs[num].cableConnected = input.cableConnected;
-                } else {
-                    // Infer: if signal present, cable must be connected
-                    state.inputs[num].cableConnected = hasSignal ? true : null;
-                }
-                
-                state.inputs[num].edidMode = input.edid || 0;
-                Logger.log(`Input ${num}: signalActive=${hasSignal}, cableConnected=${state.inputs[num].cableConnected}`);
-            }
-        });
-        state.emit('inputs', state.inputs);
-    }
-    
-    /**
-     * Apply output status data (connection detection)
-     */
-    applyOutputStatus(outputs) {
-        if (!Array.isArray(outputs)) return;
-        
-        outputs.forEach(output => {
-            const num = output.number;
-            if (state.outputs[num]) {
-                // Set output name from API
-                if (output.name) {
-                    state.outputs[num].name = output.name;
-                }
-                
-                // Use HTTP-based connected (sink detection)
-                state.outputs[num].displayConnected = output.connected === true;
-                
-                // Use Telnet-based cable detection if available (more reliable for physical connection)
-                if (output.cableConnected !== undefined && output.cableConnected !== null) {
-                    state.outputs[num].cableConnected = output.cableConnected;
-                } else {
-                    // Fall back to displayConnected
-                    state.outputs[num].cableConnected = output.connected === true ? true : null;
-                }
-                
-                state.outputs[num].enabled = output.enabled !== false;
-                state.outputs[num].audioMuted = output.muted === true;
-                state.outputs[num].arcEnabled = output.arc === true;
-                if (output.hdcp !== undefined) state.outputs[num].hdcpMode = output.hdcp;
-                if (output.hdr !== undefined) state.outputs[num].hdrMode = output.hdr;
-                if (output.scaler !== undefined) state.outputs[num].scalerMode = output.scaler;
-            }
-        });
-        state.emit('outputs', state.outputs);
-    }
-
     /**
      * Refresh all data
      */
@@ -843,21 +827,11 @@ class MatrixApp {
                 api.getOutputStatus().catch(() => null)
             ]);
 
-            this.applyRestStatus(status, statusScope);
-
-            // Refresh HDMI status
-            if (inputStatus?.data?.inputs) {
-                this.applyInputStatus(inputStatus.data.inputs);
-            }
-            
-            if (outputStatus?.data?.outputs) {
-                this.applyOutputStatus(outputStatus.data.outputs);
-            }
-            
-            toast.success('Refreshed');
+            this.applyRestStatus(status, statusScope, inputStatus, outputStatus);
         } catch (error) {
             console.error('Refresh failed:', error);
-            toast.error('Refresh failed');
+            state.markStatusUnavailable();
+            toast.error(state.ui.statusError);
         }
     }
 }

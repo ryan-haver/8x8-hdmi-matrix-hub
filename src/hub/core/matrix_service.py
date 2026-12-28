@@ -376,7 +376,7 @@ class MatrixService:
         if callable(invalidate):
             invalidate()
 
-    async def refresh_snapshot(self) -> bool:
+    async def refresh_snapshot(self, *, require_routing: bool = False) -> bool:
         """Read the matrix and publish what changed. False if the main status read failed.
 
         ``get video status`` (routing, power, names) must succeed; the signal,
@@ -393,6 +393,16 @@ class MatrixService:
             if not isinstance(video, dict):
                 self._sync_connection()
                 return False
+            if require_routing:
+                # raw_snapshot projects the last confirmed selectors onto a partial
+                # reply. A forced read must prove the selectors in this reply.
+                selectors = video.get("allsource")
+                count = len(self._model.output_range())
+                if (not isinstance(selectors, list) or len(selectors) not in (count, count + 1)
+                        or any(type(i) is not int or i not in self._model.input_range() for i in selectors[:count])
+                        or generation != self._write_generation):
+                    self._sync_connection()
+                    return False
             if generation == self._write_generation:  # no write landed meanwhile
                 self._apply_video_status(video)
                 self._raw["video"] = deepcopy(video)
@@ -424,7 +434,7 @@ class MatrixService:
             self._sync_connection()
             if self._raw != previous_raw:
                 self._bus.publish("snapshot", {})
-            return True
+            return not require_routing or (self.connected and generation == self._write_generation)
 
     def _apply_video_status(self, video: dict[str, Any]) -> None:
         allsource = video.get("allsource")

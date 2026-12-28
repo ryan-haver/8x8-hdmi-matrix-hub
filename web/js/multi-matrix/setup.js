@@ -67,8 +67,19 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
         if (id) document.getElementById(id)?.focus({ preventScroll: focus === undefined });
     }
 
+    // Capture hardware always records. Keep explicit marks on other devices too.
+    function markRecorderInputs() {
+        const marked = new Set(state.draft.policy.capture_inputs.map(M.keyOf));
+        for (const { device, key } of M.portsOf(state.draft, 'input')) {
+            if (device.model_id === 'hdmi-capture' && !marked.has(key)) {
+                state.draft.policy.capture_inputs.push(M.refOf(key));
+            }
+        }
+    }
+
     function change(work, text = '', focus = undefined) {
         work();
+        markRecorderInputs();
         // A typed login goes with its matrix. The hub would refuse everything because of it.
         for (const id of state.logins.keys()) if (!M.deviceOf(state.draft, id)?.connection) state.logins.delete(id);
         render(focus);
@@ -105,6 +116,7 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
             state.draft.time_zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         }
         state.start = structuredClone(state.draft);
+        markRecorderInputs();
         state.logins.clear();
         state.theirs = null;
         Object.assign(state, { finder: newFinder(), newDevice: newDevice(), newCable: newCable() });
@@ -246,11 +258,6 @@ MultiMatrix.section('setup', 'Setup', async (view, page) => {
         const records = kind === 'hdmi-capture';
         change(() => {
             state.draft.devices.push(device);
-            // The safe side: a picture that must not be recorded is worse than a scene that is refused.
-            if (records) {
-                state.draft.policy.capture_inputs.push(...device.ports.filter((port) => port.direction === 'input')
-                    .map((port) => ({ device_id: device.device_id, port_id: port.port_id })));
-            }
             state.newDevice = newDevice();
         }, `Added ${device.name}.${records ? ' Its input is marked as recording under Rules.' : ''} Not saved yet.`, 'mm-new-name');
     }

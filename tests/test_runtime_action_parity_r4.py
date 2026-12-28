@@ -248,7 +248,8 @@ async def test_actual_uc_dispatcher_matches_rest_order_without_duplicate_macros(
 
 @pytest.mark.parametrize("path,body,entity,cmd,params", [
     ("/api/switch", {"input": 7}, "remote.orei_matrix", "send_cmd", {"command": "ROUTE_ALL_IN_7"}),
-    ("/api/output/2/source", {"input": 7}, "select.output_2_source", "select_option", {"option": "Input 7"}),
+    # Use the advertised source name for port 7 in the simulator's default state.
+    ("/api/output/2/source", {"input": 7}, "select.output_2_source", "select_option", {"option": "Analogue"}),
     ("/api/power/on", None, "switch.matrix_power", "on", None),
     ("/api/cec/input/2/power_on", None, "remote.input_2_cec", "send_cmd", {"command": "POWER_ON"}),
     ("/api/cec/output/2/power_off", None, "remote.output_2_cec", "send_cmd", {"command": "POWER_OFF"}),

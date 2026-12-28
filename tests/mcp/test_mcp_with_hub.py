@@ -245,6 +245,8 @@ class Between:
             headers={name: request.headers[name] for name in ("X-API-Key", "Content-Type") if name in request.headers},
         ) as answer:
             body = await answer.read()
+        if request.path.endswith("/press") and self.lose:
+            request.transport.abort()
         if request.path.endswith("/run"):
             self.run_ids.append(json.loads(body)["data"]["run_id"])
             self.arrived.set()
@@ -334,6 +336,40 @@ async def test_a_button_needs_a_preview_too_and_one_event_runs_once(connect: Con
         assert again["run"]["run_id"] == pressed["run"]["run_id"]
         assert len((await mcp.call("get_trigger_history", trigger_id="tv-button"))["occurrences"]) == 1
         assert (await mcp.call("list_my_runs"))["runs"][0]["run_id"] == pressed["run"]["run_id"]
+
+
+async def test_run_history_scopes_keys_and_records_recovered_presses(
+    connect: Connect, between: tuple[Between, str]
+) -> None:
+    proxy, url = between
+    async with connect(url=url) as mcp:
+        key = "shared-request"
+        pressed = []
+        for button in ("history-one", "history-two"):
+            trigger = {"trigger_id": button, "name": button, "scene_id": "room-two", "enabled": True,
+                       "when": {"kind": "button"}}
+            request("PUT", f"/api/multi-matrix/triggers/{button}", {"revision": None, "trigger": trigger})
+            proxy.lose = button == "history-two"
+            digest = (await agreed(mcp, "room-two"))["preview_digest"]
+            result = await mcp.call("press_button", trigger_id=button, preview_digest=digest, event_id=key)
+            pressed.append((button, result["run"]["run_id"]))
+        assert pressed[0][1] != pressed[1][1]
+
+        proxy.lose = False
+        args = {**await agreed(mcp, "room-two"), "idempotency_key": key}
+        async with anyio.create_task_group() as calls:
+            calls.start_soon(lambda: mcp.call("run_scene", **args))
+            with anyio.fail_after(10):
+                await proxy.arrived.wait()
+                direct, *buttons = (await mcp.call("list_my_runs"))["runs"]
+                assert direct["scene_id"] == "room-two" and direct["run_id"] is None
+                assert [(row["trigger_id"], row["run_id"]) for row in buttons] == pressed[::-1]
+            proxy.release.set()
+        runs = (await mcp.call("list_my_runs"))["runs"]
+        assert [row["key"] for row in runs] == [key] * 3
+        assert runs[0]["run_id"] == proxy.run_ids[0]
+        assert len({row["run_id"] for row in runs}) == 3
+        assert (await mcp.call("get_run", run_id=runs[0]["run_id"], wait_seconds=10))["result"] == "done"
 
 
 async def test_a_button_that_gets_another_scene_right_before_the_press_runs_nothing(

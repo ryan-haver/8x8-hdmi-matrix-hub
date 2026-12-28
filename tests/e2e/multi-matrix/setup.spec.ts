@@ -258,6 +258,36 @@ test('rules are saved with what they do and what they do not cover', async ({ pa
   });
 });
 
+test('new and previously unmarked capture ports stay protected across edits and reload', async ({ page, bench }) => {
+  await empty(bench);
+  await open(page);
+  await addDevice(page, 'Recorder', /^Capture/);
+  await card(page, 'recorder').getByText('Ports and their names').click();
+  await card(page, 'recorder').getByRole('button', { name: 'Add an input to Recorder' }).click();
+  const second = page.getByRole('group', { name: 'Inputs that record or stream' }).getByLabel('Recorder, HDMI 2');
+  await expect(second).toBeChecked();
+  await expect(second).toBeDisabled();
+  await save(page);
+  await expect(said(page)).toContainText('Saved.');
+  expect((await saved(bench)).policy.capture_inputs).toEqual([
+    { device_id: 'recorder', port_id: 'in1' }, { device_id: 'recorder', port_id: 'in2' },
+  ]);
+  await page.reload();
+  await expect(second).toBeChecked();
+
+  // Simulate a legacy setup response even if this hub already normalizes old documents.
+  await page.route('**/api/multi-matrix/setup', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.data.setup.policy.capture_inputs.pop();
+    await route.fulfill({ response, json });
+  }, { times: 1 });
+  await page.reload();
+  await expect(part(page, 'Rules')).toContainText('left out recording inputs: Recorder, HDMI 2');
+  await expect(second).toBeChecked();
+  await expect(second).toBeDisabled();
+});
+
 test('a capture card in a PC has to be a device of its own', async ({ page }) => {
   await open(page);
   await expect(part(page, 'Sources, displays and other devices')).toContainText('A capture card inside a PC is a device of its own.');

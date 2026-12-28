@@ -75,7 +75,15 @@
         <!-- Desktop Centered Navigation Tabs (rendered dynamically) -->
         <div id="desktop-tab-container" class="desktop-tab-container"></div>
         
-        <div class="header-right"></div>
+        <div class="header-right">
+          <span id="matrix-status-note" role="status" hidden></span>
+          <span id="matrix-wake-action" hidden>
+            <button type="button" id="matrix-wake" class="btn btn-secondary">Wake</button>
+          </span>
+          <span id="import-favorites-action" hidden>
+            <button type="button" id="import-favorites" class="btn btn-secondary">Import favorites</button>
+          </span>
+        </div>
       </header>
 
       <!-- Mobile Tab Navigation -->

@@ -17,6 +17,7 @@ from .entities import (
     SHARED_SCENE_COMMAND,
     is_item_pin_blocked,
     normalize_snapshot,
+    source_labels,
 )
 from .state import EntityStateProjector
 
@@ -259,17 +260,10 @@ class UCCommandDispatcher:
         if not isinstance(source_name, str) or not source_name.strip():
             return None
         target = source_name.strip()
-        for num, name in self.projector.input_names.items():
-            if name == target:
-                return num
-        if target.lower().startswith("input "):
-            try:
-                num = int(target.split(" ", 1)[1])
-                if 1 <= num <= self.port_count:
-                    return num
-            except ValueError:
-                return None
-        return None
+        # Only current choices are valid. A stale "Input N" may have
+        # become a duplicate, or disappeared entirely during a rename.
+        labels = source_labels(self.projector.input_names)
+        return next((port for port, label in labels.items() if label == target), None)
 
     async def _handle_media_player(
         self,

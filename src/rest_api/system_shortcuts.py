@@ -216,14 +216,14 @@ async def handle_reorder_shortcuts(request: web.Request) -> web.Response:
         return _json_response(False, error="System shortcut manager not initialized", status=503)
     try:
         body = await parse_json_object(request)
-        ordered_ids = body.get("ordered_ids") or body.get("ordered_keys", [])
+        ordered_ids = body.get("ordered_ids", body.get("ordered_keys", []))
         if not isinstance(ordered_ids, list):
             return _json_response(False, error="ordered_ids must be a list", status=400)
         validate_list(ordered_ids, "ordered_ids")
         if not all(isinstance(key, str) for key in ordered_ids):
             return _json_response(False, error="ordered_ids must be a list of strings", status=400)
         if not manager.reorder(ordered_ids):
-            return _json_response(False, error="Failed to reorder shortcuts", status=500)
+            return _json_response(False, error="Specify one or more distinct, known shortcuts", status=400)
         return _json_response(True, {"reordered": True, "count": len(ordered_ids)})
     except BadRequestError as exc:
         return exc.response()

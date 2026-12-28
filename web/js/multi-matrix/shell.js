@@ -10,6 +10,7 @@ const MultiMatrix = (() => {
     let current = null;
     let page = null;
     let leave = null;
+    let problemRevision = 0;
 
     /** Build an element. Text always goes in as text, so a name can never become markup. */
     function el(tag, attributes = {}, ...children) {
@@ -24,6 +25,7 @@ const MultiMatrix = (() => {
     }
 
     function showProblem(error) {
+        problemRevision++;
         const box = document.getElementById('mm-problem');
         box.textContent = error ? error.message || String(error) : '';
         box.hidden = !error;
@@ -46,9 +48,11 @@ const MultiMatrix = (() => {
     /** Run `work` now and every `seconds` until the user leaves the section. Never twice at a time. */
     async function repeat(seconds, signal, work) {
         while (!signal.aborted) {
+            const revision = problemRevision;
             try {
                 await work();
-                if (!signal.aborted) showProblem(null);
+                // A slower poll cannot dismiss an error reported while it was pending.
+                if (!signal.aborted && revision === problemRevision) showProblem(null);
             } catch (error) {
                 if (!signal.aborted) showProblem(error);
             }
@@ -87,10 +91,17 @@ const MultiMatrix = (() => {
         return sections.has(name) ? name : 'devices';
     };
 
+    function skipToView(event) {
+        event.preventDefault();
+        document.getElementById('mm-view').focus();
+    }
+
     async function start() {
         // theme-drawer.js applies the user's colours, but this page has no button for its drawer.
         for (const part of document.querySelectorAll('.theme-drawer, .theme-drawer-backdrop')) part.remove();
         const view = document.getElementById('mm-view');
+        // Preserve the requested section during connection and retries, too.
+        document.querySelector('a[href="#mm-view"]').addEventListener('click', skipToView);
         view.replaceChildren(el('p', { role: 'status' }, 'Connecting to the hub…'));
         showProblem(null);
         try {
@@ -108,11 +119,6 @@ const MultiMatrix = (() => {
             view.replaceChildren(el('button', { type: 'button', class: 'btn btn-secondary', onclick: start }, 'Try again'));
             return;
         }
-        // The fragment chooses the section. Skipping navigation must leave the draft open.
-        document.querySelector('a[href="#mm-view"]').addEventListener('click', (event) => {
-            event.preventDefault();
-            view.focus();
-        });
         document.getElementById('mm-tabs').replaceChildren(
             ...[...sections].map(([name, { title }]) => el('li', {}, el('a', { href: `#${name}` }, title))),
         );

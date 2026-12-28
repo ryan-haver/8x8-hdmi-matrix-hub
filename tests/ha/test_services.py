@@ -49,6 +49,15 @@ async def test_send_cec_command_to_display(hass: HomeAssistant, hub: MockHub, se
     ("service", "data"),
     [
         ("recall_preset", {"preset": 9}),
+        ("recall_preset", {"preset": True}),
+        ("recall_preset", {"preset": 2.9}),
+        ("switch_input", {"output": True, "input": 2}),
+        ("switch_input", {"output": 1.1, "input": 2}),
+        ("switch_input", {"output": 1, "input": True}),
+        ("switch_input", {"output": 1, "input": 2.9}),
+        ("switch_input", {"output": 1, "input": "2.9"}),
+        ("send_cec_command", {"port_type": "input", "port_num": True, "command": "power_on"}),
+        ("send_cec_command", {"port_type": "output", "port_num": 2.9, "command": "power_on"}),
         ("switch_input", {"output": 0, "input": 1}),
         ("switch_input", {"output": 1}),
         ("send_cec_command", {"port_type": "hdmi", "port_num": 1, "command": "power_on"}),
@@ -64,7 +73,14 @@ async def test_service_schema_rejects_invalid_data(
     hub.mock.mock_calls.clear()
     with pytest.raises(vol.Invalid):
         await _call(hass, service, data)
-    assert hub.all_posts() == []
+    assert hub.mock.mock_calls == []
+
+
+async def test_service_numeric_selectors(hass: HomeAssistant, hub: MockHub, setup_integration: MockConfigEntry) -> None:
+    await _call(hass, "switch_input", {"output": "2", "input": 5.0})
+    assert hub.posts("/api/output/2/source") == [{"input": 5}]
+    await _call(hass, "recall_preset", {"preset": "3"})
+    assert len(hub.posts("/api/preset/3")) == 1
 
 
 @pytest.mark.parametrize(

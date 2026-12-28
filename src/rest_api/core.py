@@ -14,6 +14,7 @@ from aiohttp import web
 
 import hub
 from device_codes import hdr_from_device, scaler_from_device
+from hub.runtime.actions import command_operation
 
 from .events import link_summary
 from .runtime import runtime_snapshot
@@ -349,6 +350,7 @@ async def handle_presets(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix device not configured", status=503)
 
     try:
+        from .control import restore_warning
         from .device_settings import get_preset_setting, preset_display_name
 
         # Get preset names from matrix status
@@ -394,7 +396,7 @@ async def handle_presets(request: web.Request) -> web.Response:
                 "save_endpoint": f"/api/preset/{i}/save",
             })
 
-        return _json_response(True, {"presets": presets})
+        return _json_response(True, {"presets": presets, "restore_warning": restore_warning(matrix_device)})
     except Exception as e:
         return _json_response(False, error=safe_error_message(e, "getting presets"), status=500)
 
@@ -457,69 +459,24 @@ async def handle_outputs(request: web.Request) -> web.Response:
 
 
 async def handle_set_input_name(request: web.Request) -> web.Response:
-    """Set the name of an input (sends to matrix and updates local cache)."""
-    from .utils import _input_names
-
-    matrix_device = get_matrix_device()
-
-    if matrix_device is None:
-        return _json_response(False, error="Matrix device not configured", status=503)
-
-    try:
-        input_num = int(request.match_info["input"])
-        if not 1 <= input_num <= 8:
-            return _json_response(False, error="Input must be between 1 and 8", status=400)
-    except (ValueError, KeyError):
-        return _json_response(False, error="Invalid input number", status=400)
-
-    try:
-        body = await parse_json_object(request)
-        name = body.get("name", "")
-        if not isinstance(name, str):
-            return _json_response(False, error="'name' must be a string", status=400)
-        name = name.strip()
-        if not name:
-            return _json_response(False, error="Name is required", status=400)
-        if len(name) > 32:
-            return _json_response(False, error="Name cannot exceed 32 characters", status=400)
-
-        # Send to matrix device
-        if matrix_device.connected:
-            success = await matrix_device.set_input_name(input_num, name)
-            if not success:
-                return _json_response(False, error="Failed to set name on matrix", status=500)
-
-        # Update local cache
-        _input_names[input_num] = name
-        _LOG.info(f"Input {input_num} renamed to: {name}")
-
-        # Persist to config file
-        _save_names_to_config()
-
-        return _json_response(
-            True, {"input": input_num, "name": name, "message": f"Input {input_num} renamed to '{name}'"}
-        )
-    except BadRequestError as exc:
-        return exc.response()
-    except Exception as e:
-        return _json_response(False, error=safe_error_message(e, "setting input name"), status=500)
+    return await _rename_port(request, "input")
 
 
 async def handle_set_output_name(request: web.Request) -> web.Response:
-    """Set the name of an output (sends to matrix and updates local cache)."""
-    from .utils import _output_names
+    return await _rename_port(request, "output")
 
+
+async def _rename_port(request: web.Request, kind: str) -> web.Response:
     matrix_device = get_matrix_device()
-
     if matrix_device is None:
         return _json_response(False, error="Matrix device not configured", status=503)
 
     try:
-        output_num = int(request.match_info["output"])
-        if not 1 <= output_num <= 8:
-            return _json_response(False, error="Output must be between 1 and 8", status=400)
+        port = int(request.match_info[kind])
+        if not 1 <= port <= 8:
+            return _json_response(False, error=f"{kind.title()} must be between 1 and 8", status=400)
     except (ValueError, KeyError):
-        return _json_response(False, error="Invalid output number", status=400)
+        return _json_response(False, error=f"Invalid {kind} number", status=400)
 
     try:
         body = await parse_json_object(request)
@@ -532,23 +489,21 @@ async def handle_set_output_name(request: web.Request) -> web.Response:
         if len(name) > 32:
             return _json_response(False, error="Name cannot exceed 32 characters", status=400)
 
-        # Send to matrix device
-        if matrix_device.connected:
-            success = await matrix_device.set_output_name(output_num, name)
-            if not success:
+        async with command_operation():
+            connected = matrix_device.connected
+            if connected and not await getattr(matrix_device, f"set_{kind}_name")(port, name):
                 return _json_response(False, error="Failed to set name on matrix", status=500)
-
-        # Update local cache
-        _output_names[output_num] = name
-        _LOG.info(f"Output {output_num} renamed to: {name}")
-
-        # Persist to config file
-        _save_names_to_config()
-
-        return _json_response(
-            True, {"output": output_num, "name": name, "message": f"Output {output_num} renamed to '{name}'"}
-        )
+            persisted = _save_names_to_config(kind, port, name, hardware_updated=connected)
+        data = {kind: port, "name": name, "hardware_updated": connected, "persisted": persisted}
+        if not connected and not persisted:
+            return _json_response(False, data, error="Matrix offline and name could not be saved", status=503)
+        message = f"{kind.title()} {port} renamed to '{name}'"
+        if not persisted:
+            message += " on the matrix only. The saved installation is unchanged."
+        elif not connected:
+            message += " in the saved installation only. The matrix is offline."
+        return _json_response(True, {**data, "message": message})
     except BadRequestError as exc:
         return exc.response()
     except Exception as e:
-        return _json_response(False, error=safe_error_message(e, "setting output name"), status=500)
+        return _json_response(False, error=safe_error_message(e, f"setting {kind} name"), status=500)

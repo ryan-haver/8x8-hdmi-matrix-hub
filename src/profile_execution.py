@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from config import Profile
+from hub.persistence.migrations import MigrationError, validate_profile_outputs
 
 _LOG = logging.getLogger("profile_execution")
 
@@ -20,10 +21,22 @@ class ProfileStateResult:
     errors: list[str] = field(default_factory=list)
 
 
+def profile_output_error(profile: Profile) -> str | None:
+    """Check every output before any macro, routing or settings command."""
+    try:
+        validate_profile_outputs({port: cfg.to_dict() for port, cfg in profile.outputs.items()})
+    except MigrationError as exc:
+        return str(exc)
+    return None
+
+
 async def apply_profile_state(
     profile: Profile, matrix_device: Any, skip: dict[int, set[str]] | None = None,
 ) -> ProfileStateResult:
     """Apply exactly the stored output state, checking each device answer."""
+    error = profile_output_error(profile)
+    if error:
+        return ProfileStateResult(failed_outputs=list(profile.outputs), errors=[error])
     result = ProfileStateResult()
     for output_num, cfg in sorted(profile.outputs.items()):
         skipped = (skip or {}).get(output_num, set())

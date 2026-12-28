@@ -4,6 +4,11 @@ import { expect, test } from './support';
 test('a startup retry recovers the requested section after a lost answer', async ({ page }) => {
   await page.route('**/api/multi-matrix', (route) => route.abort(), { times: 1 });
   await page.goto('/ui/multi-matrix#setup');
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await page.locator('a[href="#mm-view"]').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#mm-view')).toBeFocused();
+  await expect(page).toHaveURL(/#setup$/);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.locator('#mm-problem')).toBeHidden();
   await expect(page.getByRole('heading', { name: 'Cables', exact: true })).toBeVisible();
@@ -28,6 +33,24 @@ test('live cards drop stale state on failure and recover with edits made elsewhe
   await expect(pc.getByRole('heading')).toHaveText('Renamed desk', { timeout: 15_000 });
   await expect(pc.locator('[data-port="out3"] th')).toHaveText('Projector');
   await expect(page.locator('#mm-problem')).toBeHidden();
+});
+
+test('a pending poll preserves a newer error until a fresh poll succeeds', async ({ page }) => {
+  await page.goto('/ui/multi-matrix');
+  await expect(page.locator('.mm-card')).toHaveCount(3);
+  const visible = await page.evaluate(async () => {
+    const { repeat, showProblem } = (window as any).MultiMatrix;
+    const controller = new AbortController();
+    const messages: string[] = [];
+    await repeat(0, controller.signal, async () => {
+      const box = document.getElementById('mm-problem')!;
+      messages.push(box.hidden ? '' : box.textContent!);
+      if (messages.length === 1) showProblem(new Error('Release failed'));
+      if (messages.length === 3) controller.abort();
+    });
+    return messages;
+  });
+  expect(visible).toEqual(['', 'Release failed', '']);
 });
 
 test('polling releases completed timers and stops immediately on leaving', async ({ page }) => {

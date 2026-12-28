@@ -1,5 +1,23 @@
 # Agent allocation and execution ledger
 
+## Remediation integration checks — 2026-12-27
+
+Native independent reviewer `review_senders` approved tree `02071a21`
+against `a9e93e9a`. Its Windows loopback test, simulator and independent
+readback regressions passed locally. The next group combines isolated
+`fix_web`, `fix_persist`, `remedy_presets` and `remedy_clients` work.
+Early independent checks by `check_recovery` and `check_persistence`
+identified additional partial-read, interrupted-save and migration cases
+for the lead and persistence author to cover before staged review.
+Independent reviews by `review_catalogs`, `review_operations` and
+`review_interfaces` cleared the corrected changes. `review_cancels`
+checked the simulator cancellation assertion against the executor.
+The owner approved only the intended signal, driver, CEC and kiosk
+differences. The lead matched 463 existing references across the five
+browser projects and checked their staged LFS hashes. Final integration
+also covers neutral dialog focus, overlapping polls and startup navigation.
+No physical test or release approval is implied.
+
 ## Low-level audit remediation — 2026-12-27
 
 The owner requested all 37 findings against `a9e93e9a`. The integration

@@ -292,8 +292,7 @@ class HubRuntime:
             if force_refresh:
                 self.service.invalidate_preset_cache()
                 self.service.invalidate_cec_cache()
-            if self.service.connected:
-                await self.service.refresh_snapshot()
+            return self.service.connected and await self.service.refresh_snapshot(require_routing=force_refresh)
 
     async def _refresh_loop(self):
         while True:
@@ -502,30 +501,38 @@ class HubRuntime:
     def reconfiguring(self):
         return self._reconfigure_lock.locked()
 
-    def persist_uc_names(self):
+    def persist_uc_names(self, *, rename: tuple[str, int, str] | None = None) -> bool:
         """Persist live names only for the already authorized, saved address.
 
         Synchronous by design: no transition can interleave between the guard
         and the atomic write. Candidate/rollback notifications may arrive late.
         """
         if self.reconfiguring or self._stopping or self.address is None:
-            return
+            return False
         path = self.prepared.paths.config_dir / "config_state.json"
         if not path.exists():
-            return  # An environment bootstrap has not been adopted by setup.
+            return False  # An environment bootstrap has not been adopted by setup.
         previous = json.loads(path.read_text(encoding="utf-8"))
         if (previous.get("host"), int(previous.get("port") or 443)) != (self.address.host, self.address.port):
-            return  # Transient REST reconfiguration must not become permanent.
-        names = self.service.names.snapshot()
+            return False  # Transient REST reconfiguration must not become permanent.
         updated = dict(previous)
-        updated.update(
-            input_names={str(k): v for k, v in names["inputs"].items()},
-            output_names={str(k): v for k, v in names["outputs"].items()},
-        )
+        if rename is None:
+            names = self.service.names.snapshot()
+            updated.update(
+                input_names={str(k): v for k, v in names["inputs"].items()},
+                output_names={str(k): v for k, v in names["outputs"].items()},
+            )
+        else:
+            # A REST edit is authoritative for one label only. In particular,
+            # the other labels may not yet have been loaded from the device.
+            kind, port, name = rename
+            key = f"{kind}_names"
+            updated[key] = {**previous.get(key, {}), str(port): name}
         if updated != previous:
             from _file_io import atomic_write_json
 
             atomic_write_json(path, updated)
+        return True
 
     async def reconfigure(self, address: MatrixAddress, *, persist=False) -> ReconfigureResult:
         if self.shared_only:

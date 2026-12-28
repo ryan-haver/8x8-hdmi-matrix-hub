@@ -154,7 +154,8 @@ class ConfirmDialog {
             const active = document.activeElement;
             if (active === cancel || (active !== confirm && e.shiftKey)) confirm.focus();
             else cancel.focus();
-        } else if (!this.element.contains(e.target) && (e.key === 'Enter' || e.key === ' ')) {
+        } else if ((e.key === 'Enter' || e.key === ' ') &&
+                   (e.target === this.element || !this.element.contains(e.target))) {
             e.preventDefault();
         }
     };

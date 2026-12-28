@@ -470,41 +470,35 @@ async def update_output_names(output_names: dict[int, str]):
         _output_names = output_names.copy()
 
 
-def _save_names_to_config():
-    """
-    Save current input and output names to config file.
-    Called when names are changed via the web UI.
-    """
-    if _config_file is None:
-        _LOG.warning("Cannot save names: config file path not set")
-        return False
-
+def _save_names_to_config(kind: str, port: int, name: str, *, hardware_updated: bool) -> bool:
+    """Called inside the rename transaction, while the target is still bound."""
     try:
-        # Load existing config
-        config = {}
-        if _config_file.exists():
-            with open(_config_file) as f:
-                config = json.load(f)
-
-        # Update names (convert int keys to strings for JSON)
-        config["input_names"] = {str(k): v for k, v in _input_names.items()}
-        config["output_names"] = {str(k): v for k, v in _output_names.items()}
-
-        # Save back atomically
-        from _file_io import atomic_write_json
-        atomic_write_json(_config_file, config)
-
         if _runtime is not None:
-            for port, name in _input_names.items():
-                _runtime.service.names.set_input_name(port, name)
-            for port, name in _output_names.items():
-                _runtime.service.names.set_output_name(port, name)
+            if not _runtime.persist_uc_names(rename=(kind, port, name)):
+                return False
+            getattr(_runtime.service.names, f"set_{kind}_name")(port, name)
             _runtime.notify_catalog_changed()
+            return True
 
-        _LOG.info(f"Saved port names to {_config_file}")
+        # Standalone deployments have no runtime or UC persistence owner.
+        labels = _input_names if kind == "input" else _output_names
+        if hardware_updated:
+            labels[port] = name
+        if _config_file is None:
+            return False
+        config = json.loads(_config_file.read_text(encoding="utf-8")) if _config_file.exists() else {}
+        if config.get("host") and (config["host"], int(config.get("port") or 443)) != (
+            _matrix_device.host, _matrix_device.port
+        ):
+            return False
+        config.setdefault(f"{kind}_names", {})[str(port)] = name
+        from _file_io import atomic_write_json
+
+        atomic_write_json(_config_file, config)
+        labels[port] = name
         return True
-    except Exception as e:
-        _LOG.exception(f"Failed to save port names: {e}")
+    except Exception:
+        _LOG.exception("Failed to save port name")
         return False
 
 

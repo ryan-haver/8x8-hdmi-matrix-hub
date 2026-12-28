@@ -148,6 +148,63 @@ def flat_map_records(filename: str, payload: Mapping) -> dict[str, dict]:
     return {key: dict(value) for key, value in payload.items() if predicate(key) and isinstance(value, Mapping)}
 
 
+def validate_profile_outputs(outputs: Any) -> None:
+    """Validate the entire routing map before conversion, persistence or execution."""
+    from device_codes import SCALER_MODES
+
+    if not isinstance(outputs, Mapping):
+        raise MigrationError("'outputs' must be an object")
+    seen = set()
+    for port, settings in outputs.items():
+        if str(port) not in ("1", "2", "3", "4", "5", "6", "7", "8") or str(port) in seen:
+            raise MigrationError("Invalid or duplicate output number")
+        seen.add(str(port))
+        if not isinstance(settings, Mapping):
+            raise MigrationError(f"Output {port} must be an object")
+        source = settings.get("input")
+        if type(source) is not int or not 1 <= source <= 8:
+            raise MigrationError(f"Output {port}: input must be an integer from 1 to 8")
+        for field in ("enabled", "audio_mute", "arc"):
+            if field == "arc" and settings.get(field) is None:
+                continue
+            if field in settings and not isinstance(settings[field], bool):
+                raise MigrationError(f"Output {port}: {field} must be true or false")
+        scalers = []
+        for field in ("scaler_mode", "scaler"):
+            value = settings.get(field)
+            if value is not None:
+                if type(value) is not int or value not in SCALER_MODES:
+                    raise MigrationError(f"Output {port}: {field} must be one of {sorted(SCALER_MODES)}")
+                scalers.append(value)
+        if len(set(scalers)) > 1:
+            raise MigrationError(f"Output {port}: scaler_mode and scaler disagree")
+
+
+class ShortcutIdentityConflictError(MigrationError):
+    """Two shortcut names would overwrite each other during migration."""
+
+
+def _check_shortcut_identity(seen: dict[str, str], key: str) -> None:
+    normalized = _normalize_shortcut_key(key.strip())
+    if not normalized:
+        raise MigrationError("system_shortcuts.json: legacy record has no identity")
+    if normalized in seen:
+        raise ShortcutIdentityConflictError(f"system_shortcuts.json: duplicate identities {seen[normalized]!r} and {key!r}")
+    seen[normalized] = key
+
+
+def canonical_shortcut_map(payload: Mapping) -> dict:
+    """Index versioned shortcut records and their extensions by the same identity."""
+    result = {}
+    seen: dict[str, str] = {}
+    for key, value in payload.items():
+        if is_shortcut_key(key.strip()):
+            _check_shortcut_identity(seen, key)
+            key = _normalize_shortcut_key(key.strip())
+        result[key] = value
+    return result
+
+
 def validate_payload(filename: str, payload: Any) -> None:
     """Reject shapes that readers would otherwise silently discard or default.
 
@@ -215,7 +272,9 @@ def validate_payload(filename: str, payload: Any) -> None:
             for key in ("steps", "actions", "items", "macros", "execution_log", "execution_history"):
                 if key in record and not isinstance(record[key], list):
                     raise MigrationError(f"{filename}: {key} must be a list")
-            if "outputs" in record:
+            if collection == "profiles":
+                validate_profile_outputs(record.get("outputs", {}))
+            elif "outputs" in record:
                 for port, setting in record["outputs"].items():
                     if not str(port).isdigit() or not isinstance(setting, Mapping):
                         raise MigrationError(f"{filename}: invalid output settings")
@@ -285,6 +344,7 @@ def validate_payload(filename: str, payload: Any) -> None:
                 raise MigrationError(f"{filename}: {key} must be a list")
         return
     if filename in ("flic_buttons.json", "system_shortcuts.json"):
+        shortcut_keys: dict[str, str] = {}
         if isinstance(payload, list):
             if any(not isinstance(item, Mapping) for item in payload):
                 raise MigrationError(f"{filename}: invalid legacy record list")
@@ -297,7 +357,8 @@ def validate_payload(filename: str, payload: Any) -> None:
                 )
                 if not isinstance(identity, str) or not identity:
                     raise MigrationError(f"{filename}: legacy record has no identity")
-                identity = _normalize_shortcut_key(identity) if filename == "system_shortcuts.json" else identity
+                if filename == "system_shortcuts.json":
+                    _check_shortcut_identity(shortcut_keys, identity)
                 if identity in identities or (filename == "flic_buttons.json" and not is_button_key(identity)):
                     raise MigrationError(f"{filename}: invalid or duplicate legacy identity")
                 identities.add(identity)
@@ -314,9 +375,15 @@ def validate_payload(filename: str, payload: Any) -> None:
                     raise MigrationError(f"{filename}: current button must be an object")
                 if isinstance(value, Mapping) and value.get("bdaddr", key) != key:
                     raise MigrationError(f"{filename}: conflicting button address")
-            elif filename == "system_shortcuts.json" and is_shortcut_key(key):
+            elif filename == "system_shortcuts.json" and is_shortcut_key(key.strip()):
                 if not isinstance(value, Mapping):
                     raise MigrationError(f"{filename}: invalid shortcut record")
+                _check_shortcut_identity(shortcut_keys, key)
+                record_key = value.get("key", key)
+                if not isinstance(record_key, str) or (
+                    _normalize_shortcut_key(record_key.strip()) != _normalize_shortcut_key(key.strip())
+                ):
+                    raise MigrationError(f"{filename}: conflicting shortcut keys {key!r} and {record_key!r}")
                 if "params" in value and not isinstance(value["params"], Mapping):
                     raise MigrationError(f"{filename}: invalid shortcut params")
                 if "order" in value:
@@ -423,6 +490,9 @@ def storage_payload(filename: str, old: Any, new: Mapping) -> dict:
         result[collection] = [_storage_record(records.get(identify(r), {}), r, fields) for r in new[collection]]
         return result
     if filename in ("system_shortcuts.json", "flic_buttons.json"):
+        if filename == "system_shortcuts.json":
+            old = canonical_shortcut_map(old)
+            new = canonical_shortcut_map(new)
         predicate = is_button_key if filename == "flic_buttons.json" else is_shortcut_key
         fields = {"bdaddr", "name", "serial"} if filename == "flic_buttons.json" else _SHORTCUT_FIELDS
         result = {k: v for k, v in old.items() if not predicate(k)}
@@ -645,7 +715,7 @@ def _migrate_shortcuts_v1(payload: Any) -> Any:
             if key_text == SCHEMA_VERSION_KEY:
                 continue
             if not is_shortcut_key(key_text):
-                metadata[key_text] = value
+                metadata[key] = value
                 continue
             if not isinstance(value, Mapping):
                 raise MigrationError(f"invalid shortcut record: {key_text}")

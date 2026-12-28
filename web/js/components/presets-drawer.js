@@ -64,6 +64,7 @@ class PresetsDrawer {
                     </button>
                 </div>
             </div>
+            <p id="preset-restore-warning" class="error-hint" role="alert" hidden></p>
             <div class="drawer-content" id="presets-drawer-content">
                 <p class="loading-hint">Loading presets...</p>
             </div>
@@ -144,11 +145,36 @@ class PresetsDrawer {
         else this.open();
     }
 
+    showRestoreWarning(warning) {
+        const notice = this.container.querySelector('#preset-restore-warning');
+        if (!warning?.reconciliation_required) {
+            notice.textContent = '';
+            notice.hidden = true;
+            return;
+        }
+        const result = warning.saved === true ? 'saved' :
+            warning.saved === false ? 'save failed' : 'save unconfirmed';
+        const routes = warning.failed_restore.map(output =>
+            `output ${output} to input ${warning.expected[String(output)]}`).join(', ');
+        notice.textContent = `Preset ${warning.preset} · ${result}. Previous picture unconfirmed. ` +
+            `Check and restore ${routes}. Saves are blocked until the hub verifies those routes.`;
+        notice.hidden = false;
+    }
+
+    async saveFailed(err) {
+        const detail = err.body?.data;
+        if (typeof detail?.reconciliation_required === 'boolean') this.showRestoreWarning(detail);
+        toast.error(detail?.reconciliation_required ? 'Check the previous picture before saving again.' : err.message);
+        // A lost reply may also hide a partial save. Refresh evidence without repeating the write.
+        await this.loadPresets();
+    }
+
     async loadPresets() {
         try {
             const result = await api.getPresets();
             if (result?.success && result?.data?.presets) {
                 this.presets = result.data.presets;
+                this.showRestoreWarning(result.data.restore_warning);
                 // Update state's copy of preset names/routings too
                 const statePresets = {};
                 this.presets.forEach(p => {
@@ -425,7 +451,7 @@ class PresetsDrawer {
                     toast.success(`Active routing saved to Preset ${presetNum}`);
                     await this.loadPresets();
                 } catch (err) {
-                    toast.error(`Failed to save preset: ${err.message}`);
+                    await this.saveFailed(err);
                 }
             });
         });
@@ -450,7 +476,7 @@ class PresetsDrawer {
                     toast.success(`Custom routing saved to Preset ${presetNum}`);
                     await this.loadPresets();
                 } catch (err) {
-                    toast.error(`Failed to save preset: ${err.message}`);
+                    await this.saveFailed(err);
                 }
             });
         });

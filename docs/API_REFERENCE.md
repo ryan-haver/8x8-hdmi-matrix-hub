@@ -40,12 +40,19 @@ v2.10.0 introduced the following breaking changes:
 ### Input Validation
 
 - **`POST /api/cec/macro`**: Validates all commands against a whitelist and all targets against the format `input_N` or `output_N`. Invalid commands or targets return `400` with descriptive error messages
-- **`PUT /api/profile/{id}`**: Only whitelisted fields are accepted. Unknown fields are silently ignored with a warning log
+- **`PUT /api/profile/{id}`**: Only listed fields are accepted. Sending `description` returns HTTP 400. Other unknown fields are ignored with a warning log.
 
 ### Accepted Fields Whitelist (Profile Update)
 
 The following fields are accepted by `PUT /api/profile/{id}`:
-`name`, `icon`, `outputs`, `cec_config`, `macros`, `power_on_macro`, `power_off_macro`, `pinned`, `pin_order`, `favorite`, `dashboard_visible`, `password_protected`, `passcode_hash`, `description`
+`name`, `icon`, `outputs`, `cec_config`, `macros`, `power_on_macro`, `power_off_macro`, `pinned`, `pin_order`, `favorite`, `dashboard_visible`, `password_protected`, `passcode`, `current_passcode`, `remove_passcode`
+
+### Importing favorites
+
+`PUT /api/device-settings/favorite-presets` replaces the list by default.
+Include `"merge": true` to add the supplied numbers to existing favorites
+without removing or duplicating any. The browser only imports local
+favorites on request and retains the original until each write succeeds.
 
 ## Base URL
 
@@ -207,6 +214,28 @@ expire the cache. `routing_source` says where the routing came from:
   empty. It is never presented as read from the matrix.
 
 Names (and favourites) are the hub's (web app) data (BE-36).
+
+`data.restore_warning` is normally null. When a custom save leaves the
+previous picture unconfirmed, it contains the preset number, `saved`
+(true, false or unknown), `restored`, `failed_restore` output numbers and
+`expected` original inputs keyed by output. Check each affected display
+before using the matrix again. The warning survives a restart at the
+same endpoint.
+
+#### POST /api/preset/{preset}/save
+
+An empty object saves the current picture. Supplying `routing` temporarily
+switches the specified outputs. The hub requires a fresh complete selector
+read first and checks the original picture after restoring it. Check
+`slot_verified` for independent slot confirmation and `fallback_persisted`
+for the local copy. A save can reach the matrix even if restoration fails.
+
+An unconfirmed restore returns HTTP 500 with `reconciliation_required`.
+Use the routing controls to restore the indicated inputs. While the
+warning is active, a save request only checks the picture and returns
+HTTP 409. A cleared warning has `reconciliation_required: false`.
+Inspect the saved slot before deciding whether a new save is needed.
+Never automatically retry a write after a lost response.
 
 ```bash
 curl http://localhost:8080/api/presets
@@ -722,7 +751,7 @@ curl -X PUT http://localhost:8080/api/profile/movie_night \
   -d '{"icon": "🎥", "power_on_macro": "theater_mode"}'
 ```
 
-**Accepted fields**: `name`, `icon`, `outputs`, `cec_config`, `macros`, `power_on_macro`, `power_off_macro`, `pinned`, `pin_order`, `favorite`, `dashboard_visible`, `password_protected`, `passcode_hash`, `description`. Unknown fields are silently ignored.
+**Accepted fields**: `name`, `icon`, `outputs`, `cec_config`, `macros`, `power_on_macro`, `power_off_macro`, `pinned`, `pin_order`, `favorite`, `dashboard_visible`, `password_protected`, `passcode`, `current_passcode`, `remove_passcode`. Profile descriptions are unsupported. A request containing `description` returns HTTP 400.
 
 **Output settings** (create and edit): each output takes `input` (1-8),
 `enabled`, `audio_mute`, and the optional `hdr_mode` (1-3), `hdcp_mode`,

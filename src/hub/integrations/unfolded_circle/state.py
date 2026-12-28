@@ -18,6 +18,7 @@ from .entities import (
     extract_presets,
     is_shared_entity,
     normalize_snapshot,
+    source_labels,
 )
 
 
@@ -443,7 +444,7 @@ class EntityStateProjector:
         if not _valid_input_port(input_num, self.port_count):
             return
         self.routed_inputs[output_num] = int(input_num)
-        source_name = self.input_names.get(int(input_num), f"Input {input_num}")
+        source_name = source_labels(self.input_names)[input_num]
         mp_id = f"media_player.output_{output_num}"
         if mp_id in self.truth:
             self.truth[mp_id]["source"] = source_name
@@ -619,7 +620,8 @@ class EntityStateProjector:
                     if 1 <= port <= self.port_count and isinstance(v, str) and v.strip():
                         self.output_names[port] = v.strip()
 
-        source_list = [self.input_names[i] for i in range(1, self.port_count + 1)]
+        labels = source_labels(self.input_names)
+        source_list = list(labels.values())
 
         for n in range(1, self.port_count + 1):
             in_name = self.input_names[n]
@@ -650,7 +652,7 @@ class EntityStateProjector:
             # Keep currently routed input label in sync after input rename
             routed = self.routed_inputs.get(n)
             if routed is not None and _valid_input_port(routed, self.port_count):
-                new_src_label = self.input_names[routed]
+                new_src_label = labels[routed]
                 self.truth[mp_id]["source"] = new_src_label
                 if self.include_select and f"select.output_{n}_source" in self.truth:
                     self.truth[f"select.output_{n}_source"]["current_option"] = new_src_label

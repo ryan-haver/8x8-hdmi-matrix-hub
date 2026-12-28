@@ -8,7 +8,8 @@ import logging
 
 from aiohttp import web
 
-from device_codes import CEC_OUTPUT_COMMANDS
+from cec_commands import INPUT_CEC_COMMANDS, OUTPUT_CEC_COMMANDS
+from device_codes import CEC_INPUT_COMMANDS, CEC_OUTPUT_COMMANDS
 from hub.runtime.actions import direct_command
 
 from .utils import _json_response, get_input_names, get_matrix_device, safe_error_message
@@ -37,8 +38,8 @@ async def handle_cec_input(request: web.Request) -> web.Response:
             return _json_response(False, error="Input must be 1-8", status=400)
 
         # Use the unified send_cec method
-        if command.upper() not in matrix_device.CEC_COMMAND_MAP:
-            available = ", ".join(sorted(k.lower() for k in matrix_device.CEC_COMMAND_MAP.keys()))
+        if command.upper() not in CEC_INPUT_COMMANDS:
+            available = ", ".join(sorted(k.lower() for k in CEC_INPUT_COMMANDS))
             return _json_response(False, error=f"Unknown command '{command}'. Available: {available}", status=400)
 
         input_name = input_names.get(input_num, f"Input {input_num}")
@@ -122,44 +123,10 @@ async def handle_cec_output(request: web.Request) -> web.Response:
 
 async def handle_cec_commands(request: web.Request) -> web.Response:
     """List available CEC commands."""
-    matrix_device = get_matrix_device()
-
-    if matrix_device is None:
-        # Return static list if no device
-        commands = [
-            "power_on",
-            "power_off",
-            "up",
-            "down",
-            "left",
-            "right",
-            "select",
-            "menu",
-            "back",
-            "play",
-            "pause",
-            "stop",
-            "volume_up",
-            "volume_down",
-            "mute",
-        ]
-        return _json_response(
-            True,
-            {
-                "input_commands": commands,
-                "output_commands": commands,
-                "usage": {
-                    "input": "POST /api/cec/input/{1-8}/{command}",
-                    "output": "POST /api/cec/output/{1-8}/{command}",
-                },
-            },
-        )
-
-    commands = sorted(k.lower() for k in matrix_device.CEC_COMMAND_MAP.keys())
     return _json_response(
         True,
         {
-            "input_commands": commands,
+            "input_commands": sorted(k.lower() for k in CEC_INPUT_COMMANDS),
             "output_commands": sorted(k.lower() for k in CEC_OUTPUT_COMMANDS),
             "usage": {
                 "input": "POST /api/cec/input/{1-8}/{command}",
@@ -307,19 +274,9 @@ async def handle_cec_commands_by_type(request: web.Request) -> web.Response:
     try:
         device_type = request.match_info.get("type", "input")
 
-        # Import from parent package
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-
         if device_type == "input":
-            from cec_commands import INPUT_CEC_COMMANDS
-
             commands = INPUT_CEC_COMMANDS
         elif device_type == "output":
-            from cec_commands import OUTPUT_CEC_COMMANDS
-
             commands = OUTPUT_CEC_COMMANDS
         else:
             return _json_response(False, error="Type must be 'input' or 'output'", status=400)

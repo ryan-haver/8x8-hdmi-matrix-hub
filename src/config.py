@@ -8,7 +8,7 @@ Configuration module for OREI HDMI Matrix integration.
 import json
 import logging
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from password import ensure_hashed_passcode, needs_passcode
@@ -424,6 +424,12 @@ class Profile:
     # untouched on disk; public serializers exclude these private fields.
     _unknown_fields: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        # Older catalogs and API clients can supply integer strings. Keep
+        # favorite sorting and auto-pin assignment numeric in every candidate.
+        if isinstance(self.pin_order, str):
+            self.pin_order = int(self.pin_order)
+
     def is_password_protected(self) -> bool:
         """True if a passcode is needed to run this profile (the flag or a stored hash; fails closed)."""
         return self.password_protected or needs_passcode(self.passcode_hash)
@@ -470,6 +476,9 @@ class Profile:
         for private diagnostics; the disk writer merges the original raw fields
         independently of the public projection.
         """
+        from hub.persistence.migrations import validate_profile_outputs
+
+        validate_profile_outputs(data.get("outputs", {}))
         outputs = {}
         for k, v in data.get("outputs", {}).items():
             outputs[int(k)] = SceneOutput.from_dict(v)
@@ -620,7 +629,7 @@ class ProfileManager:
             raise MigrationError(f"{self.profiles_file}: PIN rehash could not be saved")
         return True
 
-    def save(self) -> bool:
+    def save(self, profiles: dict[str, Profile] | None = None) -> bool:
         """Save profiles to file atomically.
 
         The on-disk payload preserves:
@@ -636,15 +645,31 @@ class ProfileManager:
         try:
             os.makedirs(self.config_dir, exist_ok=True)
             data: dict[str, Any] = {"version": 2}
-            data["profiles"] = [p.to_dict(include_hash=True) for p in self._profiles.values()]
+            if profiles is None:
+                profiles = self._profiles
+            data["profiles"] = [p.to_dict(include_hash=True) for p in profiles.values()]
             from hub.persistence.migrations import save_versioned_json
 
-            save_versioned_json(self.profiles_file, data)
-            _LOG.info("Saved %d profiles", len(self._profiles))
+            if not save_versioned_json(self.profiles_file, data):
+                return False
+            _LOG.info("Saved %d profiles", len(profiles))
             return True
         except Exception as ex:
             _LOG.error("Failed to save profiles: %s", ex)
             return False
+
+    def _commit(self, profiles: dict[str, Profile]) -> None:
+        """Publish only the catalog that passed schema validation and atomic save."""
+        if not self.save(profiles):
+            raise OSError("Failed to save profiles")
+        self._profiles = profiles
+
+    def reorder_profiles(self, changes: list[tuple[str, dict[str, Any]]]) -> None:
+        """Save all valid order changes as one catalog edit."""
+        profiles = self._profiles.copy()
+        for profile_id, updates in changes:
+            profiles[profile_id] = replace(profiles[profile_id], **updates)
+        self._commit(profiles)
 
     def list_profiles(self) -> list[dict[str, Any]]:
         """
@@ -701,6 +726,9 @@ class ProfileManager:
         the profile being replaced, so overwriting a protected profile never
         drops its protection (SEC-05).
         """
+        from hub.persistence.migrations import validate_profile_outputs
+
+        validate_profile_outputs(outputs)
         existing = self._profiles.get(profile_id)
         if password_protected is None:
             password_protected = existing.password_protected if existing else False
@@ -745,8 +773,7 @@ class ProfileManager:
             password_protected=password_protected,
             passcode_hash=passcode_hash,
         )
-        self._profiles[profile_id] = profile
-        self.save()
+        self._commit({**self._profiles, profile_id: profile})
         return profile
 
     def update_profile(
@@ -772,11 +799,15 @@ class ProfileManager:
         if profile is None:
             return None
 
+        profile = replace(profile, pin_order=profile.pin_order if pin_order is None else pin_order)
         if name is not None:
             profile.name = name
         if icon is not None:
             profile.icon = icon
         if outputs is not None:
+            from hub.persistence.migrations import validate_profile_outputs
+
+            validate_profile_outputs(outputs)
             profile.outputs = {int(k): SceneOutput.from_dict(v) for k, v in outputs.items()}
         if cec_config is not None:
             profile.cec_config = CecConfig.from_dict(cec_config)
@@ -788,8 +819,6 @@ class ProfileManager:
             profile.power_off_macro = power_off_macro if power_off_macro else None
         if pinned is not None:
             profile.pinned = pinned
-        if pin_order is not None:
-            profile.pin_order = pin_order
         if favorite is not None:
             profile.favorite = favorite
         if dashboard_visible is not None:
@@ -801,7 +830,7 @@ class ProfileManager:
         if passcode_hash is not None:
             profile.passcode_hash = passcode_hash
 
-        self.save()
+        self._commit({**self._profiles, profile_id: profile})
         return profile
 
     # ------------------------------------------------------------------
@@ -839,8 +868,9 @@ class ProfileManager:
     def delete_profile(self, profile_id: str) -> bool:
         """Delete a profile by ID."""
         if profile_id in self._profiles:
-            del self._profiles[profile_id]
-            self.save()
+            profiles = self._profiles.copy()
+            del profiles[profile_id]
+            self._commit(profiles)
             return True
         return False
 

@@ -13,6 +13,8 @@ import pytest
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import translation
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
@@ -195,6 +197,54 @@ async def test_reconfigure_changes_address(hass: HomeAssistant, hub: MockHub, se
     assert result["reason"] == "reconfigure_successful"
     assert entry.data == {"host": "192.0.2.20", "port": 8081}
     assert coordinator(entry).client.base_url == "http://192.0.2.20:8081"  # reloaded with the new address
+
+
+@pytest.mark.parametrize("mac_during_move", [True, False])
+async def test_address_entry_moves_and_releases_old_port(
+    hass: HomeAssistant, hub: MockHub, mac_during_move: bool
+) -> None:
+    device = hub.fixture_copy("/api/status/device")
+    offline = {"success": False, "data": None, "error": "Matrix not connected"}
+    hub.set_response("/api/status/device", offline, 503)
+    old = f"{HOST}:{PORT}"
+    entry = MockConfigEntry(domain=DOMAIN, data=USER_INPUT, unique_id=old)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    devices = dr.async_get(hass)
+    registry = er.async_get(hass)
+    device_id = devices.async_get_device(identifiers={(DOMAIN, old)}).id
+    button_id = registry.async_get_entity_id("button", DOMAIN, f"{old}_preset_1")
+    assert button_id
+
+    if mac_during_move:
+        hub.set_response("/api/status/device", device)
+    move = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(move["flow_id"], {"host": HOST, "port": PORT + 1})
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+    moved = MAC if mac_during_move else f"{HOST}:{PORT + 1}"
+    assert entry.unique_id == moved
+    assert registry.async_get(button_id).unique_id == f"{moved}_preset_1"
+    assert devices.async_get(device_id).identifiers == {(DOMAIN, moved)}
+
+    hub.set_response("/api/status/device", offline, 503)
+    add = await _start_flow(hass)
+    added = await hass.config_entries.flow.async_configure(add["flow_id"], USER_INPUT)
+    assert added["type"] is FlowResultType.CREATE_ENTRY
+    assert added["result"].unique_id == old
+    await hass.async_block_till_done()
+    assert devices.async_get_device(identifiers={(DOMAIN, old)}).id != device_id
+
+    if not mac_during_move:
+        hub.host_responses[(f"http://{HOST}:{PORT + 1}", "/api/status/device")] = device
+        hub.register()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.unique_id == MAC
+    assert devices.async_get(device_id).identifiers == {(DOMAIN, MAC)}
+    assert registry.async_get(button_id).unique_id == f"{MAC}_preset_1"
+    assert registry.async_get(button_id).device_id == device_id
 
 
 async def test_reconfigure_other_matrix_aborts(hass: HomeAssistant, hub: MockHub, setup_integration) -> None:

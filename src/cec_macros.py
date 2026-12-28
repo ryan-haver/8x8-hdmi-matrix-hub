@@ -13,7 +13,7 @@ import asyncio
 import logging
 import os
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -222,18 +222,21 @@ class MacroManager:
         self._macros = {raw["id"]: CecMacro.from_dict(raw) for raw in data["macros"]}
         return True
 
-    def save(self) -> bool:
+    def save(self, macros: dict[str, CecMacro] | None = None) -> bool:
         """Save macros to file atomically."""
         if _write_blocked(self.macros_file):
             _LOG.error("Refusing to save cec_macros.json: %s", _block_reason(self.macros_file))
             return False
         try:
             os.makedirs(self.config_dir, exist_ok=True)
-            data = {"version": 1, "macros": [m.to_dict() for m in self._macros.values()]}
+            if macros is None:
+                macros = self._macros
+            data = {"version": 1, "macros": [m.to_dict() for m in macros.values()]}
             from hub.persistence.migrations import save_versioned_json as atomic_write_json
 
-            atomic_write_json(self.macros_file, data)
-            _LOG.info("Saved %d macros", len(self._macros))
+            if not atomic_write_json(self.macros_file, data):
+                return False
+            _LOG.info("Saved %d macros", len(macros))
             return True
         except Exception as ex:
             _LOG.error("Failed to save macros: %s", ex)
@@ -242,6 +245,11 @@ class MacroManager:
     # -------------------------------------------------------------------------
     # CRUD Operations
     # -------------------------------------------------------------------------
+
+    def _commit(self, macros: dict[str, CecMacro]) -> None:
+        if not self.save(macros):
+            raise OSError("Failed to save macros")
+        self._macros = macros
 
     def list_macros(self) -> list[dict[str, Any]]:
         """
@@ -301,8 +309,7 @@ class MacroManager:
             steps=parsed_steps,
         )
 
-        self._macros[macro_id] = macro
-        self.save()
+        self._commit({**self._macros, macro_id: macro})
         _LOG.info("Created macro: %s (%s)", name, macro_id)
         return macro
 
@@ -334,6 +341,7 @@ class MacroManager:
         if macro is None:
             return None
 
+        macro = replace(macro)
         if name is not None:
             macro.name = name
         if icon is not None:
@@ -350,7 +358,7 @@ class MacroManager:
             macro.dashboard_order = dashboard_order
 
         macro.update_timestamp()
-        self.save()
+        self._commit({**self._macros, macro_id: macro})
         _LOG.info("Updated macro: %s", macro_id)
         return macro
 
@@ -386,8 +394,9 @@ class MacroManager:
         :return: True if deleted, False if not found
         """
         if macro_id in self._macros:
-            del self._macros[macro_id]
-            self.save()
+            macros = self._macros.copy()
+            del macros[macro_id]
+            self._commit(macros)
             _LOG.info("Deleted macro: %s", macro_id)
             return True
         return False

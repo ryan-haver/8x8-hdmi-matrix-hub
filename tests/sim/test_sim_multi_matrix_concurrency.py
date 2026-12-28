@@ -189,7 +189,20 @@ async def test_a_cancel_at_any_moment_ends_every_run_honestly(rig, tmp_path, see
         runs = [item for item in await asyncio.gather(*map(start_and_cancel, range(10))) if item]
         assert runs, f"seed {seed}"
         for item in runs:
-            assert set(states(item)) <= {"confirmed", "failed", "cancelled"}, f"seed {seed}"
+            # A send gate can refuse a step before the cancellation arrives.
+            # Its dependents then finish as skipped, with no device outcome.
+            # Require the receipt to trace each skip back to a refused send.
+            refused = set()
+            for step in item["steps"]:
+                if step["state"] == "skipped":
+                    assert step["outcome"] is None, (seed, item)
+                    assert step["detail"] in {f"{key} was not confirmed" for key in refused}, (seed, item)
+                    refused.add(step["step_id"])
+                else:
+                    assert step["state"] in {"confirmed", "failed", "cancelled"}, (seed, item)
+                    if step["state"] == "failed":
+                        assert step["outcome"] in {"unreachable_before_send", "policy_rejected"}, (seed, item)
+                        refused.add(step["step_id"])
         rig.agrees_with(*runs)
         assert await fences(service) == []
         after = await run(service, "live", "last")

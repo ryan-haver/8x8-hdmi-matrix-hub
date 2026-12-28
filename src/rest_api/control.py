@@ -3,10 +3,13 @@ Control endpoints for preset, switch, and power operations.
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 
 from aiohttp import web
 
+from _file_io import atomic_write_json
 from hub.runtime.actions import command_operation, direct_command, run_rest_action
 
 from .utils import _json_response, get_input_names, get_matrix_device, require_connected, safe_error_message
@@ -402,132 +405,233 @@ async def handle_output_source(request: web.Request) -> web.Response:
         return _json_response(False, error=safe_error_message(e, "setting output source"), status=500)
 
 
+def _restore_path(matrix):
+    """One recovery record per endpoint, in the same data directory as the preset catalog."""
+    from .device_settings import _settings_path
+
+    if _settings_path is None:
+        raise RuntimeError("Preset storage has not been initialized")
+    endpoint = f"{matrix.host}:{matrix.port}".encode()
+    return _settings_path.parent / f"preset_restore_{hashlib.sha256(endpoint).hexdigest()}.json"
+
+
+def restore_warning(matrix) -> dict | None:
+    from .device_settings import _settings_path
+
+    if _settings_path is None:  # Transport-only adapters have no preset store.
+        return None
+    try:
+        return json.loads(_restore_path(matrix).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def _valid_selector(value) -> bool:
+    return type(value) is int and 1 <= value <= 8
+
+
+async def _fresh_routing(matrix) -> dict[int, int]:
+    try:
+        status = await matrix.get_status(force_refresh=True)
+        selectors = status.get("routing") if isinstance(status, dict) else None
+        # The firmware can append an "All Output" row after the eight physical outputs.
+        if isinstance(selectors, list) and len(selectors) in (8, 9) and all(map(_valid_selector, selectors[:8])):
+            return dict(enumerate(selectors[:8], 1))
+    except Exception:
+        _LOG.warning("Could not verify the live routing", exc_info=True)
+    return {}
+
+
+def _save_fallback(preset: int, routing: dict[int, int]) -> bool:
+    from .device_settings import set_preset_routing
+
+    try:
+        return set_preset_routing(preset, routing)
+    except Exception:
+        _LOG.warning("Could not persist the fallback for preset %d", preset, exc_info=True)
+        return False
+
+
+def _clear_previous_fallback(preset: int) -> bool:
+    # Clearing an old copy must precede the command. Even a cancelled readback
+    # or a failed second disk write must never resurrect the overwritten slot.
+    from .device_settings import get_preset_setting
+
+    return not get_preset_setting(preset).get("routing") or _save_fallback(preset, {})
+
+
+async def _read_saved_slot(matrix, preset: int) -> dict[int, int] | None:
+    """Read only the saved slot, bypassing both the routing snapshot and catalog TTL."""
+    try:
+        slot = await matrix.get_preset_info(preset)
+        if (not isinstance(slot, dict) or type(slot.get("preset")) is not int or slot["preset"] != preset):
+            return None
+        if slot.get("saved") is False and slot.get("routing") == {}:
+            return {}
+        if slot.get("saved") is True:
+            routing = slot.get("routing")
+            if isinstance(routing, dict) and len(routing) == 8 and all(
+                _valid_selector(k) and _valid_selector(v) for k, v in routing.items()
+            ):
+                return routing
+    except Exception:
+        _LOG.warning("Could not read saved slot %d", preset, exc_info=True)
+    return None
+
+
+async def _reconcile(matrix, warning: dict) -> web.Response:
+    # A retry can only check the picture. Never replay a possibly completed save.
+    live = await _fresh_routing(matrix)
+    expected = warning["expected"]
+    missing = sorted(int(port) for port, src in expected.items() if live.get(int(port)) != src)
+    if expected and not missing:
+        _restore_path(matrix).unlink()
+        warning.update(restored=True, failed_restore=[], reconciliation_required=False)
+        message = "Original routing confirmed. No new save was sent. Check the preset before saving again."
+    else:
+        if warning["failed_restore"] != missing:
+            warning["failed_restore"] = missing
+            atomic_write_json(_restore_path(matrix), warning)
+        message = "No new save was sent. Restore the indicated outputs to their original inputs, then retry to verify."
+    return _json_response(False, warning, error=message, status=409)
+
+
+async def _restore_outputs(matrix, expected: dict[int, int]) -> list[int]:
+    failed = set()
+    cancelled = None
+    for port, src in expected.items():
+        while True:
+            try:
+                if not await direct_command("switch", src, port):
+                    failed.add(port)
+                break
+            except asyncio.CancelledError as exc:
+                # A repeated cancellation must not skip cleanup. Only retry the restore.
+                cancelled = exc
+            except Exception:
+                failed.add(port)
+                _LOG.exception("Failed to restore output %s", port)
+                break
+    live = await _fresh_routing(matrix)
+    failed.update(port for port, src in expected.items() if live.get(port) != src)
+    if cancelled is not None:
+        raise cancelled
+    return sorted(failed)
+
+
+async def _save_custom(matrix, preset: int, routing: dict[int, int]) -> web.Response:
+    original = await _fresh_routing(matrix)
+    if not original:
+        return _json_response(False, error="Could not read the current routing to restore; preset not saved", status=503)
+
+    expected = {port: original[port] for port in routing}
+    result = {
+        "preset": preset,
+        "saved": None,
+        "restored": False,
+        "expected": expected,
+        "failed_restore": sorted(expected),
+        "reconciliation_required": True,
+    }
+    # Establish the hold before changing a display. Even a crash mid-save
+    # must leave the original selectors available for manual recovery.
+    path = _restore_path(matrix)
+    atomic_write_json(path, result)
+    attempted = {}
+    try:
+        for port, src in routing.items():
+            attempted[port] = original[port]
+            if not await direct_command("switch", src, port):
+                result["saved"] = False
+                break
+        else:
+            if not _clear_previous_fallback(preset):
+                result["saved"] = False
+                result["storage_error"] = True
+            else:
+                result["saved"] = await direct_command("save_preset", preset)
+    except Exception:
+        _LOG.exception("Could not complete preset %d save", preset)
+    finally:
+        failed = await _restore_outputs(matrix, attempted)
+        result.update(restored=not failed, failed_restore=failed, reconciliation_required=bool(failed))
+        if failed:
+            atomic_write_json(path, result)
+        else:
+            path.unlink()
+
+    actual = None
+    if result["saved"]:
+        actual = await _read_saved_slot(matrix, preset)
+        if actual == {}:
+            result["saved"] = False
+            if failed:
+                atomic_write_json(path, result)
+        result["slot_verified"] = bool(actual) and actual == {**original, **routing}
+        result["fallback_persisted"] = _save_fallback(preset, actual) if actual else False
+    if failed:
+        _LOG.error("Preset %d restore unconfirmed on outputs %s", preset, failed)
+        return _json_response(
+            False, result, status=500,
+            error="Routing restoration unconfirmed. Restore the indicated outputs, then retry to verify before saving.",
+        )
+    if result.get("storage_error"):
+        return _json_response(False, result, error="Could not invalidate the previous fallback. No preset saved.", status=500)
+    if not result["saved"]:
+        return _json_response(False, result, error=f"Failed to save preset {preset}", status=500)
+    if actual and not result["slot_verified"]:
+        return _json_response(False, result, error="Saved slot differs from requested routing. Check it before use.", status=500)
+    return _json_response(True, {**result, "routing": routing, "message": f"Custom routing saved to preset {preset}"})
+
+
 @require_connected
 async def handle_preset_save(request: web.Request) -> web.Response:
     """Save current routing or a custom routing mapping to a preset."""
-    matrix_device = get_matrix_device()
-
+    matrix = get_matrix_device()
     try:
-        preset_num = int(request.match_info["preset"])
-        if preset_num < 1 or preset_num > 8:
+        preset = int(request.match_info["preset"])
+        if not 1 <= preset <= 8:
             return _json_response(False, error="Preset must be 1-8", status=400)
-
-        # The body is optional; with one, "routing" (if given) is the custom routing to save.
-        body = await parse_json_object(request, allow_empty=True)
-        custom_routing = body.get("routing")
-        if custom_routing is not None and not isinstance(custom_routing, dict):
-            return _json_response(False, error="'routing' must be an object of output: input", status=400)
-
-        if custom_routing:
-            # Validate routing
-            parsed_routing = {
-                validate_port(out_s, message="Outputs and inputs must be 1-8"): validate_port(
-                    in_s, message="Outputs and inputs must be 1-8"
-                )
-                for out_s, in_s in custom_routing.items()
-            }
-
-            # The matrix can only save its live routing, so a custom save
-            # routes the displays temporarily, saves, and routes them back
-            # (whether that can be avoided is DI-4). API-14: one save at a time
-            # (the lock), and the routing to restore is read fresh from the
-            # matrix, not from the hub's status cache.
-            async with _get_preset_save_lock(), command_operation():
-                raw_status = await matrix_device.get_status(force_refresh=True)
-                routing_array = list((raw_status or {}).get("routing") or [])[:8]
-                if len(routing_array) != 8 or any(not isinstance(src, int) for src in routing_array):
-                    return _json_response(
-                        False,
-                        error="Could not read the current routing to restore; preset not saved",
-                        status=503,
-                    )
-                original_routing = {i + 1: src for i, src in enumerate(routing_array)}
-
-                _LOG.info(f"REST API: Applying temporary routing to save to preset {preset_num}")
-
-                success = False
-                failed_restore: list[int] = []
-                # Wrap apply-save-restore in try/finally so the original routing
-                # is ALWAYS restored, even if switch_input() or save_preset() raises
-                # mid-sequence.
-                try:
-                    # 1. Switch to new routing; only save if every output took it
-                    applied = [await direct_command("switch", in_num, out_num)
-                               for out_num, in_num in parsed_routing.items()]
-
-                    # 2. Save preset
-                    if all(applied):
-                        success = await direct_command("save_preset", preset_num)
-                finally:
-                    # 3. Restore the outputs that were changed (always, even on exception)
-                    cancelled = None
-                    for out_num in parsed_routing:
-                        in_num = original_routing[out_num]
-                        while True:
-                            try:
-                                if not await direct_command("switch", in_num, out_num):
-                                    failed_restore.append(out_num)
-                                break
-                            except asyncio.CancelledError as exc:
-                                # A second cancellation must not interrupt cleanup.
-                                # Only restoration is repeated, never apply/save.
-                                cancelled = exc
-                            except Exception as restore_err:
-                                failed_restore.append(out_num)
-                                _LOG.error("Failed to restore output %s: %s", out_num, restore_err)
-                                break
-                    if cancelled is not None:
-                        raise cancelled
-
-            if failed_restore:
-                _LOG.error(f"Preset {preset_num} save: routing of output(s) {failed_restore} not restored")
-
-            if success:
-                from .device_settings import set_preset_routing
-                # The matrix saved its whole live routing: the outputs not in the
-                # request kept their original input (BE-36: keep that full mapping,
-                # not just the submitted part, as the hub's fallback copy).
-                set_preset_routing(preset_num, {**original_routing, **parsed_routing})
-                return _json_response(
-                    True,
-                    {
-                        "preset": preset_num,
-                        "routing": parsed_routing,
-                        "message": f"Custom routing saved to preset {preset_num}",
-                    },
-                )
-            else:
-                return _json_response(False, error=f"Failed to save preset {preset_num}", status=500)
-        else:
-            # Save current routing as-is
-            _LOG.info(f"REST API: Saving current routing to preset {preset_num}")
-            async with _get_preset_save_lock(), command_operation():
-                success = await direct_command("save_preset", preset_num)
-
-                if success:
-                    try:
-                        raw_status = await matrix_device.get_status()
-                        routing_array = raw_status.get("routing", [])
-                        current_routing = {i + 1: src for i, src in enumerate(routing_array[:8]) if src is not None}
-                        from .device_settings import set_preset_routing
-                        set_preset_routing(preset_num, current_routing)
-                    except Exception as ex:
-                        _LOG.warning(f"Could not save current routing to device settings cache: {ex}")
-
-            if success:
-                return _json_response(
-                    True,
-                    {
-                        "preset": preset_num,
-                        "message": f"Current routing saved to preset {preset_num}",
-                    },
-                )
-            else:
-                return _json_response(False, error=f"Failed to save preset {preset_num}", status=500)
-
-    except BadRequestError as exc:
-        return exc.response()
     except ValueError:
         return _json_response(False, error="Invalid preset number", status=400)
+
+    try:
+        body = await parse_json_object(request, allow_empty=True)
+        routing = body.get("routing")
+        if routing is not None and not isinstance(routing, dict):
+            return _json_response(False, error="'routing' must be an object of output: input", status=400)
+        parsed = {
+            validate_port(port, message="Outputs and inputs must be 1-8"):
+                validate_port(src, message="Outputs and inputs must be 1-8")
+            for port, src in (routing or {}).items()
+        }
+
+        async with _get_preset_save_lock(), command_operation():
+            warning = restore_warning(matrix)
+            if warning is not None:
+                return await _reconcile(matrix, warning)
+            if parsed:
+                return await _save_custom(matrix, preset, parsed)
+            if not _clear_previous_fallback(preset):
+                return _json_response(False, error="Could not invalidate the previous fallback. No preset saved.", status=500)
+            if not await direct_command("save_preset", preset):
+                return _json_response(False, error=f"Failed to save preset {preset}", status=500)
+
+            # An unreadable slot invalidates the old fallback. A cached or
+            # even freshly sampled live route cannot prove what was saved.
+            routes = await _read_saved_slot(matrix, preset)
+            if routes == {}:
+                return _json_response(False, {"preset": preset, "saved": False, "slot_verified": False},
+                                      error="Preset slot is empty after saving. Check the matrix.", status=500)
+            persisted = _save_fallback(preset, routes) if routes else False
+            return _json_response(True, {
+                "preset": preset,
+                "saved": True,
+                "slot_verified": bool(routes),
+                "fallback_persisted": persisted,
+                "message": f"Current routing saved to preset {preset}",
+            })
+    except BadRequestError as exc:
+        return exc.response()
     except Exception as e:
         return _json_response(False, error=safe_error_message(e, "saving preset"), status=500)

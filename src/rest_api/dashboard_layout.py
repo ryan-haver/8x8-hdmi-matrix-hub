@@ -27,6 +27,7 @@ from dashboard_layout import (
     DashboardCard,
     DashboardLayout,
 )
+from hub.runtime.actions import catalog_changes
 
 from .utils import _json_response, get_dashboard_layout_manager, safe_error_message
 from .validation import BadRequestError, parse_json_object, validate_int, validate_list, validate_preset
@@ -81,6 +82,7 @@ async def handle_get_layout(request: web.Request) -> web.Response:
 # =============================================================================
 
 
+@catalog_changes
 async def handle_replace_layout(request: web.Request) -> web.Response:
     """PUT /api/dashboard/layout — replace the full layout atomically.
 
@@ -122,6 +124,7 @@ async def handle_replace_layout(request: web.Request) -> web.Response:
         return _json_response(False, error=safe_error_message(exc, "replacing dashboard layout"), status=500)
 
 
+@catalog_changes
 async def handle_add_card(request: web.Request) -> web.Response:
     """POST /api/dashboard/cards — add a single card.
 
@@ -143,14 +146,9 @@ async def handle_add_card(request: web.Request) -> web.Response:
         if card_id is None:
             return _json_response(False, error="Invalid id for this card type", status=400)
 
+        if manager.has_card(card_type, card_id):
+            return _json_response(False, error="Card already present on dashboard", status=409)
         if not manager.add_card(card_type, card_id):
-            # Could be duplicate or write failure
-            if manager.has_card(card_type, card_id):
-                return _json_response(
-                    False,
-                    error="Card already present on dashboard",
-                    status=409,
-                )
             return _json_response(False, error="Failed to add card", status=500)
 
         return _json_response(True, manager.get_layout().to_dict(), status=201)
@@ -160,6 +158,7 @@ async def handle_add_card(request: web.Request) -> web.Response:
         return _json_response(False, error=safe_error_message(exc, "adding dashboard card"), status=500)
 
 
+@catalog_changes
 async def handle_remove_card(request: web.Request) -> web.Response:
     """DELETE /api/dashboard/cards?type=profile&id=movie_night — remove a card."""
     manager = get_dashboard_layout_manager()
@@ -177,12 +176,10 @@ async def handle_remove_card(request: web.Request) -> web.Response:
         if card_id is None:
             return _json_response(False, error="Invalid id for this card type", status=400)
 
+        if not manager.has_card(card_type, card_id):
+            return _json_response(False, error="Card not found on dashboard", status=404)
         if not manager.remove_card(card_type, card_id):
-            return _json_response(
-                False,
-                error="Card not found on dashboard",
-                status=404,
-            )
+            return _json_response(False, error="Failed to remove card", status=500)
 
         return _json_response(True, manager.get_layout().to_dict())
     except Exception as exc:
