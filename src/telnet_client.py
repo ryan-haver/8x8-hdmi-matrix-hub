@@ -347,13 +347,14 @@ class TelnetClient:
         # Single-flight connect() (BE-11): concurrent callers (the reconnect
         # loop, the matrix, REST handlers) must not open two sockets.
         self._connect_lock = asyncio.Lock()
+        self._generation = 0
+        self._disconnecting = 0
         # Set by disconnect(): a connection loss after an intentional close
         # must not schedule a reconnect.
         self._closing = False
 
         # Command queue for serialization
         self._command_lock = asyncio.Lock()
-        self._command_pending = False
         self._push_reading = False
 
         # IAC protocol filter (Item 1.1)
@@ -411,7 +412,12 @@ class TelnetClient:
 
         :return: True if connection successful
         """
+        generation = self._generation
+        if self._disconnecting:
+            return False
         async with self._connect_lock:
+            if generation != self._generation:
+                return False
             if self._state == TelnetState.CONNECTED:
                 return True
 
@@ -424,6 +430,9 @@ class TelnetClient:
                 self._reader, self._writer = await asyncio.wait_for(
                     self._open_validated_stream(), timeout=COMMAND_TIMEOUT
                 )
+                if generation != self._generation:
+                    self._abort_transport()
+                    return False
                 # Fresh IAC parser state for a fresh connection.
                 self._filter = TelnetIACFilter()
 
@@ -431,6 +440,8 @@ class TelnetClient:
                 # and closed it) raises ConnectionLostError, so connect fails.
                 await asyncio.sleep(0.5)
                 banner = await self._read_available()
+                if generation != self._generation:
+                    return False
                 if banner:
                     _LOG.debug(f"Telnet banner: {banner}")
                     # Extract firmware version from banner
@@ -467,7 +478,14 @@ class TelnetClient:
         """Disconnect from the matrix (intentional: no reconnect afterwards)."""
         _LOG.info("Disconnecting Telnet")
         self._closing = True
+        self._generation += 1
+        self._disconnecting += 1
+        try:
+            await self._disconnect()
+        finally:
+            self._disconnecting -= 1
 
+    async def _disconnect(self) -> None:
         # Stop the reconnect loop first so it cannot reopen the socket.
         await cancel_and_wait(self._reconnect_task, "telnet_reconnect")
         self._reconnect_task = None
@@ -539,7 +557,10 @@ class TelnetClient:
             raise ConnectionLostError("Not connected")
 
         try:
-            data = await asyncio.wait_for(self._reader.read(8192), timeout=timeout)
+            reader = self._reader
+            data = await asyncio.wait_for(reader.read(8192), timeout=timeout)
+            if reader is not self._reader:
+                raise ConnectionLostError("Connection changed during read")
         except TimeoutError:
             return ""
         except OSError as e:
@@ -586,7 +607,7 @@ class TelnetClient:
         if not self.connected or not self._writer:
             raise ConnectionError("Not connected")
 
-        self._command_pending = True
+        writer = self._writer
         written = False
         try:
             async with self._command_lock:
@@ -595,8 +616,7 @@ class TelnetClient:
                     await asyncio.sleep(0.02)
 
                 # The connection may have been lost while we waited.
-                writer = self._writer
-                if not self.connected or writer is None:
+                if not self.connected or writer is not self._writer or self._closing:
                     raise ConnectionLostError("Not connected")
 
                 # FIX (F4.2): Removed pre-clear read here.
@@ -619,10 +639,14 @@ class TelnetClient:
                 deadline = loop.time() + COMMAND_TIMEOUT
 
                 while True:
+                    if writer is not self._writer:
+                        raise ConnectionLostError("Connection changed during command")
                     remaining = deadline - loop.time()
                     if remaining <= 0:
-                        _LOG.warning(f"Command timeout: {command}")
-                        break
+                        # No request IDs on this stream. A late reply could
+                        # otherwise acknowledge the following command.
+                        self._connection_lost("incomplete command response")
+                        return response
                     chunk = await self._read_available(timeout=min(0.5, remaining))
                     if chunk:
                         response += chunk
@@ -637,22 +661,30 @@ class TelnetClient:
                 # Collect trailing contradictions in the same burst as well.
                 preset = command.lower().startswith("r preset ")
                 if (preset or needs_settle(command)) and response_error(response) is None:
-                    while loop.time() < deadline:
+                    while writer is self._writer and loop.time() < deadline:
                         chunk = await self._read_available(timeout=0.025 if preset else READ_SETTLE_S)
                         if not chunk:
                             break
                         response += chunk
+                    else:
+                        # The deadline cut off a burst before a quiet interval.
+                        # Its tail must never acknowledge the next command.
+                        if writer is self._writer:
+                            self._connection_lost("command response did not settle")
 
                 _LOG.debug(f"Telnet RX: {repr(response[:200])}...")
                 return response
 
+        except asyncio.CancelledError:
+            if written and writer is self._writer:
+                self._connection_lost("command cancelled after write")
+            raise
         except Exception as e:
             _LOG.error(f"Telnet command error ({command}): {e}")
             # Close the socket (BE-11), mark disconnected and trigger reconnect
-            self._connection_lost(str(e))
+            if writer is self._writer:
+                self._connection_lost(str(e))
             raise CommandError(f"Command failed: {e}", sent=written) from e
-        finally:
-            self._command_pending = False
 
     def _is_response_complete(self, response: str, command: str = "") -> bool:
         """Check if we've received a complete response (BE-07).
@@ -711,7 +743,7 @@ class TelnetClient:
         line_buffer = ""
 
         while self.connected and self._reader:
-            if self._command_pending:
+            if self._command_lock.locked():
                 await asyncio.sleep(0.05)
                 continue
 
@@ -850,7 +882,7 @@ class TelnetClient:
             self._set_state(TelnetState.RECONNECTING)
             attempt += 1
             # Exponential backoff: 5, 10, 20, 40, 80, 160, 300 (capped)
-            delay = min(RECONNECT_DELAY * (2 ** (attempt - 1)), self._MAX_RECONNECT_DELAY)
+            delay = min(RECONNECT_DELAY * (2 ** min(attempt - 1, 32)), self._MAX_RECONNECT_DELAY)
             # ±10% jitter to avoid thundering herd if many clients reconnect
             delay *= 0.9 + 0.2 * random.random()
 

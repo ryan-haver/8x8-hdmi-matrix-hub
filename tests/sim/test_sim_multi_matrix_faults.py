@@ -362,6 +362,53 @@ async def fences(service: MultiMatrix) -> list[tuple[str, str]]:
     return [(item["device_id"], fence["port_id"]) for item in await service.devices() for fence in item["fences"]]
 
 
+async def test_preview_pins_upstream_outputs_even_when_the_commands_stay_the_same(rig, tmp_path):
+    async with hub(tmp_path) as service:
+        await set_up(service, rig, "live")
+        item = {**SCENES["live"], "scene_id": "relay", "steps": [{
+            "kind": "route", "device_id": LIVE, "source_port_id": "in8", "destination_port_id": "out2",
+        }]}
+        await save_scenes(service, rig, [item])
+        old = await service.preview("relay", "operator")
+        assert old["depends_on"] == [port("bk-hall/out8")]
+        rig.by_hand(HALL, 8, 7)
+        current = await service.preview("relay", "operator")
+        assert old["steps"] == current["steps"]
+        assert current["depends_on"] == [port("bk-desk/out7"), port("bk-hall/out8")]
+        with pytest.raises(SceneRefusedError, match="preview is out of date"):
+            await service.run("relay", "operator", "k", old["digest"])
+        assert rig.switches == []
+
+        start = await service.run("relay", "operator", "k", current["digest"])
+        done = await finished(service, start["run_id"])
+        assert outcomes(done) == ["applied"]
+        rig.by_hand(HALL, 8, START)
+        assert await service.run("relay", "operator", "k", current["digest"]) == done
+        with pytest.raises(SceneRefusedError, match="idempotency_conflict"):
+            await service.run("relay", "operator", "k", old["digest"])
+        assert rig.sent() == [(2, 8)]
+
+
+async def test_deleting_a_self_reference_preserves_checks_for_other_scenes_and_triggers(rig, tmp_path):
+    async with hub(tmp_path) as service:
+        await set_up(service, rig, "live")
+        loop = {**SCENES["live"], "scene_id": "loop", "steps": [{"kind": "run_scene", "scene_id": "loop"}]}
+        saved = await service.save_scene(loop, None)
+        other = await service.save_scene({**loop, "scene_id": "other"}, None)
+        with pytest.raises(multi_matrix.ConflictError, match="scene other"):
+            await service.delete_scene("loop", saved["revision"])
+        await service.delete_scene("other", other["revision"])
+        trigger = await service.save_trigger({
+            "trigger_id": "button", "name": "Button", "scene_id": "loop", "enabled": True, "when": {"kind": "button"},
+        }, None, "operator")
+        with pytest.raises(multi_matrix.ConflictError, match="trigger button"):
+            await service.delete_scene("loop", saved["revision"])
+        await service.delete_trigger("button", trigger["revision"])
+        await service.delete_scene("loop", saved["revision"])
+        assert service.scenes() == [service.scene("live")]
+        assert rig.switches == []
+
+
 # ------------------------------------------------------- one matrix breaks at a send
 
 
@@ -496,6 +543,38 @@ async def test_a_switch_that_lands_long_after_the_hub_gave_up_stays_blocked(rig,
         await until(lambda: rig.shown(DESK, 8) == 1)
         assert await fences(service) == [(DESK, "out8")]
         rig.agrees_with(*runs)
+
+
+async def test_blocked_output_stays_with_its_physical_matrix(rig, tmp_path):
+    async with hub(tmp_path) as service:
+        await set_up(service, rig, "desk-pc")
+        rig[DESK].faults.comheads, rig[DESK].faults.http_fault_count = [SWITCH], 1
+        rig[DESK].faults.update({"malformed_json": True})
+        first = await run(service, "desk-pc", "blocked")
+        assert states(first) == ["unknown"]
+        assert await fences(service) == [(DESK, "out1")]
+        revision = service.setup()["revision"]
+        for change in ("swap", "disconnect", "replace"):
+            config = setup(rig)
+            devices = {row["device_id"]: row for row in config["devices"]}
+            a, b = devices[DESK], devices[HALL]
+            if change == "swap":
+                a["connection"], b["connection"] = b["connection"], a["connection"]
+            elif change == "disconnect":
+                a["connection"] = None
+            else:
+                a["connection"]["hardware_address"] = "02:00:00:00:00:FF"
+            with pytest.raises(multi_matrix.ConflictError) as blocked:
+                await service.save_setup(config, revision, {})
+            assert blocked.value.details == {"reason": "blocked", **port("bk-desk/out1")}
+            assert service.setup()["revision"] == revision
+
+        config = setup(rig)
+        desk = next(row for row in config["devices"] if row["device_id"] == DESK)
+        desk["connection"]["host"] = "localhost"
+        await service.save_setup(config, revision, {DESK: ("Admin", "test")})
+        assert await fences(service) == [(DESK, "out1")]
+        assert len(rig.switches) == 1
 
 
 @pytest.mark.parametrize("then", ["does nothing", "is switched back by somebody"])
@@ -796,11 +875,18 @@ async def test_a_journal_that_breaks_during_a_run_stops_it_and_repeats_nothing(r
         setattr(service._journal, at, call)
         still_open = await service.run("hall-other", "operator", "k", None)
         assert still_open["run_id"] == started["run_id"] and not still_open["finished"]
+        desk = next(row for row in await service.devices() if row["device_id"] == DESK)
         runs = []
         if at == "begin_attempt":
+            assert desk["fences"] == []
             runs.append(await run(service, "hall-other", "k3"))
             assert outcomes(runs[0]) == ["applied", "applied"]
         else:
+            assert desk["fences"] == [{
+                "port_id": "out7", "run_id": None, "step_id": None, "recovery_required": True,
+            }]
+            with pytest.raises(multi_matrix.NotFoundError):
+                await service.release_fence(PortRef(DESK, "out7"), started["run_id"], "step-1", "operator", "checked")
             with pytest.raises(SceneRefusedError):  # that step may still have an effect
                 await service.run("hall-other", "operator", "k3", None)
         sent = len(rig.switches)
@@ -808,6 +894,9 @@ async def test_a_journal_that_breaks_during_a_run_stops_it_and_repeats_nothing(r
         after = await service.run_state(started["run_id"], "operator")
         assert states(after) == ended
         assert await fences(service) == ([(DESK, "out7")] if "unknown" in ended else [])
+        if "unknown" in ended:
+            desk = next(row for row in await service.devices() if row["device_id"] == DESK)
+            assert desk["fences"] == [{"port_id": "out7", "run_id": started["run_id"], "step_id": "step-1"}]
         await ready(service)
         assert (await run(service, "hall-other", "k"))["run_id"] == started["run_id"]
         assert len(rig.switches) == sent

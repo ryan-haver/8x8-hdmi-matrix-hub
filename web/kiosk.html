@@ -1581,8 +1581,8 @@
             let selectedProfileIcon = '📺';
 
             // Slot Mapper state
-            let selectedSlotType = null; // 'shortcut' or 'profile'
-            let selectedSlotIndex = null; // 0-7
+            let selectedSlot = null;
+            const profileSlotEdits = []; // newest edit for each of the eight slots
 
             // Preset Config state
             let selectedPresetForConfig = null;
@@ -2152,9 +2152,9 @@
              * Tab 3 & 4: Slot-based Grids and Slot Mapper (Edit Layout)
              */
             function handleSlotClick(type, index) {
-                selectedSlotType = type;
-                selectedSlotIndex = index;
                 if (editModeActive) {
+                    selectedSlot = { type, index };
+                    if (type === 'profile') profileSlotEdits[index] = selectedSlot;
                     openSlotMapper();
                 } else {
                     const id = type === 'shortcut' ? pinnedShortcuts[index] : pinnedProfiles[index];
@@ -2484,14 +2484,13 @@
                 const listEl = document.getElementById('slotMappingList');
                 listEl.innerHTML = '';
                 
-                document.getElementById('slotMapperModalTitle').textContent = `Configure Slot ${selectedSlotIndex + 1}`;
-                
-                const currentId = selectedSlotType === 'shortcut' 
-                    ? pinnedShortcuts[selectedSlotIndex] 
-                    : pinnedProfiles[selectedSlotIndex];
+                const { type, index } = selectedSlot;
+                document.getElementById('slotMapperModalTitle').textContent = `Configure Slot ${index + 1}`;
+
+                const currentId = type === 'shortcut' ? pinnedShortcuts[index] : pinnedProfiles[index];
                 document.getElementById('slotMapperClearBtn').classList.toggle('hidden', !currentId);
 
-                if (selectedSlotType === 'shortcut') {
+                if (type === 'shortcut') {
                     document.getElementById('slotMapperInstruction').textContent = 'Choose Shortcut:';
                     if (shortcuts.length === 0) {
                         listEl.innerHTML = '<p class="empty-message">No shortcuts configured in Full UI.</p>';
@@ -2535,11 +2534,15 @@
 
             function mapSlot(id) {
                 closeModal('slotMapperModal');
-                if (selectedSlotType === 'shortcut') {
-                    pinnedShortcuts[selectedSlotIndex] = id;
+                storeSlot(selectedSlot, id);
+            }
+
+            function storeSlot({ type, index }, id) {
+                if (type === 'shortcut') {
+                    pinnedShortcuts[index] = id;
                     localStorage.setItem('kiosk_shortcuts', JSON.stringify(pinnedShortcuts));
                 } else {
-                    pinnedProfiles[selectedSlotIndex] = id;
+                    pinnedProfiles[index] = id;
                     localStorage.setItem('kiosk_profiles', JSON.stringify(pinnedProfiles));
                 }
                 render();
@@ -2624,6 +2627,7 @@
                 const name = document.getElementById('profileNameInput').value.trim();
                 if (!name) return;
 
+                const slot = selectedSlot;
                 closeModal('profileModal');
                 showToast('Creating profile...', 'info');
 
@@ -2639,10 +2643,12 @@
 
                 const onMacro = document.getElementById('profilePowerOnMacro').value;
                 const offMacro = document.getElementById('profilePowerOffMacro').value;
-                const slug = name.toLowerCase().replace(/[^a-z0-9]/g, '_');
+                // POST replaces an existing ID. A display name is never a unique key.
+                const random = crypto.getRandomValues(new Uint8Array(16));
+                const profileId = 'profile_' + Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
 
                 const profilePayload = {
-                    id: slug,
+                    id: profileId,
                     name: name,
                     icon: selectedProfileIcon,
                     outputs: outputsConfig,
@@ -2658,19 +2664,15 @@
                     });
                     const data = await res.json();
                     if (data.success) {
-                        showToast('Profile created successfully', 'success');
-                        
-                        // Refetch profiles
-                        const profRes = await fetch(`${API_BASE}/profiles`);
-                        if (profRes.ok) {
-                            const profData = await profRes.json();
-                            if (profData.success) {
-                                profiles = profData.data.profiles || [];
-                            }
+                        // The POST returns the saved profile. Keep concurrent creations
+                        // and leave any newer slot mapper open.
+                        profiles.push(data.data);
+                        if (profileSlotEdits[slot.index] !== slot) {
+                            showToast('Profile created. The newer slot selection was kept.', 'info');
+                            return;
                         }
-
-                        // Set slot configuration
-                        mapSlot(slug);
+                        storeSlot(slot, profileId);
+                        showToast('Profile created successfully', 'success');
                     } else {
                         showToast(`Failed: ${data.error}`, 'error');
                     }

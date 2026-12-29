@@ -156,6 +156,10 @@ class Executor:
         """The finished receipt of a run that the journal knows. Starts nothing."""
         return await self._ended(receipt, self._runs.get(receipt.run_id))
 
+    def is_running(self, run_id: str) -> bool:
+        """Whether a local run can still send or finish writing its steps."""
+        return run_id in self._runs
+
     async def _ended(self, receipt: Receipt, run: _Run | None) -> Receipt:
         if run is not None:
             waiter = asyncio.shield(run.receipt)

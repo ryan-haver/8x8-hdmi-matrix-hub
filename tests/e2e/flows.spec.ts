@@ -352,6 +352,116 @@ test.describe('WP-E1 UI flows', () => {
     expect(await toasts(page)).not.toContainEqual(expect.stringMatching(/^success:/));
   });
 
+  test('audit: editing an unpinned profile in Manage Profiles opens the selected profile', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    await mainTab(page, 'profiles');
+    await page.locator('#manage-profiles-btn').click();
+    await page.locator('#unpinned-profiles-list .edit-profile-btn[data-profile-id="retro_hour"]').click();
+    await expect(page.locator('#profile-editor-modal')).toHaveClass(/visible/);
+    await expect(page.locator('#profile-name')).toHaveValue('Retro Hour');
+  });
+
+  test('audit: renaming after an unavailable macro catalog preserves assignments and a later edit can clear them', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    await mainTab(page, 'profiles');
+    const writes: Json[] = [];
+    await page.route('**/api/profile/movie_night', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      const payload = route.request().postDataJSON();
+      writes.push(payload);
+      await route.fulfill({ json: { success: true, data: { id: 'movie_night', ...payload } } });
+    });
+    await page.route('**/api/cec/macros', route => route.fulfill({ status: 503, json: { success: false } }), { times: 1 });
+    const edit = page.locator('#scenes-list .edit-scene-btn[data-scene-id="movie_night"]');
+    const save = page.locator('#save-profile-btn');
+    await edit.click();
+    await expect(page.locator('#profile-macro-list')).toContainText('Macros unavailable');
+    await expect(page.locator('#profile-power-on-macro')).toBeDisabled();
+    await expect(page.locator('#profile-power-off-macro')).toBeDisabled();
+    await page.locator('#profile-name').fill('Cinema');
+    await save.click();
+    await expect(save).toBeHidden();
+    expect(writes[0].name).toBe('Cinema');
+    for (const key of ['macros', 'power_on_macro', 'power_off_macro']) expect(writes[0]).not.toHaveProperty(key);
+
+    await edit.click();
+    const macro = page.locator('#profile-macro-list input[value="macro_tv_on"]');
+    await expect(macro).toBeChecked();
+    await macro.uncheck();
+    await page.locator('#profile-power-on-macro').selectOption('');
+    await page.locator('#profile-power-off-macro').selectOption('');
+    await save.click();
+    await expect(save).toBeHidden();
+    expect(writes[1]).toMatchObject({ macros: [], power_on_macro: null, power_off_macro: null });
+  });
+
+  test('audit: an older profile macro load cannot reset the current editor', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    await page.evaluate(async () => {
+      const { profileEditor: editor, api } = window as unknown as Json;
+      const old = (await api.getProfile('game_day')).data;
+      const current = (await api.getProfile('movie_night')).data;
+      const getMacros = api.getMacros.bind(api);
+      let release!: () => void;
+      api.getMacros = () => new Promise(resolve => { release = () => resolve({ success: false }); });
+      const pending = editor.openEdit(old);
+      api.getMacros = getMacros;
+      await editor.openEdit(current);
+      release();
+      await pending;
+    });
+    await expect(page.locator('#profile-name')).toHaveValue('Movie Night');
+    await expect(page.locator('#profile-macro-list input[value="macro_tv_on"]')).toBeChecked();
+    await expect(page.locator('#profile-power-on-macro')).toHaveValue('macro_tv_on');
+    await expect(page.locator('#profile-power-off-macro')).toHaveValue('macro_all_off');
+  });
+
+  test('audit: CEC macro commands offer only supported targets and discard incompatible selections', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    const { input_commands: inputs, output_commands: outputs } = (await (await page.request.get('/api/cec/commands')).json()).data;
+    await page.evaluate(() => (window as unknown as Json).cecMacroEditor.open());
+    await page.locator('#new-macro-btn').click();
+    await page.locator('#macro-name').fill('Display active');
+    await page.locator('#add-step-btn').click();
+    const command = page.locator('#step-list .step-command');
+    const targets = page.locator('#step-list .step-targets');
+    const commands = await command.locator('option').evaluateAll(options =>
+      options.map(option => (option as HTMLOptionElement).value.toLowerCase()).filter(Boolean));
+    expect(commands.sort()).toEqual([...new Set([...inputs, ...outputs])].sort());
+    for (const name of commands) {
+      await command.selectOption(name.toUpperCase());
+      await expect(targets.locator('option[value^="input_"]')).toHaveCount(inputs.includes(name) ? 8 : 0);
+      await expect(targets.locator('option[value^="output_"]')).toHaveCount(outputs.includes(name) ? 8 : 0);
+    }
+    await command.selectOption('POWER_ON');
+    await targets.selectOption(['input_1', 'output_2']);
+    await command.selectOption('PLAY');
+    await expect(targets).toHaveValues(['input_1']);
+    await command.selectOption('ACTIVE');
+    await expect(targets).toHaveValues([]);
+    const writes: Json[] = [];
+    await page.route('**/api/cec/macro', async route => {
+      writes.push(route.request().postDataJSON());
+      await route.fulfill({ json: { success: true } });
+    });
+    // An older draft might still carry an input selection for a display command.
+    await page.evaluate(() => {
+      (window as unknown as Json).cecMacroEditor.legacy.currentMacro.steps[0].targets = ['input_1'];
+    });
+    await page.locator('#save-macro-btn').click();
+    await expect(page.locator('#toast-container')).toContainText('Choose targets supported by this command');
+    expect(writes).toHaveLength(0);
+    await targets.selectOption('output_2');
+    await page.locator('#save-macro-btn').click();
+    await expect(page.locator('#new-macro-btn')).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].steps).toEqual([{ command: 'ACTIVE', targets: ['output_2'], delay_ms: 500 }]);
+  });
+
   // ----- UI-27: profiles and dashboard load -------------------------------------
 
   test('UI-27: the Profiles tab lists the hub profiles and recalls one', async ({ page, sim }) => {
@@ -1250,6 +1360,82 @@ test.describe('WP-E1 UI flows', () => {
     await expect(page.locator('#kioskGrid .kiosk-btn').nth(1)).toHaveClass(/status-signal/);
     await expect(page.locator('#kioskGrid .kiosk-btn').nth(0)).not.toHaveClass(/status-signal/);
   });
+
+  async function openKioskProfileWizard(page: Page, index: number, name: string) {
+    await page.locator('#profilesGrid .kiosk-btn').nth(index).click();
+    await page.locator('#slotMappingList .slot-mapping-item', { hasText: 'Create New Profile' }).click();
+    await page.locator('#profileNameInput').fill(name);
+    await page.locator('#profileNextBtn').click();
+    await page.locator('.profile-output-input-select[data-output="1"]').selectOption('3');
+    await page.locator('#profileNextBtn').click();
+  }
+
+  test('audit: kiosk creates distinct IDs for names that used to replace Movie Night', async ({ page }) => {
+    await preparePage(page);
+    await openKiosk(page);
+    await page.locator('.kiosk-tab-btn[data-tab="profiles"]').click();
+    await page.locator('#kioskEditBtn').click();
+    const ids: string[] = [];
+    const before = await page.evaluate(() => JSON.parse(localStorage.getItem('kiosk_profiles')!));
+    // Intercept the upsert, so a regression can never replace the shared fixture.
+    await page.route('**/api/profile', async route => {
+      const data = route.request().postDataJSON();
+      ids.push(data.id);
+      await route.fulfill({ json: { success: true, data } });
+    });
+    for (const index of [6, 7]) {
+      await openKioskProfileWizard(page, index, 'Movie-Night');
+      await page.locator('#profileSaveBtn').click();
+      await expect(page.locator('#profilesGrid .kiosk-btn').nth(index)).toContainText('Movie-Night');
+    }
+    expect(ids).toHaveLength(2);
+    expect(new Set(['movie_night', ...ids]).size).toBe(3);
+    for (const id of ids) expect(id).toMatch(/^[a-z0-9_]{1,64}$/);
+    const pinned = await page.evaluate(() => JSON.parse(localStorage.getItem('kiosk_profiles')!));
+    expect(pinned.slice(0, 6)).toEqual(before.slice(0, 6));
+    expect(pinned.slice(6)).toEqual(ids);
+  });
+
+  for (const sameSlot of [false, true]) {
+    test(`audit: late kiosk profile save respects a newer ${sameSlot ? 'profile choice' : 'shortcut dialog'}`, async ({ page }) => {
+      await preparePage(page);
+      await openKiosk(page);
+      await page.locator('.kiosk-tab-btn[data-tab="profiles"]').click();
+      await page.locator('#kioskEditBtn').click();
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/api/profile', async route => {
+        await held;
+        await route.fulfill({ json: { success: true, data: route.request().postDataJSON() } });
+      });
+      const layout = () => page.evaluate(() => ({
+        profiles: JSON.parse(localStorage.getItem('kiosk_profiles')!),
+        shortcuts: JSON.parse(localStorage.getItem('kiosk_shortcuts')!),
+      }));
+      const expected = await layout();
+      await openKioskProfileWizard(page, 6, 'Late profile');
+      const sending = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile');
+      await page.locator('#profileSaveBtn').click();
+      const payload = (await sending).postDataJSON();
+      try {
+        if (sameSlot) {
+          await page.locator('#profilesGrid .kiosk-btn').nth(6).click();
+          await page.locator('#slotMappingList .slot-mapping-item', { hasText: 'Game Day' }).click();
+          expected.profiles[6] = 'game_day';
+        } else {
+          await page.locator('.kiosk-tab-btn[data-tab="shortcuts"]').click();
+          await page.locator('#shortcutsGrid .kiosk-btn').nth(1).click();
+          await expect(page.locator('#slotMapperModal')).toHaveClass(/show/);
+          expected.profiles[6] = payload.id;
+        }
+      } finally {
+        release();
+      }
+      await expect(page.locator('#kioskToast')).toContainText('Profile created');
+      expect(await layout()).toEqual(expected);
+      if (!sameSlot) await expect(page.locator('#slotMapperModal')).toHaveClass(/show/);
+    });
+  }
 
   test('UI-25: the kiosk profile wizard opens with the hub macros', async ({ page, pageProblems }) => {
     await preparePage(page);

@@ -16,6 +16,7 @@ from _file_io import atomic_write_json
 from ..domain.installation_document import MODELS, digest
 from ..domain.scene_executor import execution_budget
 from ..domain.scene_permissions import Principal
+from ..persistence.scene_journal import SceneJournalError
 
 if TYPE_CHECKING:
     from .multi_matrix import MultiMatrix
@@ -345,7 +346,7 @@ class Computers:
     async def check(self) -> None:
         g = self.group
         if g and g["state"] == "stopping" and all(m["status"] == "off" for m in g["members"].values()):
-            if not self.worker or self.worker.done():
+            if not g.get("recovery_required") and (not self.worker or self.worker.done()):
                 await self.clear()
             return
         if g and g["state"] != "stopping":
@@ -539,14 +540,31 @@ class Computers:
         # The gate rechecks this group's authority at the actual send. Never retry a lost switch.
         try:
             result = await self.hub.run(g["scene_id"], g["principal"], g["session_id"], g["plan"]["digest"])
-            while not result["finished"]:
+            run_id = result["run_id"]
+            cancelling = False
+            # The executor can exit after a failed journal write, leaving an
+            # unfinished receipt until restart. Wait only while it owns the run.
+            while self.hub._runner.is_running(run_id):
+                if not cancelling and (self.group is not g or g["state"] != "routing" or self.expired(g)):
+                    cancelling = True
+                    try:
+                        await self.hub._runner.cancel(run_id)
+                    except SceneJournalError:
+                        # Cancellation already stopped new steps. Wait for begun sends.
+                        pass
                 await asyncio.sleep(0.1)
-                if self.group is not g or g["state"] != "routing" or self.expired(g):
-                    if not result["cancel_requested"]:
-                        await self.hub.cancel(result["run_id"], g["principal"])
-                result = await self.hub.run_state(result["run_id"], g["principal"])
+            try:
+                result = await self.hub.run_state(run_id, g["principal"])
+            except (SceneJournalError, LookupError):
+                result = None
             async with self.lock:
-                if self.group is not g or g["state"] != "routing":
+                if self.group is not g:
+                    return
+                if not result or not result["finished"]:
+                    g["recovery_required"] = True
+                    self.halt("Incomplete route record. Restart the hub and verify outputs before clearing.")
+                    return
+                if g["state"] != "routing":
                     return
                 require(not result["cancel_requested"] and all(s["state"] == "confirmed" for s in result["steps"]),
                         "The route was not confirmed")

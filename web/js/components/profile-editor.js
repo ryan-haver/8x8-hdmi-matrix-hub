@@ -14,7 +14,7 @@ class ProfileEditor {
         this.modal = null;
         this.currentProfile = null;
         this.isEditing = false;
-        this.availableMacros = [];
+        this.availableMacros = null;
         this.createModal();
     }
 
@@ -328,7 +328,8 @@ class ProfileEditor {
      * Open modal for creating a new profile
      */
     async openNew() {
-        this.session = {};  // an answer for what the editor showed before must not touch it now
+        const session = {};
+        this.session = session;
         this.clearPasscodes();
         this.isEditing = false;
         this.currentProfile = null;
@@ -349,6 +350,7 @@ class ProfileEditor {
         
         // Load macros and render
         await this.loadMacros();
+        if (this.session !== session) return;
         this.renderRoutingPreview();
         
         // Show modal
@@ -358,7 +360,6 @@ class ProfileEditor {
         this.focus?.enter();
         
         // Focus name input
-        const session = this.session;
         setTimeout(() => { if (this.session === session) this.modal.querySelector('#profile-name').focus(); }, 100);
     }
 
@@ -366,7 +367,8 @@ class ProfileEditor {
      * Open modal for editing an existing profile
      */
     async openEdit(profile) {
-        this.session = {};
+        const session = {};
+        this.session = session;
         this.clearPasscodes();
         this.isEditing = true;
         this.currentProfile = profile;
@@ -402,12 +404,12 @@ class ProfileEditor {
         
         // Load macros and render with current selections
         await this.loadMacros();
-        this.renderMacroList(profile.macros || []);
-        this.selectPowerMacros(profile.power_on_macro, profile.power_off_macro);
+        if (this.session !== session) return;
         this.renderRoutingPreview(profile.outputs);
 
         // Load execution log (Phase 8)
         await this.loadExecutionLog();
+        if (this.session !== session) return;
 
         // Show modal
         this.modal.setAttribute('aria-hidden', 'false');
@@ -433,20 +435,22 @@ class ProfileEditor {
      * Load available macros from API
      */
     async loadMacros() {
+        const session = this.session;
+        this.availableMacros = null;
+        let macros;
         try {
             const response = await api.getMacros();
-            if (response?.success) {
-                this.availableMacros = response.data?.macros || [];
-            } else {
-                this.availableMacros = [];
-            }
+            if (response?.success) macros = response.data?.macros;
         } catch (error) {
-            console.error('Failed to load macros:', error);
-            this.availableMacros = [];
+            console.warn('Failed to load macros:', error);
         }
-        
-        this.renderMacroList();
+        if (this.session !== session) return;
+        this.availableMacros = Array.isArray(macros) ? macros : null;
+        this.renderMacroList(this.currentProfile?.macros || []);
         this.renderPowerMacroDropdowns();
+        if (this.availableMacros) {
+            this.selectPowerMacros(this.currentProfile?.power_on_macro, this.currentProfile?.power_off_macro);
+        }
     }
 
     /**
@@ -454,6 +458,10 @@ class ProfileEditor {
      */
     renderMacroList(selectedMacros = []) {
         const container = this.modal.querySelector('#profile-macro-list');
+        if (!this.availableMacros) {
+            container.textContent = 'Macros unavailable. Saving will leave any existing assignments unchanged.';
+            return;
+        }
         
         if (this.availableMacros.length === 0) {
             container.innerHTML = `
@@ -490,6 +498,11 @@ class ProfileEditor {
     renderPowerMacroDropdowns() {
         const powerOnSelect = this.modal.querySelector('#profile-power-on-macro');
         const powerOffSelect = this.modal.querySelector('#profile-power-off-macro');
+        powerOnSelect.disabled = powerOffSelect.disabled = !this.availableMacros;
+        if (!this.availableMacros) {
+            powerOnSelect.innerHTML = powerOffSelect.innerHTML = '<option value="">Unavailable</option>';
+            return;
+        }
         
         const options = '<option value="">None</option>' + 
             this.availableMacros.map(macro => 
@@ -630,6 +643,10 @@ class ProfileEditor {
         if (!this.validate()) return;
         
         const { name, icon, outputs, macros, powerOnMacro, powerOffMacro } = this.getFormValues();
+        // Empty arrays and null explicitly clear assignments. Omit them if the catalog failed.
+        const assignments = this.availableMacros
+            ? { macros, power_on_macro: powerOnMacro, power_off_macro: powerOffMacro }
+            : {};
 
         // Password protection (Phase 8)
         const passwordProtected = this.modal.querySelector('#profile-password-protected')?.checked || false;
@@ -651,9 +668,7 @@ class ProfileEditor {
                 const updateData = {
                     name,
                     icon,
-                    macros,
-                    power_on_macro: powerOnMacro,
-                    power_off_macro: powerOffMacro,
+                    ...assignments,
                     password_protected: passwordProtected
                 };
                 if (passwordProtected && passcode) updateData.passcode = passcode;
@@ -675,9 +690,7 @@ class ProfileEditor {
                     name,
                     icon,
                     outputs,
-                    macros,
-                    power_on_macro: powerOnMacro,
-                    power_off_macro: powerOffMacro,
+                    ...assignments,
                     password_protected: passwordProtected
                 };
                 if (passwordProtected && passcode) createData.passcode = passcode;
@@ -775,6 +788,7 @@ class ProfileEditor {
      * Falls back to log embedded in profile object if API endpoint unavailable.
      */
     async loadExecutionLog() {
+        const session = this.session;
         const container = this.modal.querySelector('#profile-execution-log');
         if (!container) return;
 
@@ -793,8 +807,9 @@ class ProfileEditor {
                 // Fall back to embedded log
                 log = this.currentProfile.execution_log;
             }
-            this.renderExecutionLog(log);
+            if (this.session === session) this.renderExecutionLog(log);
         } catch (err) {
+            if (this.session !== session) return;
             // Endpoint may not exist yet — try embedded log
             const log = this.currentProfile.execution_log || [];
             this.renderExecutionLog(log);

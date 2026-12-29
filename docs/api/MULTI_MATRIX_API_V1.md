@@ -126,7 +126,9 @@ All paths begin with `/api/multi-matrix`.
   some seconds, and a running scene that no longer fits stops. Only changed devices connect
   again. It is refused while a scene names something it would remove.
 - New devices, cables and rules are refused with `conflict` while an output is blocked: its
-  last command could still arrive and break a rule. Names, addresses and logins can change. A picture that breaks a new rule already stays until somebody
+  last command could still arrive and break a rule. Names, network endpoints and logins can change.
+  A blocked matrix must retain its hardware address and connection binding.
+  A picture that breaks a new rule already stays until somebody
   changes it; until then other scenes are refused.
 
 ### Device state
@@ -137,6 +139,11 @@ output to the input it shows, as last read. A `fence` `{port_id, run_id, step_id
 output whose last command may still take effect. It is released by a person who has made
 sure that the command can no longer arrive, for example by switching the matrix off and on.
 What the output shows now is no proof. It is never released automatically.
+
+If recording the outcome failed, a fence with `recovery_required: true` and
+null `run_id` and `step_id` marks the output as blocked in memory. Do not
+offer release for that entry. Restore journal access and restart the hub
+to reconcile the unfinished run, then check the reported blocks again.
 
 ### Scene
 
@@ -165,8 +172,8 @@ What the output shows now is no proof. It is never released automatically.
 after}`. `changes` are the outputs the scene sets, `depends_on` other outputs it relies on. A
 matrix that is not connected is not a reason to refuse the preview, so show its state too.
 
-Send the `digest` as `preview_digest` when the user agreed to a preview. If a cable, a rule or
-the scene changed since, the run is refused.
+Send the `digest` as `preview_digest` when the user agreed to a preview. A new run
+is refused if a cable, rule, scene or the set of upstream outputs it depends on has changed.
 
 ### Run
 

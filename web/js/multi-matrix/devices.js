@@ -39,7 +39,9 @@ MultiMatrix.section('devices', 'Matrices', async (view, page) => {
                         el('td', {}, shown ? portName(device, shown) : 'Unknown',
                             fence && el('p', { class: 'mm-warning' },
                                 'Blocked, because the result of the last command is unknown. ',
-                                el('button', {
+                                fence.recovery_required
+                                    ? 'Check journal storage and restart the hub to recover this run.'
+                                    : el('button', {
                                     type: 'button', class: 'btn btn-sm btn-secondary',
                                     'data-block': JSON.stringify([device.device_id, fence.port_id, fence.run_id, fence.step_id]),
                                     onclick: () => release(device, fence).catch((error) => {

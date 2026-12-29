@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from hub.domain.scene_types import SceneRefusedError
+from hub.persistence.scene_journal import SceneJournalError
 from hub.runtime.computers import ComputerError, read_registry, validate_routes
 
 from . import test_sim_multi_matrix_api as shared
@@ -268,6 +269,45 @@ async def test_preparing_restart_requires_physical_reset(tmp_path, matrices):
         await call(api, "admin", action="clear", session_id=g["session_id"], verified_off=True)
         assert (await call(api, "admin", action="list"))["session"] is None
         assert routes(matrices["bk-pc"]) == [5] * 8
+
+
+async def test_failed_route_record_retains_hold_without_hanging_shutdown(tmp_path, matrices, monkeypatch):
+    async with hub(tmp_path) as api:
+        await start(api, matrices, DESK)
+        pc = await enroll(api)
+        group = await call(api, "admin", action="request", scene_id="desk", request_id="record")
+        await accept(api, pc, group)
+        journal = api.service._journal
+        writing, resume = asyncio.Event(), asyncio.Event()
+
+        async def fail_finish(*args):
+            writing.set()
+            await resume.wait()
+            raise SceneJournalError("could not record the completed step")
+
+        monkeypatch.setattr(journal, "finish_step", fail_finish)
+        await sender(api, pc, "ready", session_id=group["session_id"], source_active=True)
+        service = api.service.computers
+        worker = service.worker
+        assert worker is not None
+        try:
+            await asyncio.wait_for(writing.wait(), 5)
+            assert routes(matrices["bk-pc"])[0] == 1
+            assert not (await asyncio.wait({worker}, timeout=0.25))[0]
+            assert service.view()["state"] == "routing"
+        finally:
+            resume.set()
+            await asyncio.wait_for(worker, 5)
+        assert service.view()["state"] == "stopping"
+        await sender(api, pc, "off", session_id=group["session_id"])
+        assert service.reserved
+        await asyncio.wait_for(api.service.stop(), 5)
+
+    async with hub(tmp_path) as api:
+        assert (await call(api, "admin", action="list"))["session"]["state"] == "uncertain"
+        desk = next(row for row in await api.service.devices() if row["device_id"] == "bk-pc")
+        assert [block["port_id"] for block in desk["fences"]] == ["out1"]
+        assert sum(entry["command"] == "video switch" for entry in matrices["bk-pc"].log) == 1
 
 
 async def test_poll_near_expiry_cannot_extend_the_invitation(tmp_path, matrices):

@@ -159,3 +159,18 @@ test('the main screen links here', async ({ page }) => {
   await page.getByRole('link', { name: 'All matrices' }).click();
   await expect(page).toHaveURL(/\/ui\/multi-matrix/);
 });
+
+
+test('an unrecorded switch requires journal recovery before manual release', async ({ page }) => {
+  await page.route('**/api/multi-matrix/devices', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const pc = json.data.find((state: { device_id: string }) => state.device_id === 'bk-pc');
+    pc.fences = [{ port_id: 'out3', run_id: null, step_id: null, recovery_required: true }];
+    await route.fulfill({ response, json });
+  });
+  await page.goto('/ui/multi-matrix');
+  const row = page.locator('[data-device="bk-pc"] [data-port="out3"]');
+  await expect(row).toContainText('restart the hub');
+  await expect(row.getByRole('button', { name: 'Allow again' })).toHaveCount(0);
+});

@@ -1,4 +1,7 @@
+using System.Net;
+using System.Net.Http.Json;
 using System.Reflection;
+using System.Text.Json;
 using MatrixHub.Client;
 using MatrixHub.Display;
 using MatrixHub.Presenter;
@@ -40,6 +43,7 @@ internal static class SenderExercise
                 {
                     try
                     {
+                        if (scenario == "extend") await CheckRecovery();
                         await Exercise(form, store, driver, feed, source, port, scenario, () => audioOk = false);
                         Require(scenario is "decline" or "pair-fault" || audioChecks > 0, "audio verification");
                     }
@@ -66,6 +70,114 @@ internal static class SenderExercise
     private static void Require(bool condition, string check)
     {
         if (!condition) throw new InvalidOperationException($"Failed sender check: {check}.");
+    }
+
+    // Use the existing STA and message loop, but hold and fail individual replies
+    // in memory independently of the simulator's heartbeat.
+    private static async Task CheckRecovery()
+    {
+        foreach (var scenario in new[] { "requester", "invited", "reconciled", "watchdog", "before poll" })
+        {
+            bool interactive = true;
+            var driver = new DisplayChecks.Driver();
+            var feed = new Feed(new WindowsDisplays(driver), () => { }, _ => null);
+            var store = new MemoryDesktop();
+            using var form = new Tray(feed, store.Services with { Interactive = () => interactive })
+            {
+                StartPosition = FormStartPosition.Manual,
+                Location = new(-24000, -24000),
+                ShowInTaskbar = false
+            };
+            FieldInfo Field(string name) => typeof(Tray).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var wire = new RecoveryWire();
+            using var hub = new Hub("https://example.org", wire);
+            var pc = new Pairing("hub", "pc", "sample", "Desk", new("desk", "out"));
+            var output = driver.OutputConnector;
+            Field("account").SetValue(form, new Account("https://example.org", pc, output, null, new()));
+            Field("hub").SetValue(form, hub);
+            Field("armed").SetValue(form, true);
+            bool requester = scenario is "requester" or "reconciled";
+            bool invited = scenario == "invited";
+            string source = requester ? "other" : "pc";
+            var group = new Session("one", "desk", "live", "Desk", "scope",
+                [new(source, "TV", "in", false)], [new(source, "Source", "ready", "extend", false)], "", true);
+            if (invited)
+                group = group with { State = "invited", Participants = [new(source, "Source", "invited", null)] };
+            var status = new Status("hub", "pc", 15,
+                [new("desk", "Meeting", requester ? "control" : "send", "r", "s")], group, false,
+                invited ? 10000 : null);
+            if (requester || invited)
+            {
+                wire.Reply = Task.FromResult(status);
+                await form.Poll();
+                Require(Field("requesterStopId").GetValue(form) as string == "one", "remember requested session");
+                wire.Reply = Task.FromException<Status>(new HttpRequestException());
+                await form.Poll();
+                Require(Field("session").GetValue(form) == null && Field("stopId").GetValue(form) == null,
+                    "no stale session or automatic Stop");
+                if (scenario == "reconciled")
+                {
+                    wire.Reply = Task.FromResult(status with { Session = null });
+                    await form.Poll();
+                }
+                wire.Reply = Task.FromResult(status with
+                {
+                    Session = invited ? null : group with { State = "stopping" }, InvitationMs = null
+                });
+                var menu = (ContextMenuStrip)Field("trayMenu").GetValue(form)!;
+                menu.Items.Cast<ToolStripItem>().Single(x => x.Text == "Stop and exit").PerformClick();
+                for (int n = 0; n < 100 && !form.IsDisposed; n++) await Task.Delay(10);
+                Require(form.IsDisposed && wire.Commands.SequenceEqual(scenario != "reconciled" ?
+                    new[] { "stop:one" } : Array.Empty<string>()), "exact requester Stop after poll loss");
+                continue;
+            }
+
+            var selection = new Selection("extend", null, false, null);
+            feed.Arm(feed.Preview(output, selection, null), selection);
+            feed.Enable(() => true, message => throw new InvalidOperationException(message));
+            Field("session").SetValue(form, group);
+            Field("approvedSession").SetValue(form, group);
+            Field("readySent").SetValue(form, true);
+            Field("deadline").SetValue(form, Environment.TickCount64 + 15000);
+            form.Watch();
+            Require(feed.Enabled, "interactive feed remains active");
+            var delayed = new TaskCompletionSource<Status>(TaskCreationOptions.RunContinuationsAsynchronously);
+            wire.Reply = delayed.Task;
+            interactive = scenario == "watchdog";
+            var pending = form.Poll();
+            if (interactive)
+            {
+                Require(feed.Enabled, "feed active during pending poll");
+                interactive = false;
+                form.Watch();
+            }
+            Require(!pending.IsCompleted && !feed.Enabled && !feed.Uncertain && driver.Active.Length == 1 &&
+                store.Saved?.Paused == true, "lost interactive desktop detaches before reply");
+            wire.Reply = Task.FromResult(status with { Session = null });
+            delayed.SetResult(status);
+            await pending;
+            Require(!feed.Enabled && Field("approvedSession").GetValue(form) == null, "late reply cannot rearm");
+        }
+    }
+
+    private sealed class RecoveryWire : HttpMessageHandler
+    {
+        public Task<Status> Reply { get; set; } = null!;
+        public List<string> Commands { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var body = json.RootElement;
+            var action = body.GetProperty("action").GetString();
+            if (action != "poll") Commands.Add(action + ":" + body.GetProperty("session_id").GetString());
+            var data = await Reply.WaitAsync(token);
+            return new(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(new { success = true, data },
+                    options: new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower })
+            };
+        }
     }
 
     private static async Task Exercise(Tray form, MemoryDesktop store, DisplayChecks.Driver driver, Feed feed,

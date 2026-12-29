@@ -95,9 +95,11 @@ dedicated hardware is safe to disconnect.
   ```sh
   mkdir -p desktop/build
   xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx15.2" desktop/Platforms/Mac/*.swift -o desktop/build/WindowBench
+  desktop/build/WindowBench --self-test
   ```
 
-  The separate bench accepts `--local-test-pattern` only. Use an isolated,
+  The self-test checks frame deadlines without starting a capture session.
+  For a manual preview pass `--local-test-pattern`. Use an isolated,
   undocked MacBook and a nonprivate moving window. Stop with Escape.
   Five seconds without a complete frame ends the preview, even for a static source.
 - [Linux](Platforms/Linux/) checks available portal source types and reads

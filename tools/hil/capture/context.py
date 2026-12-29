@@ -374,7 +374,7 @@ class Capture:
                     self.warnings.append(w)
                     self.console.print(f"  ! {w}")
             if not actions:
-                remaining = _fatal(diff(target, current)) + _unreadable(current)
+                remaining = restore_problems(target, current)
                 if not remaining:
                     break
                 continue
@@ -388,7 +388,7 @@ class Capture:
                     "error": ex.get("error"),
                 })
             verify = await self.snapshot(with_lcd=with_lcd, preset_slots=slots)
-            remaining = _fatal(diff(target, verify)) + _unreadable(verify)
+            remaining = restore_problems(target, verify)
             for d in diff(target, verify):
                 if d[0] in _COSMETIC:
                     note = f"not restored (cosmetic): {d[0]} {d[1]}: was {d[2]!r}, now {d[3]!r}"
@@ -451,14 +451,21 @@ class Capture:
 _COSMETIC = ("preset_names", "preset_saved", "exa_index", "lcd_line")
 
 
-def _fatal(differences: list[list[Any]]) -> list[list[Any]]:
-    """Differences that count as "not restored" (everything except :data:`_COSMETIC`)."""
-    return [d for d in differences if d[0] not in _COSMETIC]
-
-
-def _unreadable(snap: Snapshot) -> list[list[Any]]:
-    """A snapshot with failed reads cannot prove anything was restored."""
-    return [["unreadable", None, None, snap.errors]] if snap.errors else []
+def restore_problems(target: Snapshot, current: Snapshot) -> list[list[Any]]:
+    """A failed read cannot verify a restore, even when known values match."""
+    problems = [d for d in diff(target, current) if d[0] not in _COSMETIC]
+    missing = list(current.errors)
+    for name, before in target.to_dict().items():
+        if name in _COSMETIC or name == "errors" or before is None:
+            continue
+        after = getattr(current, name)
+        if after is None or (isinstance(before, list) and (
+            len(after) < len(before) or any(a is not None and b is None for a, b in zip(before, after, strict=False))
+        )):
+            missing.append(name)
+    if missing:
+        problems.append(["unreadable", None, None, missing])
+    return problems
 
 
 async def wait_until(predicate: Callable[[], Any], timeout: float, interval: float = 2.0) -> bool:

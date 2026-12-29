@@ -1,5 +1,17 @@
 # Agent allocation and execution ledger
 
+## Low-level correctness review - 2026-12-28
+
+Starting at 955148b3, the lead covers transport, profile recall, capture
+and integration. Native Codex readers audit_hub_source, audit_web_source
+and audit_desktop_source cover the multi-matrix runtime, editors and
+senders. Independent readers verify_first and verify_second confirmed
+21 defects before changes. Both rejected a separate theory about buffered
+push callbacks. The three source readers prepare isolated drafts. The lead
+alone integrates them and runs regression checks on simulated devices.
+Fresh independent reviewers check the final staged tree before commit.
+No physical tests, screenshot approvals, signing or releases are included.
+
 ## Desktop shell, adapters and package checks - 2026-12-28
 
 The lead integrates the reviewed session core into the desktop shell,

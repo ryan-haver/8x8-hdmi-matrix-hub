@@ -133,7 +133,9 @@ async def run_capture(opts: Options, console: Console | None = None, *,
         elif opts.mode == "probe":
             await run_probe(cap)
         else:
-            extra["write_outcome"] = await run_write(cap)
+            # Keep the same record even if cancellation propagates after cleanup.
+            extra["write_outcome"] = {}
+            await run_write(cap, outcome=extra["write_outcome"])
     except RestoreError as exc:
         cap.errors.append(str(exc))
         console.print(f"error: {exc}")
@@ -159,7 +161,7 @@ async def run_capture(opts: Options, console: Console | None = None, *,
                     console.print(f"  {leak}")
                 code = EXIT_SECRET_LEAK
     if write_outcome := extra.get("write_outcome"):
-        if write_outcome.get("restored") is False and code == EXIT_OK:
+        if write_outcome.get("restored") is False and code != EXIT_SECRET_LEAK:
             code = EXIT_NOT_RESTORED
     if cap.errors and code == EXIT_OK:
         code = EXIT_FAILED

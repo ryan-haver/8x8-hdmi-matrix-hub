@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import catalog as cmd
-from .context import Capture, CaptureError, Options, RestoreError, wait_until
+from .context import Capture, CaptureError, Options, RestoreError, restore_problems, wait_until
 from .fixtures import RecordIds
 from .snapshot import Snapshot, diff, lcd_line, status_changes
 from .transport import is_data_response
@@ -641,7 +641,7 @@ def _compact(payload: dict[str, Any]) -> str:
     return json.dumps(payload, separators=(",", ":"))
 
 
-async def run_write(cap: Capture, *, confirm: bool = True) -> dict[str, Any]:
+async def run_write(cap: Capture, *, confirm: bool = True, outcome: dict[str, Any] | None = None) -> dict[str, Any]:
     """Run write mode. Returns the outcome summary (also stored in the manifest)."""
     con = cap.console
     if cap.opts.telnet:
@@ -669,7 +669,9 @@ async def run_write(cap: Capture, *, confirm: bool = True) -> dict[str, Any]:
         if (answer or "").strip().lower() != "yes":
             raise CaptureError("write mode not confirmed; nothing was changed")
 
-    outcome: dict[str, Any] = {"tests": {}, "aborted": None, "restored": None}
+    if outcome is None:
+        outcome = {}
+    outcome.update(tests={}, aborted=None, restored=None)
     try:
         for item in plan:
             if item.skip:
@@ -684,7 +686,12 @@ async def run_write(cap: Capture, *, confirm: bool = True) -> dict[str, Any]:
         remaining, interrupted = await _run_to_completion(
             cap.restore_to(initial, reason="final restore to the initial snapshot")
         )
-        final = await cap.snapshot(with_lcd=cap.telnet is not None, preset_slots=slots)
+        final, interrupted_read = await _run_to_completion(
+            cap.snapshot(with_lcd=cap.telnet is not None, preset_slots=slots)
+        )
+        for problem in restore_problems(initial, final):
+            if problem not in remaining:
+                remaining.append(problem)
         outcome["restored"] = not remaining
         outcome["remaining"] = remaining
         cap.add(RecordIds.WRITE_SNAPSHOT_FINAL, {
@@ -703,8 +710,9 @@ async def run_write(cap: Capture, *, confirm: bool = True) -> dict[str, Any]:
             con.print("!" * 72)
         else:
             con.print("Device restored to its initial state (verified).")
-        if interrupted:
+        if interrupted or interrupted_read:
             con.print("(restore finished despite an interrupt)")
+            raise asyncio.CancelledError
     return outcome
 
 
@@ -834,7 +842,7 @@ async def _run_test(cap: Capture, item: _Planned) -> str:
         con.print(f"    ERROR {type(exc).__name__}: {exc}")
         verdicts.append("error")
     finally:
-        remaining, _ = await _run_to_completion(cap.restore_to(before, reason=f"after {test.id}"))
+        remaining, interrupted = await _run_to_completion(cap.restore_to(before, reason=f"after {test.id}"))
         record["restored"] = not remaining
         record["restore_remaining"] = remaining
         record["findings"] = _findings(test, record)
@@ -842,6 +850,8 @@ async def _run_test(cap: Capture, item: _Planned) -> str:
         con.print(f"    restored: {'yes' if not remaining else 'NO ' + str(remaining)}")
     if remaining:
         raise RestoreError(f"{test.id}: could not restore {remaining}")
+    if interrupted:
+        raise asyncio.CancelledError
     return ", ".join(verdicts)
 
 

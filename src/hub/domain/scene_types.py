@@ -517,7 +517,13 @@ class ScenePlan:
     @property
     def request_digest(self) -> str:
         """What an idempotency key is bound to. A later preview of the same request has the same digest."""
-        return revision_of({**self.basis.projection(), "steps": [step.projection() for step in self.steps]})
+        # A changed input on an upstream matrix can change the required read locks
+        # without changing a command. Bind the preview to those outputs as well.
+        return revision_of({
+            **self.basis.projection(),
+            "steps": [step.projection() for step in self.steps],
+            "depends_on": [port.projection() for port in sorted(self.shared)],
+        })
 
 
 # -------------------------------------------------------- receipts and journal

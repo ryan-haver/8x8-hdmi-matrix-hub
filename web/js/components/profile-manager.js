@@ -350,9 +350,7 @@ class ProfileManager {
                 const profileId = e.currentTarget.dataset.profileId;
                 this.close();
                 // Use existing profile editor
-                if (window.scenesPanel) {
-                    window.scenesPanel.editProfile(profileId);
-                }
+                window.app.components.scenesPanel.editProfile(profileId);
             });
         });
         

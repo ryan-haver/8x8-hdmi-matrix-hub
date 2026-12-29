@@ -70,8 +70,15 @@ transport.Replies.Enqueue(status with { Session = session, InvitationMs = 1500 }
 await app.Poll();
 Check(!app.CanRequest(scene) && app.SecondsLeft == 2);
 Check(transport.Bodies.Count(x => x.Contains("\"action\":\"request\"")) == 1);
+// An expired idle reply must not erase the last known Stop target.
+transport.Replies.Enqueue(status);
+transport.OnSend = () => now += 10000;
+await Refused(app.Poll);
+transport.OnSend = null;
+Check(!app.Connected && app.Last?.Session?.SessionId == session.SessionId);
 transport.Replies.Enqueue(status);
 await app.Stop();
+Check(transport.Bodies.Last().Contains("\"session_id\":\"group\""));
 Check(app.CanRequest(scene));
 Check(!session.AllowsSavedSource("mirror", () => "window"));
 Check(!session.Permits(session, "sender", "window", true, true, now, now));
@@ -82,9 +89,11 @@ sealed class Script : HttpMessageHandler
 {
     public Queue<object> Replies { get; } = new();
     public List<string> Bodies { get; } = [];
+    public Action? OnSend { get; set; }
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         Bodies.Add(await request.Content!.ReadAsStringAsync(token));
+        OnSend?.Invoke();
         if (!Replies.TryDequeue(out var data)) throw new HttpRequestException();
         return new(HttpStatusCode.OK)
         {

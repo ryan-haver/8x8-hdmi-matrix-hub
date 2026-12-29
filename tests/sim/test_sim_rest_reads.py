@@ -88,6 +88,22 @@ async def test_setup_lists_retired_ids_after_restart_without_exposing_imported_s
         await service.stop()
 
 
+async def test_device_status_identifies_blocks_pending_journal_recovery(tmp_path, monkeypatch):
+    from hub.domain.scene_types import PortRef
+    from hub.runtime.multi_matrix import EMPTY_SETUP
+
+    from .test_sim_multi_matrix_api import device, hub, one_port
+
+    async with hub(tmp_path) as api:
+        unit = device("desk", one_port("out1", "output"), "bk-808")
+        await api.service.save_setup({**EMPTY_SETUP, "devices": [unit]}, api.service.setup()["revision"], {})
+        monkeypatch.setattr(api.service._runner, "unrecorded_outputs", lambda: frozenset({PortRef("desk", "out1")}))
+        [status] = await api("GET", "/devices")
+        assert status["fences"] == [
+            {"port_id": "out1", "run_id": None, "step_id": None, "recovery_required": True}
+        ]
+
+
 async def test_device_settings_returns_saved_customizations(data_hub, simulator):
     expected = json.loads((FIXTURE_DATA / "device_settings.json").read_text(encoding="utf-8"))
     assert (await _get(data_hub, "/api/device-settings"))["data"] == expected

@@ -165,6 +165,13 @@ class Runner:
     async def fenced_outputs(self) -> frozenset[PortRef]:
         return await self._executor.fenced_outputs()
 
+    def unrecorded_outputs(self) -> frozenset[PortRef]:
+        """Outputs awaiting journal recovery after a failed step write."""
+        return self._executor.include_unrecorded(frozenset())
+
+    def is_running(self, run_id: str) -> bool:
+        return self._executor.is_running(run_id)
+
     async def cancel(self, run_id: str) -> Receipt:
         return await self._executor.cancel(run_id)
 

@@ -215,8 +215,9 @@ async def test_profile_run_that_fails_one_output_is_partial(profile_manager, pro
     assert (result.success, result.partial, result.status_code) == (False, True, 207)
     assert (result.steps_completed, result.total_steps) == (1, 2)
     assert result.data["failed_outputs"] == [1]
-    assert result.errors == ["output 1: stream on not applied"]
-    assert result.step_results[0].error == "output 1: stream on not applied"
+    assert result.errors == ["output 1: stream on, unmute not applied"]
+    assert result.step_results[0].error == result.errors[0]
+    assert matrix.asked("set_output_audio_mute") == [(2, False)]
 
 
 async def test_profile_run_that_fails_every_output_is_500(profile_manager):

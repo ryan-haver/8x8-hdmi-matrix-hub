@@ -23,6 +23,7 @@ internal sealed partial class Tray
 
     private void Connect(Account a)
     {
+        requesterStopId = null;
         firstCatalog = true;
         received = stale = false;
         transientStatus = false;
@@ -98,6 +99,8 @@ internal sealed partial class Tray
         if (account == null || sick || feed.Uncertain) return;
         try
         {
+            if ((feed.Enabled || feed.Arming || approvedSession != null) && (!unlocked || !local.Interactive()))
+                throw new InvalidOperationException("Local desktop unavailable.");
             if (feed.Enabled)
             {
                 if (!Permitted()) throw new InvalidOperationException("Sharing lease ended.");
@@ -121,7 +124,7 @@ internal sealed partial class Tray
         generation++;
         armed = false;
         pendingApproval = null;
-        stopId ??= approvedSession?.SessionId ?? session?.SessionId;
+        stopId ??= approvedSession?.SessionId ?? session?.SessionId ?? requesterStopId;
         approvedSession = null;
         readySent = false;
         if (account == null) return true;
@@ -246,8 +249,14 @@ internal sealed partial class Tray
             if (verified && feed.Enabled) feed.Check();
         }
         catch (Exception) { verified = false; }
-        if (!verified && !feed.Uncertain && (feed.Enabled || feed.Arming || approvedSession != null))
-            StopLocal("HDMI status changed");
+        bool interactive;
+        try { interactive = unlocked && local.Interactive(); }
+        catch (Exception) { interactive = false; }
+        if ((!interactive || !verified) && !feed.Uncertain && (feed.Enabled || feed.Arming || approvedSession != null))
+        {
+            StopLocal(interactive ? "HDMI status changed" : "Local desktop unavailable.");
+            verified = false;
+        }
         await Exchange(new
         {
             action = "poll",
@@ -255,7 +264,7 @@ internal sealed partial class Tray
             {
                 version = 1, modes = new[] { "extend", "mirror", "window" },
                 OutputVerified = verified, audio = "system_optional", permissions = Array.Empty<string>(),
-                available = armed && unlocked && local.Interactive() && feed.CaptureWarning == null
+                available = armed && interactive && feed.CaptureWarning == null
             }
         });
     }
@@ -331,6 +340,7 @@ internal sealed partial class Tray
         }
         firstCatalog = false;
         var g = session = reply.Session;
+        requesterStopId = g?.SelfRequested == true ? g.SessionId : null;
         if (approvedSession != null && (g?.SessionId != approvedSession.SessionId || reply.Stale))
         {
             StopLocal("Approval no longer current");

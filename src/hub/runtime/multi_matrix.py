@@ -420,7 +420,18 @@ class MultiMatrix:
 
     async def devices(self) -> list[dict[str, Any]]:
         """The state of every device that can be controlled, from the last regular reading."""
-        return self._device_states(await self._journal.fences())
+        fences = await self._journal.fences()
+        states = self._device_states(fences)
+        # A failed finish blocks the output immediately. Only recovery can give
+        # that block a durable identity which an operator can release.
+        pending = self._runner.unrecorded_outputs() - {fence.output for fence in fences}
+        if pending:
+            by_device = {state["device_id"]: state["fences"] for state in states}
+            for output in sorted(pending):
+                by_device[output.device_id].append({
+                    "port_id": output.port_id, "run_id": None, "step_id": None, "recovery_required": True,
+                })
+        return states
 
     def _device_states(self, fences: Collection[Fence]) -> list[dict[str, Any]]:
         found = []
@@ -512,10 +523,19 @@ class MultiMatrix:
                 new_logins[name] = Login(parsed.links[name].host, parsed.links[name].port, user, password)
             async with self._runner.paused():
                 rules = (parsed.topology, parsed.policy) != (old.setup.topology, old.setup.policy)
-                if rules and (blocked := sorted(await self._runner.fenced_outputs())):
-                    raise ConflictError(f"output {blocked[0].port_id} of {blocked[0].device_id} is blocked, because its "
-                                        "last command may still arrive. Allow it again before you change devices, "
-                                        "cables or rules", "blocked", **blocked[0].projection())
+                if rules or parsed.links != old.setup.links:
+                    for blocked in sorted(await self._runner.fenced_outputs()):
+                        # A fence names a logical port. Keep the physical unit there,
+                        # even across a disconnect followed by a separate setup edit.
+                        previous = old.setup.links.get(blocked.device_id)
+                        current = parsed.links.get(blocked.device_id)
+                        if not rules and previous and current and previous.hardware_address == current.hardware_address:
+                            continue
+                        raise ConflictError(
+                            f"output {blocked.port_id} of {blocked.device_id} is blocked, because its last command "
+                            "may still arrive. Allow it again before you change devices, cables or rules",
+                            "blocked", **blocked.projection(),
+                        )
                 # Writing the setup decides. Before it, the logins of both are there, so a crash mixes nothing.
                 has_logins = bool(new_logins) or (self._folder / "logins.json").exists()
                 if has_logins:
@@ -567,7 +587,7 @@ class MultiMatrix:
         async with self._saving:
             self._check_revision(revision, self._item("scenes", scene_id)["scene"])
             for scene in self._saved.scenes.values():
-                if scene_id in scene.dependency_ids:
+                if scene.scene_id != scene_id and scene_id in scene.dependency_ids:
                     raise ConflictError(f"scene {scene.scene_id} runs it", "in_use", scene_id=scene.scene_id)
             for trigger in self._saved.document["triggers"].values():
                 if trigger["scene_id"] == scene_id:

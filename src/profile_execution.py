@@ -60,8 +60,16 @@ async def apply_profile_state(
             writes.append(("arc", "ARC on" if cfg.arc else "ARC off", matrix_device.set_output_arc,
                            (output_num, bool(cfg.arc))))
         failed = []
+        route_failed = stream_failed = False
         for key, what, setter, args in writes:
             if key in skipped:
+                continue
+            # Never expose an earlier source after a refused or uncertain
+            # switch. Off and mute are still safe, as are unrelated settings.
+            if (key == "enabled" and cfg.enabled and route_failed) or (
+                key == "audio_mute" and not cfg.audio_mute and (route_failed or stream_failed)
+            ):
+                failed.append(what)
                 continue
             try:
                 ok = await setter(*args)
@@ -70,6 +78,10 @@ async def apply_profile_state(
                 ok = False
             if not ok:
                 failed.append(what)
+                if key == "input":
+                    route_failed = True
+                elif key == "enabled":
+                    stream_failed = True
         if failed:
             result.failed_outputs.append(output_num)
             result.errors.append(f"output {output_num}: {', '.join(failed)} not applied")

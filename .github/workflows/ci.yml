@@ -138,10 +138,11 @@ jobs:
           dotnet run --no-restore -c Release --project desktop/AppChecks
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           dotnet run -c Release --project desktop/PlatformChecks
-      - name: Compile the separate single-window Metal bench without running it
+      - name: Compile the Metal bench and test its frame deadline without capturing
         if: runner.os == 'macOS'
         run: |
           xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx15.2" desktop/Platforms/Mac/*.swift -o "$RUNNER_TEMP/WindowBench"
+          "$RUNNER_TEMP/WindowBench" --self-test
       - name: Check the portal guard and prepare the AppImage tools
         if: runner.os == 'Linux'
         run: |

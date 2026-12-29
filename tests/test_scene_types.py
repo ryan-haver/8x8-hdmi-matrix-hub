@@ -122,9 +122,14 @@ def test_request_digest_ignores_only_the_expiry():
     changes: list[dict[str, Any]] = [
         {"installation_id": "x"}, {"scene_id": "x"}, {"scene_revision": "x"}, {"dependency_revisions": ()},
         {"topology_revision": "x"}, {"policy_revision": "x"}, {"authority_epoch": 2}, {"principal_id": "x"},
-        {"steps": ()},
+        {"steps": ()}, {"shared": frozenset({PortRef("other", "out")})},
     ]
-    assert len({plan.request_digest, *(replace(plan, **change).request_digest for change in changes)}) == 10
+    assert len({plan.request_digest, *(replace(plan, **change).request_digest for change in changes)}) == 11
+    upstream = [PortRef("b", "out"), PortRef("c", "out")]
+    assert replace(plan, shared=frozenset(reversed(upstream))).request_digest == revision_of({
+        **plan.basis.projection(), "steps": [step.projection() for step in plan.steps],
+        "depends_on": [port.projection() for port in upstream],
+    })
 
 
 def test_policy_revision_changes_with_each_list():

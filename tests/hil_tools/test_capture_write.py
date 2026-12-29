@@ -253,3 +253,73 @@ def test_plan_restore_order_and_payloads():
     exa = [(a.field, a.payload) for a in actions if a.field.startswith("exa")]
     assert exa == [("exa_mode", cmd.exa_mode(2)), ("exa_source", cmd.exa_switch(1, 9)), ("exa_mode", cmd.exa_mode(0))]
     assert payloads["lcd"] == cmd.lcd_time(3)
+
+
+@pytest.mark.parametrize("phase", ["after http_video_switch", "final restore to the initial snapshot"])
+async def test_interrupt_during_restore_stops_after_cleanup(sim, tmp_path, monkeypatch, phase):
+    from tools.hil.capture.context import Capture
+
+    original = Capture.restore_to
+    completed = []
+
+    async def restore(self, target, *, reason):
+        if reason == phase:
+            task.cancel()
+        result = await original(self, target, reason=reason)
+        completed.append(reason)
+        return result
+
+    monkeypatch.setattr(Capture, "restore_to", restore)
+    opts = make_opts(sim, tmp_path / "out", mode="write", i_understand=True, only=["routing"])
+    task = asyncio.create_task(run_capture(opts, quiet()))
+    code, _ = await task
+    assert code == cli.EXIT_INTERRUPTED
+    assert phase in completed and completed[-1].startswith("final restore")
+    if phase.startswith("after"):
+        assert len(completed) == 2
+    assert load(tmp_path / "out", RecordIds.WRITE_SNAPSHOT_FINAL)["differences_from_initial"] == []
+    assert sim.state.to_dict() == sim.initial_state.to_dict()
+
+
+@pytest.mark.parametrize("problem", ["changed", "failed", "missing"])
+@pytest.mark.parametrize("interrupt", [None, "after http_video_switch", "final restore to the initial snapshot"])
+async def test_independent_final_read_can_disprove_restore(sim, tmp_path, monkeypatch, problem, interrupt):
+    from tools.hil.capture.context import Capture
+
+    original, snapshot = Capture.restore_to, Capture.snapshot
+    final_read = False
+
+    async def restore(self, target, *, reason):
+        nonlocal final_read
+        if reason == interrupt:
+            task.cancel()
+        result = await original(self, target, reason=reason)
+        final_read = reason.startswith("final restore")
+        return result
+
+    async def read(self, **kwargs):
+        result = await snapshot(self, **kwargs)
+        if final_read:
+            if problem == "failed":
+                result.errors.append("get video status")
+            elif problem == "missing":
+                result.routing = None
+            else:
+                result.routing[0] = result.routing[0] % 8 + 1
+        return result
+
+    monkeypatch.setattr(Capture, "restore_to", restore)
+    monkeypatch.setattr(Capture, "snapshot", read)
+    opts = make_opts(sim, tmp_path / "out", mode="write", i_understand=True, only=["routing"])
+    task = asyncio.create_task(run_capture(opts, quiet()))
+    code, cap = await task
+    assert code == cli.EXIT_NOT_RESTORED
+    manifest = json.loads((tmp_path / "out" / "manifest.json").read_text(encoding="utf-8"))["runs"][-1]
+    assert manifest.get("interrupted", False) is bool(interrupt)
+    assert manifest["write_outcome"]["restored"] is False
+    assert manifest["write_outcome"]["remaining"]
+    assert load(tmp_path / "out", RecordIds.WRITE_SNAPSHOT_FINAL)["snapshot"]
+    if interrupt == "after http_video_switch":
+        assert not (tmp_path / "out" / "write" / "http_video_switch_all.json").exists()
+    assert any("NOT RESTORED" in error for error in cap.errors)
+    assert sim.state.to_dict() == sim.initial_state.to_dict()

@@ -6,6 +6,23 @@ import Metal
 import QuartzCore
 import ScreenCaptureKit
 
+// Enforce the deadline even when a frame callback beats a delayed watchdog.
+struct PreviewDeadline {
+    private var lastFrame: CFTimeInterval
+
+    init(start: CFTimeInterval) { lastFrame = start }
+
+    func isFresh(at now: CFTimeInterval) -> Bool {
+        now >= lastFrame && now - lastFrame < 5
+    }
+
+    mutating func acceptCompletion(at now: CFTimeInterval) -> Bool {
+        guard isFresh(at: now) else { return false }
+        lastFrame = now
+        return true
+    }
+}
+
 // D2 bench experiment only. Keep out of the packaged client. A dedicated
 // AppKit host can call WindowPreview.show() after a local operator action.
 // Use a nonprivate pattern on an undocked MacBook. No external presenter,
@@ -42,7 +59,7 @@ final class WindowPreview: NSObject, NSWindowDelegate, SCContentSharingPickerObs
     private var observing = false
     private var capture: SCStream?
     private var watchdog: Timer?
-    private var lastFrame: CFTimeInterval = 0
+    private var frames = PreviewDeadline(start: 0)
 
     private init?(device: MTLDevice) {
         guard let queue = device.makeCommandQueue() else { return nil }
@@ -164,7 +181,7 @@ final class WindowPreview: NSObject, NSWindowDelegate, SCContentSharingPickerObs
             return
         }
         capture = stream
-        lastFrame = CACurrentMediaTime()
+        frames = PreviewDeadline(start: CACurrentMediaTime())
         watchdog = Timer.scheduledTimer(timeInterval: 0.5, target: self, selector: #selector(checkFrames(_:)),
                                         userInfo: nil, repeats: true)
         stream.startCapture { [weak self] error in
@@ -177,7 +194,7 @@ final class WindowPreview: NSObject, NSWindowDelegate, SCContentSharingPickerObs
     }
 
     @objc private func checkFrames(_ timer: Timer) {
-        if CACurrentMediaTime() - lastFrame > 5 || !Self.localScreenOnly() { closePreview() }
+        if !frames.isFresh(at: CACurrentMediaTime()) || !Self.localScreenOnly() { closePreview() }
     }
 
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
@@ -203,12 +220,16 @@ final class WindowPreview: NSObject, NSWindowDelegate, SCContentSharingPickerObs
                                                                    y: target.midY - image.extent.midY))
             context.render(centered.composited(over: CIImage(color: .black)), to: drawable.texture,
                            commandBuffer: command, bounds: target, colorSpace: CGColorSpaceCreateDeviceRGB())
+            guard frames.isFresh(at: CACurrentMediaTime()) else { closePreview(); return }
             command.present(drawable)
             command.addCompletedHandler { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self, self.capture === stream else { return }
-                    guard result.status == .completed else { self.closePreview(); return }
-                    self.lastFrame = CACurrentMediaTime()
+                    guard result.status == .completed,
+                          self.frames.acceptCompletion(at: CACurrentMediaTime()) else {
+                        self.closePreview()
+                        return
+                    }
                 }
             }
             command.commit()

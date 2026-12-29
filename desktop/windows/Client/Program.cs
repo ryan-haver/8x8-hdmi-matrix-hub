@@ -68,6 +68,9 @@ internal sealed partial class Tray : Form
     private int generation;
     private bool busy, armed, exiting, readySent, sick, unlocked = true;
     private string? stopId;
+    // A lost poll invalidates the visible session. Retain only the ID for
+    // an explicit Stop when this PC requested the scene.
+    private string? requesterStopId;
     private const int Hotkey = 37;
     private const string AutoKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
@@ -146,7 +149,7 @@ internal sealed partial class Tray : Form
             hub = null;
             session = null;
             scenes.Items.Clear();
-            stopId = null;
+            stopId = requesterStopId = null;
             heading.Text = "Pair this PC";
             state.Text = "Unpaired locally. Revoke this computer in the hub before pairing again.";
             ControlsState();
