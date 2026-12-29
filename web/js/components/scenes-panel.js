@@ -316,7 +316,9 @@ class ScenesPanel {
         }
         
         try {
-            await api.deleteProfile(sceneId); // UI-27: this deleted a v2 scene id
+            // UI-27: this deleted a v2 scene id
+            const deleted = await RunAction.deleteWithPasscode(sceneName, body => api.deleteProfile(sceneId, body));
+            if (!deleted) return;  // the passcode prompt was cancelled
             state.removeScene(sceneId);
             state.loadProfiles().catch(() => {});
             toast.success(`"${sceneName}" deleted`);

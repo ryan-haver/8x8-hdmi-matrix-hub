@@ -314,3 +314,24 @@ class TestExecutionResultDataclass:
         r = ExecutionResult(scene_id="s1", success=True, steps_completed=1, total_steps=2)
         assert r.step_results == []
         assert r.error is None
+
+
+async def test_failed_route_still_applies_off_and_mute_and_respects_overrides():
+    from config import Profile, ProfileOutput
+    from profile_execution import apply_profile_state
+
+    matrix = create_autospec(OreiMatrix, instance=True)
+    matrix.switch_input.return_value = False
+    matrix.set_output_enable.return_value = True
+    matrix.set_output_audio_mute.return_value = True
+    profile = Profile("test", "Test", {
+        1: ProfileOutput(input=2, enabled=False, audio_mute=True),
+        2: ProfileOutput(input=3, enabled=True, audio_mute=False),
+    })
+    result = await apply_profile_state(profile, matrix, skip={2: {"input"}})
+    assert result.failed_outputs == [1]
+    matrix.switch_input.assert_awaited_once_with(2, 1)
+    matrix.set_output_enable.assert_any_await(1, False)
+    matrix.set_output_audio_mute.assert_any_await(1, True)
+    matrix.set_output_enable.assert_any_await(2, True)
+    matrix.set_output_audio_mute.assert_any_await(2, False)

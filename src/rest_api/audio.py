@@ -8,6 +8,8 @@ import logging
 
 from aiohttp import web
 
+from orei_matrix import OreiMatrix
+
 from .utils import _json_response, get_matrix_device, safe_error_message
 from .validation import (
     BadRequestError,
@@ -38,13 +40,6 @@ async def handle_ext_audio_status(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix not connected", status=503)
 
     try:
-        # Import OreiMatrix for static method access
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         status = await matrix_device.get_ext_audio_status()
         if status:
             outputs = []
@@ -76,12 +71,6 @@ async def handle_ext_audio_status(request: web.Request) -> web.Response:
 async def handle_ext_audio_modes(request: web.Request) -> web.Response:
     """Get available ext-audio modes."""
     try:
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         modes = OreiMatrix.get_ext_audio_modes()
         return _json_response(True, {"modes": modes})
     except Exception as e:
@@ -99,12 +88,6 @@ async def handle_set_ext_audio_mode(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix not connected", status=503)
 
     try:
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         data = await parse_json_object(request)
         mode = validate_int(require_field(data, "mode"), "mode", minimum=0, maximum=2, message="Invalid mode (0-2)")
 
@@ -365,12 +348,6 @@ async def handle_system_reboot(request: web.Request) -> web.Response:
 async def handle_lcd_timeout_modes(request: web.Request) -> web.Response:
     """Get available LCD timeout modes."""
     try:
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         modes = OreiMatrix.get_lcd_timeout_modes()
         return _json_response(True, {"modes": modes})
     except Exception as e:
@@ -388,12 +365,6 @@ async def handle_set_lcd_timeout(request: web.Request) -> web.Response:
         return _json_response(False, error="Matrix not connected", status=503)
 
     try:
-        import sys
-        from pathlib import Path
-
-        sys.path.insert(0, str(Path(__file__).parent.parent))
-        from orei_matrix import OreiMatrix
-
         data = await parse_json_object(request)
         mode = validate_int(require_field(data, "mode"), "mode", minimum=0, maximum=4, message="Invalid mode (0-4)")
 

@@ -292,7 +292,7 @@ Object.assign(FLOWS, {
     await openUi(page, steps);
     await page.evaluate(() => { window.location.hash = '#settings/scenes'; });
     await page.locator('#settings-drawer.open').waitFor();
-    const call = waitForCall(page, 'POST', `/api/v2/scenes/${p.scene_id}/validate`);
+    const call = waitForCall(page, 'POST', '/api/v2/scenes/validate');
     await page.locator(`#settings-drawer .edit-scene-btn[data-id="${p.scene_id}"]`).click();
     await page.locator('#scene-editor-modal.open .conflict-warnings').waitFor();
     steps.push('open the saved scene through Settings; read its actual profile conflicts');
@@ -315,17 +315,22 @@ Object.assign(FLOWS, {
     else await page.locator(`#wizardOutputsList .wizard-option-btn[data-output="${p.output}"]`).click();
     await page.locator('#routingStep2').waitFor({ state: 'visible' });
     steps.push(p.output === 'all' ? 'choose "Route to All Outputs"' : `choose output ${p.output}`);
-    await page.locator('#routingMuteAudio').setChecked(!!p.mute);
-    await page.locator('#toggleAdvancedRouting').click();
-    await page.locator('#routingArc').setChecked(!!p.arc);
-    steps.push(`set "Mute output audio" ${p.mute ? 'on' : 'off'} and ARC ${p.arc ? 'on' : 'off'}`);
+    // Leave omitted options untouched so the scenario checks the actual wizard defaults.
+    if (p.mute !== undefined) {
+      await page.locator('#routingMuteAudio').selectOption(String(p.mute));
+      steps.push(`set output audio to ${p.mute ? 'Mute' : 'Unmute'}`);
+    }
+    if (p.arc !== undefined) {
+      await page.locator('#toggleAdvancedRouting').click();
+      await page.locator('#routingArc').selectOption(String(p.arc));
+      steps.push(`set ARC to ${p.arc ? 'Enable' : 'Disable'}`);
+    }
     const routed = waitForCall(page, 'POST', '/api/switch', p.output === 'all' ? '/api/switch' : `/api/output/${p.output}/source`);
     await page.locator('#routingApplyBtn').click();
     steps.push('click Apply Routing');
     const response = await routed;
     const deadline = Date.now() + 20_000;
-    // UI-46: only the options that changed from their defaults (both boxes start unchecked) are sent.
-    const expected = targets * ((p.mute ? 1 : 0) + (p.arc ? 1 : 0));
+    const expected = targets * [p.mute, p.arc].filter((value) => value !== undefined).length;
     while (settings.length < expected && Date.now() < deadline) await page.waitForTimeout(100);
     await page.waitForTimeout(500);
     const statuses = await Promise.all(settings.map(async (r) => `${new URL(r.url()).pathname} ${r.status()}`));
@@ -494,9 +499,10 @@ async function perform(msg) {
   // window.prompt / confirm: a passcode prompt is answered with params.passcode,
   // or cancelled when the scenario gives none (UI-01).
   const dialogs = [];
+  let promptValue = msg.intent === 'scene_wait_edit' ? msg.params?.seconds : msg.params?.passcode;
   page.on('dialog', async (dialog) => {
     dialogs.push(dialog.message());
-    const passcode = msg.intent === 'scene_wait_edit' ? msg.params?.seconds : msg.params?.passcode;
+    const passcode = promptValue;
     if (dialog.type() === 'prompt' && passcode) {
       steps.push(`answer the prompt "${dialog.message()}" with the passcode`);
       await dialog.accept(String(passcode));
@@ -517,8 +523,49 @@ async function perform(msg) {
   };
   let status = null;
   let shown = {};
+  let pinProbe = null;
   let error = null;
   try {
+    // A bounded real-UI sequence prepares lockout without failed API setup calls.
+    // The final action may target a different item to prove per-item isolation.
+    const probe = msg.params?.pin_lockout;
+    if (probe) {
+      if (!['profile_recall', 'scene_run'].includes(msg.intent) || msg.params?.via ||
+          probe.attempts !== 5 || !/^\d{4,8}$/.test(probe.wrong_passcode ?? '')) {
+        throw new Error('pin_lockout requires five numeric wrong-PIN attempts on a profile or scene UI flow');
+      }
+      const idKey = msg.intent === 'profile_recall' ? 'profile_id' : 'scene_id';
+      const target = { ...msg.params, [idKey]: probe.item_id ?? msg.params[idKey] };
+      pinProbe = { attempts: [], item_id: target[idKey] };
+      for (let n = 1; n <= probe.attempts; n++) {
+        promptValue = probe.wrong_passcode;
+        const attempt = await flow(page, { ...target, passcode: promptValue }, steps);
+        const body = await attempt.json();
+        pinProbe.attempts.push({ status: attempt.status(), code: body?.data?.error });
+        if (attempt.status() !== 403 || body?.data?.error !== 'invalid_passcode') {
+          throw new Error(`wrong-PIN attempt ${n} did not return 403 invalid_passcode`);
+        }
+        await page.locator('#toast-container .toast.error .toast-message').filter({ hasText: 'Invalid passcode' }).waitFor();
+        steps.push(`actual UI wrong-PIN attempt ${n}: HTTP 403 invalid_passcode; visible Invalid passcode`);
+        await shot(`wrong-pin-${n}`);
+      }
+      promptValue = undefined;
+      const locked = await flow(page, { ...target, passcode: undefined }, steps);
+      const body = await locked.json();
+      const retryAfter = locked.headers()['retry-after'];
+      await page.locator('#toast-container .toast.error .toast-message')
+        .filter({ hasText: /Too many wrong passcodes; try again in \d+ s/ }).waitFor();
+      const visible = (await shownToasts(page)).some((t) => /^error: .*Too many wrong passcodes; try again in \d+ s/.test(t));
+      pinProbe.locked = { status: locked.status(), code: body?.data?.error, retry_after: retryAfter,
+        body_retry_after: body?.data?.retry_after, visible };
+      shown['pin.wrong_attempts'] = pinProbe.attempts.length;
+      shown['pin.lockout_visible'] = visible;
+      shown['pin.retry_after_positive'] = locked.status() === 429 && body?.data?.error === 'passcode_locked' &&
+        /^\d+$/.test(retryAfter ?? '') && Number(retryAfter) > 0 && Number(retryAfter) === body?.data?.retry_after;
+      steps.push(`actual UI locked click: HTTP ${locked.status()} ${body?.data?.error}; Retry-After ${retryAfter}; visible lockout ${visible}`);
+      await shot('locked');
+      promptValue = msg.params?.passcode;
+    }
     const response = await flow(page, msg.params ?? {}, steps);
     status = response.status();
     steps.push(`the page sent ${response.request().method()} ${new URL(response.url()).pathname} -> HTTP ${status}`);
@@ -538,7 +585,7 @@ async function perform(msg) {
   } finally {
     await context.close();
   }
-  return { status, error, steps, screenshots, toasts, dialogs, shown, ...problems };
+  return { status, error, steps, screenshots, toasts, dialogs, shown, pinProbe, ...problems };
 }
 
 const rl = readline.createInterface({ input: process.stdin });

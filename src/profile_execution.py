@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from config import Profile
+from hub.persistence.migrations import MigrationError, validate_profile_outputs
 
 _LOG = logging.getLogger("profile_execution")
 
@@ -20,10 +21,22 @@ class ProfileStateResult:
     errors: list[str] = field(default_factory=list)
 
 
+def profile_output_error(profile: Profile) -> str | None:
+    """Check every output before any macro, routing or settings command."""
+    try:
+        validate_profile_outputs({port: cfg.to_dict() for port, cfg in profile.outputs.items()})
+    except MigrationError as exc:
+        return str(exc)
+    return None
+
+
 async def apply_profile_state(
     profile: Profile, matrix_device: Any, skip: dict[int, set[str]] | None = None,
 ) -> ProfileStateResult:
     """Apply exactly the stored output state, checking each device answer."""
+    error = profile_output_error(profile)
+    if error:
+        return ProfileStateResult(failed_outputs=list(profile.outputs), errors=[error])
     result = ProfileStateResult()
     for output_num, cfg in sorted(profile.outputs.items()):
         skipped = (skip or {}).get(output_num, set())
@@ -47,8 +60,16 @@ async def apply_profile_state(
             writes.append(("arc", "ARC on" if cfg.arc else "ARC off", matrix_device.set_output_arc,
                            (output_num, bool(cfg.arc))))
         failed = []
+        route_failed = stream_failed = False
         for key, what, setter, args in writes:
             if key in skipped:
+                continue
+            # Never expose an earlier source after a refused or uncertain
+            # switch. Off and mute are still safe, as are unrelated settings.
+            if (key == "enabled" and cfg.enabled and route_failed) or (
+                key == "audio_mute" and not cfg.audio_mute and (route_failed or stream_failed)
+            ):
+                failed.append(what)
                 continue
             try:
                 ok = await setter(*args)
@@ -57,6 +78,10 @@ async def apply_profile_state(
                 ok = False
             if not ok:
                 failed.append(what)
+                if key == "input":
+                    route_failed = True
+                elif key == "enabled":
+                    stream_failed = True
         if failed:
             result.failed_outputs.append(output_num)
             result.errors.append(f"output {output_num}: {', '.join(failed)} not applied")

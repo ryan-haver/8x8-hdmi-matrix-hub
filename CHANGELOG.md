@@ -16,6 +16,96 @@ sees what was proved, not only what was merged.
 > **Version alignment (DEP-06):** `src/hub/__init__.py::__version__` is canonical.
 > Use `scripts/bump_version.py` to synchronize manifests and check the release tag.
 
+## Unreleased — runtime completion (not a release)
+
+- Compose the source and installed entry points through one shared runtime,
+  matrix owner, REST/WebSocket state and action runner.
+- Prepare persisted stores before manager construction; fail safely on corrupt,
+  ambiguous or unsupported data rather than overwriting it with defaults.
+- Keep per-output exclusions (`overrides`) sent when a scene is created with
+  `POST /api/v2/scenes`. They were silently dropped, so the first run could
+  switch an excluded output. An invalid map is now refused with `400`.
+- Undo a scene deletion or exclusion change that could not be saved. It stayed
+  in memory, so a later save could make it permanent. `DELETE` now reports the
+  failed save instead of `404`.
+- The scene editor keeps exclusion changes in the open draft until **Save**;
+  **Cancel** discards them. Before, ticking one changed the hub at once. A new
+  scene now offers exclusions before its first save, through the read-only
+  `POST /api/v2/scenes/validate`.
+- Refuse a scene override whose `profile_id` or `setting_key` is not text with
+  `400` (was `500`), and an override map that names one output twice, such as
+  `"1"` and `"01"` (one was silently dropped).
+- Removing a profile from a scene removes its exclusions too, in the editor,
+  with `DELETE /api/v2/scenes/{scene_id}/steps/{index}` and with a `PUT` that
+  sends new `steps` without `overrides`. They used to stay and applied again if
+  the profile was added back.
+- Refuse a scene step whose `type` or `id` is not text, or whose `params` is
+  not an object, with `400`. The public validate routes no longer return the
+  text of internal errors.
+- Save the description of a scene. The editor offered the field, but the hub
+  dropped what was typed. `POST` and `PUT /api/v2/scenes` now keep
+  `description`, and scenes report it.
+- The scene and profile editors ask for the current passcode when a change
+  needs it. Changing or removing a passcode there always failed before. A
+  failed scene save now says why.
+- A passcode typed in the profile editor is cleared when the editor closes,
+  opens another profile or switches protection off. It used to carry over to the
+  next profile opened.
+- Closing the profile editor, or opening another profile, while a save or
+  deletion is running no longer reports a false error or changes the other one.
+- Deleting a protected profile or scene in the web UI asks for its passcode. It
+  always failed before, without a message for a scene.
+- A deletion refused by the hub shows the hub's reason instead of an HTTP code.
+- Escape closes the scene editor, and a scene that cannot be loaded says why.
+- The scene editor no longer offers a profile that is already in the scene. The
+  hub refuses a scene that has one twice, so saving failed.
+- Page shortcuts such as `n` and `?` do nothing while an editor is open. `n` used
+  to replace an unsaved profile with an empty one.
+- Tab stays inside an open scene, profile, CEC macro or CEC settings editor, and
+  closing it returns the focus to the button that opened it.
+- Closing the General settings clears typed PINs and the new API key shown there.
+  Copy a new key before closing; it cannot be shown again.
+- A scene name over 200 or description over 2000 characters, or a name that is
+  not text, is refused with `400`.
+- The debug panel masks passcodes, PINs, passwords, keys and tokens in the
+  requests and answers it keeps. They used to stay readable in the page.
+- The scene editor clears a typed passcode when it closes or protection is
+  switched off, and keeps the cursor in place while it checks for conflicts.
+- Run Remote 3 setup/reconfiguration through the shared runtime. Flic and
+  Home Assistant discovery follow their startup flags and share the same hub
+  client.
+- Update operator guides for installed-entry requirements, integration flags,
+  matrix address precedence, config/data paths and setup behavior.
+- Fresh integrated campaign results, independent review, physical hardware,
+  field and 72-hour soak evidence remain pending; see the
+  [runtime validation index](docs/validation/RUNTIME_VALIDATION_INDEX.md).
+
+### Fixed (audit remediation, unreviewed branch)
+
+- `/api/auth/*` and `POST /api/settings/matrix-host` answer `400`, not `500`, to
+  a body that is not a JSON object.
+- PIN checks for one client address run one at a time, so parallel requests
+  cannot pass the five-attempt lockout. Sessions, failure records, remembered
+  devices (64) and API keys (64) have ceilings.
+- CORS headers are present on `401`/`403`/`415`/`421`/`429` answers.
+- Matrix host change: a new host or port needs the matrix password on the shared
+  runtime too (was answered "updated" with nothing changed); configured hostnames
+  are preserved and re-validated on every HTTP and Telnet connect/reconnect with
+  HTTP redirects disabled and cloud metadata endpoints (`169.254.169.254`,
+  `fd00:ec2::254`) blocked; a rolled-back change says so (`applied: false`).
+  `/api/settings` reports `443` as the default matrix port.
+- Note: `/ws` `get_status` admission wiring (`CR-01`) remains held out of this
+  candidate pending separate provenance intake.
+- Scene override and step routes report inherited PIN protection, answer `404`
+  for an unknown scene (was `400`) and `400` for a malformed body (was `500`).
+- Home Assistant: setup, Reconfigure and Options refuse an API key a locked hub
+  does not accept (`invalid_auth`); the key is stored once, in the entry data.
+- Web UI: `?`, `s` and `4` keyboard shortcuts; `clearOverride` sends its body;
+  Power Cycle no longer reports a command that was not sent.
+
+This section records unreleased work only. It does not change the canonical
+version or assert that the release gates have passed.
+
 ---
 
 ## [1.0.0rc1] — Release candidate — Phases 6–7 — pending tag
@@ -377,16 +467,16 @@ sees what was proved, not only what was merged.
 - **Flic hardware.** The REST handlers ship (V3 replay evidence on
   the endpoints), but no operator has run the Flic Twist against a
   real Flic Hub for v0.5.x.
-- **Runtime wiring of the framework libraries.** `MatrixService`,
-  `ActionRunner`, `Integration` / `IntegrationRegistry`, the
-  OpenAPI mount, `hub.persistence.migrations` — all exist as
-  tested, importing libraries, but `run.py` and `src/driver.py`
-  still go through `OreiMatrix` and `RestApiServer` directly. See
-  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2 for what that
-  means in practice.
+- **Physical and field runtime proof.** The shared runtime composition is
+  implemented and its software campaigns are indexed for commit `4adbc136`.
+  Those source, image, simulator and disposable-container results do not
+  establish physical matrix/CEC, Remote or Flic behavior, owner-deployed HA,
+  field recovery or the 72-hour soak. See
+  [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2 and the
+  [runtime validation index](docs/validation/RUNTIME_VALIDATION_INDEX.md).
 
 The roadmap ([`ROADMAP.md`](ROADMAP.md)) names the next concrete
 milestones; the ledger ([`docs/validation/LEDGER.md`](docs/validation/LEDGER.md))
 shows the row-by-row state of every feature in the registry. A
 v1.0.0 tag will not be pushed until every row is at target with
-fresh evidence and the framework wiring lands.
+fresh evidence and the required hardware/field gates are signed off.

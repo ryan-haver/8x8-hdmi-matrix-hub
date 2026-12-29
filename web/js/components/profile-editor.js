@@ -14,7 +14,7 @@ class ProfileEditor {
         this.modal = null;
         this.currentProfile = null;
         this.isEditing = false;
-        this.availableMacros = [];
+        this.availableMacros = null;
         this.createModal();
     }
 
@@ -280,6 +280,7 @@ class ProfileEditor {
         if (passwordToggle && passwordFields) {
             passwordToggle.addEventListener('change', () => {
                 passwordFields.style.display = passwordToggle.checked ? 'block' : 'none';
+                if (!passwordToggle.checked) this.clearPasscodes();
             });
         }
 
@@ -287,6 +288,8 @@ class ProfileEditor {
         const cecBtn = this.modal.querySelector('#open-cec-config-btn');
         if (cecBtn) cecBtn.addEventListener('click', () => this.openCecConfig());
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.modal.getAttribute('aria-hidden') === 'false') {
@@ -316,12 +319,22 @@ class ProfileEditor {
         container.querySelector('.icon-option')?.classList.add('selected');
     }
 
+    /** A typed passcode must not stay in the page, or reach the next profile. */
+    clearPasscodes() {
+        this.modal.querySelectorAll('#profile-passcode, #profile-passcode-confirm').forEach(input => { input.value = ''; });
+    }
+
     /**
      * Open modal for creating a new profile
      */
     async openNew() {
+        const session = {};
+        this.session = session;
+        this.clearPasscodes();
         this.isEditing = false;
         this.currentProfile = null;
+        this.modal.querySelector('#profile-password-protected').checked = false;
+        this.modal.querySelector('#profile-password-fields').style.display = 'none';
         
         // Reset form
         this.modal.querySelector('#profile-editor-title').textContent = 'New Profile';
@@ -337,21 +350,26 @@ class ProfileEditor {
         
         // Load macros and render
         await this.loadMacros();
+        if (this.session !== session) return;
         this.renderRoutingPreview();
         
         // Show modal
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
         
         // Focus name input
-        setTimeout(() => this.modal.querySelector('#profile-name').focus(), 100);
+        setTimeout(() => { if (this.session === session) this.modal.querySelector('#profile-name').focus(); }, 100);
     }
 
     /**
      * Open modal for editing an existing profile
      */
     async openEdit(profile) {
+        const session = {};
+        this.session = session;
+        this.clearPasscodes();
         this.isEditing = true;
         this.currentProfile = profile;
         
@@ -386,17 +404,18 @@ class ProfileEditor {
         
         // Load macros and render with current selections
         await this.loadMacros();
-        this.renderMacroList(profile.macros || []);
-        this.selectPowerMacros(profile.power_on_macro, profile.power_off_macro);
+        if (this.session !== session) return;
         this.renderRoutingPreview(profile.outputs);
 
         // Load execution log (Phase 8)
         await this.loadExecutionLog();
+        if (this.session !== session) return;
 
         // Show modal
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
     }
 
     /**
@@ -406,27 +425,32 @@ class ProfileEditor {
         this.modal.setAttribute('aria-hidden', 'true');
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
+        this.focus?.leave();
         this.currentProfile = null;
+        this.session = null;
+        this.clearPasscodes();
     }
 
     /**
      * Load available macros from API
      */
     async loadMacros() {
+        const session = this.session;
+        this.availableMacros = null;
+        let macros;
         try {
             const response = await api.getMacros();
-            if (response?.success) {
-                this.availableMacros = response.data?.macros || [];
-            } else {
-                this.availableMacros = [];
-            }
+            if (response?.success) macros = response.data?.macros;
         } catch (error) {
-            console.error('Failed to load macros:', error);
-            this.availableMacros = [];
+            console.warn('Failed to load macros:', error);
         }
-        
-        this.renderMacroList();
+        if (this.session !== session) return;
+        this.availableMacros = Array.isArray(macros) ? macros : null;
+        this.renderMacroList(this.currentProfile?.macros || []);
         this.renderPowerMacroDropdowns();
+        if (this.availableMacros) {
+            this.selectPowerMacros(this.currentProfile?.power_on_macro, this.currentProfile?.power_off_macro);
+        }
     }
 
     /**
@@ -434,6 +458,10 @@ class ProfileEditor {
      */
     renderMacroList(selectedMacros = []) {
         const container = this.modal.querySelector('#profile-macro-list');
+        if (!this.availableMacros) {
+            container.textContent = 'Macros unavailable. Saving will leave any existing assignments unchanged.';
+            return;
+        }
         
         if (this.availableMacros.length === 0) {
             container.innerHTML = `
@@ -470,6 +498,11 @@ class ProfileEditor {
     renderPowerMacroDropdowns() {
         const powerOnSelect = this.modal.querySelector('#profile-power-on-macro');
         const powerOffSelect = this.modal.querySelector('#profile-power-off-macro');
+        powerOnSelect.disabled = powerOffSelect.disabled = !this.availableMacros;
+        if (!this.availableMacros) {
+            powerOnSelect.innerHTML = powerOffSelect.innerHTML = '<option value="">Unavailable</option>';
+            return;
+        }
         
         const options = '<option value="">None</option>' + 
             this.availableMacros.map(macro => 
@@ -610,6 +643,10 @@ class ProfileEditor {
         if (!this.validate()) return;
         
         const { name, icon, outputs, macros, powerOnMacro, powerOffMacro } = this.getFormValues();
+        // Empty arrays and null explicitly clear assignments. Omit them if the catalog failed.
+        const assignments = this.availableMacros
+            ? { macros, power_on_macro: powerOnMacro, power_off_macro: powerOffMacro }
+            : {};
 
         // Password protection (Phase 8)
         const passwordProtected = this.modal.querySelector('#profile-password-protected')?.checked || false;
@@ -620,6 +657,7 @@ class ProfileEditor {
             return;
         }
 
+        const session = this.session;
         try {
             const saveBtn = this.modal.querySelector('#save-profile-btn');
             saveBtn.disabled = true;
@@ -630,17 +668,17 @@ class ProfileEditor {
                 const updateData = {
                     name,
                     icon,
-                    macros,
-                    power_on_macro: powerOnMacro,
-                    power_off_macro: powerOffMacro,
+                    ...assignments,
                     password_protected: passwordProtected
                 };
-                if (passcode) updateData.passcode = passcode;
-                const result = await api.updateProfile(this.currentProfile.id, updateData);
+                if (passwordProtected && passcode) updateData.passcode = passcode;
+                const id = this.currentProfile.id;
+                const result = await RunAction.saveWithCurrentPasscode(name, current => api.updateProfile(id, { ...updateData, ...current }), () => this.session === session);
+                if (!result) return;  // the passcode prompt was cancelled; keep the editor open
 
                 if (result?.success) {
                     toast.success(`Profile "${name}" updated`);
-                    state.updateProfile(this.currentProfile.id, result.data || result);
+                    state.updateProfile(id, result.data || result);
                 } else {
                     throw new Error(result?.error || 'Failed to update profile');
                 }
@@ -652,12 +690,10 @@ class ProfileEditor {
                     name,
                     icon,
                     outputs,
-                    macros,
-                    power_on_macro: powerOnMacro,
-                    power_off_macro: powerOffMacro,
+                    ...assignments,
                     password_protected: passwordProtected
                 };
-                if (passcode) createData.passcode = passcode;
+                if (passwordProtected && passcode) createData.passcode = passcode;
                 const result = await api.createProfile(createData);
                 
                 if (result?.success) {
@@ -670,7 +706,7 @@ class ProfileEditor {
             
             // Refresh scenes list
             this.refreshProfilesList();
-            this.close();
+            if (this.session === session) this.close();
             
         } catch (error) {
             toast.error(`Failed to save profile: ${error.message}`);
@@ -692,13 +728,15 @@ class ProfileEditor {
             return;
         }
         
+        const { session, currentProfile: { id } } = this;
         try {
-            const result = await api.deleteProfile(this.currentProfile.id);
-            if (result?.success) {
+            const result = await RunAction.deleteWithPasscode(name, body => api.deleteProfile(id, body));
+            if (!result) return;  // the passcode prompt was cancelled
+            if (result.success) {
                 toast.success(`Profile "${name}" deleted`);
-                state.removeScene(this.currentProfile.id);
+                state.removeScene(id);
                 this.refreshProfilesList();
-                this.close();
+                if (this.session === session) this.close();
             } else {
                 throw new Error(result?.error || 'Failed to delete profile');
             }
@@ -750,6 +788,7 @@ class ProfileEditor {
      * Falls back to log embedded in profile object if API endpoint unavailable.
      */
     async loadExecutionLog() {
+        const session = this.session;
         const container = this.modal.querySelector('#profile-execution-log');
         if (!container) return;
 
@@ -768,8 +807,9 @@ class ProfileEditor {
                 // Fall back to embedded log
                 log = this.currentProfile.execution_log;
             }
-            this.renderExecutionLog(log);
+            if (this.session === session) this.renderExecutionLog(log);
         } catch (err) {
+            if (this.session !== session) return;
             // Endpoint may not exist yet — try embedded log
             const log = this.currentProfile.execution_log || [];
             this.renderExecutionLog(log);

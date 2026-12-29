@@ -1,0 +1,23 @@
+{
+  "scenes": [
+    {
+      "id": "scene_b541a6d8a3cb",
+      "name": "S evening",
+      "icon": "🎬",
+      "steps": [
+        {
+          "type": "profile",
+          "id": "p-evening"
+        }
+      ],
+      "overrides": {},
+      "favorite": false,
+      "dashboard_visible": false,
+      "dashboard_order": 0,
+      "password_protected": false,
+      "last_executed": null,
+      "execution_history": [],
+      "passcode_hash": ""
+    }
+  ]
+}

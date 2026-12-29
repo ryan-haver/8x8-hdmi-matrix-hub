@@ -8,7 +8,6 @@ Handles storage of:
 - Per-device metadata
 """
 
-import json
 import logging
 from collections.abc import Callable
 from copy import deepcopy
@@ -30,6 +29,21 @@ from .validation import (
 from .websocket import broadcast_status_update
 
 _LOG = logging.getLogger("rest_api.device_settings")
+
+
+def _write_blocked(path) -> bool:
+    if path is None:
+        return False
+    from hub.persistence.startup import is_write_blocked
+
+    return is_write_blocked(path)
+
+
+def _block_reason(path) -> str | None:
+    from hub.persistence.startup import block_reason
+
+    return block_reason(path)
+
 
 # Storage file location (resolved from persistent data dir at init time)
 _SETTINGS_FILE = "device_settings.json"
@@ -68,16 +82,23 @@ def _load_settings():
     global _settings_cache
 
     if _settings_path is None or not _settings_path.exists():
+        if _write_blocked(_settings_path):
+            _LOG.warning(
+                "Not seeding default device settings: %s",
+                _block_reason(_settings_path),
+            )
+            _settings_cache = {}
+            return
         _settings_cache = _get_default_settings()
+        if _settings_path is not None and not _save_settings():
+            from hub.persistence import MigrationError
+
+            raise MigrationError(f"{_settings_path}: defaults could not be saved")
         return
 
-    try:
-        with open(_settings_path, encoding="utf-8") as f:
-            _settings_cache = json.load(f)
-        _LOG.debug(f"Loaded device settings from {_settings_path}")
-    except Exception as e:
-        _LOG.exception(f"Error loading device settings: {e}")
-        _settings_cache = _get_default_settings()
+    from hub.persistence.migrations import load_versioned_json
+
+    _settings_cache = load_versioned_json(_settings_path)
 
 
 def _save_settings():
@@ -85,14 +106,18 @@ def _save_settings():
     if _settings_path is None:
         _LOG.warning("Cannot save settings: path not initialized")
         return False
+    if _write_blocked(_settings_path):
+        _LOG.error("Refusing to save %s: %s", _SETTINGS_FILE, _block_reason(_settings_path))
+        return False
 
     try:
         # Ensure directory exists
         _settings_path.parent.mkdir(parents=True, exist_ok=True)
 
-        from _file_io import atomic_write_json
+        from hub.persistence.migrations import save_versioned_json as atomic_write_json
 
-        atomic_write_json(_settings_path, _settings_cache)
+        if not atomic_write_json(_settings_path, _settings_cache):
+            return False
 
         _LOG.debug(f"Saved device settings to {_settings_path}")
     except Exception as e:
@@ -141,7 +166,17 @@ def get_device_settings() -> dict:
     """Get all device settings."""
     if not _settings_cache:
         _load_settings()
-    return _settings_cache
+    public = {
+        k: deepcopy(v) for k, v in _settings_cache.items() if k in {"version", "favorite_presets", "dashboard_presets"}
+    }
+    for key in ("inputs", "outputs", "presets"):
+        if key in _settings_cache:
+            fields = {"name", "routing"} if key == "presets" else {"name", "icon", "color"}
+            public[key] = {
+                port: {k: deepcopy(v) for k, v in record.items() if k in fields}
+                for port, record in _settings_cache[key].items()
+            }
+    return public
 
 
 def get_input_setting(input_num: int) -> dict:
@@ -289,14 +324,14 @@ def set_preset_name(preset_num: int, name: str) -> bool:
 
 def set_preset_routing(preset_num: int, routing: dict[int, int]) -> bool:
     """Update custom routing for a preset."""
-    global _settings_cache
+    previous = deepcopy(_settings_cache)
     if "presets" not in _settings_cache:
         _settings_cache["presets"] = {}
     key = str(preset_num)
     if key not in _settings_cache["presets"]:
         _settings_cache["presets"][key] = {"name": f"Preset {preset_num}"}
     _settings_cache["presets"][key]["routing"] = {str(k): v for k, v in routing.items()}
-    return _save_settings()
+    return _save_or_restore(previous)
 
 
 # =============================================================================
@@ -344,57 +379,42 @@ def set_favorite_presets(presets: list[int]) -> bool:
 
     Persists atomically — invalid or out-of-range entries are stripped.
     """
-    global _settings_cache
+    previous = _settings_cache.copy()
     _settings_cache["favorite_presets"] = _coerce_preset_list(presets)
-    return _save_settings()
+    return _save_or_restore(previous)
 
 
 def set_dashboard_presets(presets: list[int]) -> bool:
     """Replace the full dashboard-pinned list with the supplied preset numbers."""
-    global _settings_cache
+    previous = _settings_cache.copy()
     _settings_cache["dashboard_presets"] = _coerce_preset_list(presets)
-    return _save_settings()
+    return _save_or_restore(previous)
+
+
+def _toggle_preset(preset_num: int, key: str) -> bool:
+    """Return the new membership. A failed save is distinct from a removal."""
+    if preset_num not in _VALID_PRESET_RANGE:
+        return False
+    current = _coerce_preset_list(_settings_cache.get(key, []))
+    adding = preset_num not in current
+    if adding:
+        current.append(preset_num)
+        current.sort()
+    else:
+        current.remove(preset_num)
+    previous = _settings_cache.copy()
+    _settings_cache[key] = current
+    if not _save_or_restore(previous):
+        raise OSError("Failed to save preset preferences")
+    return adding
 
 
 def toggle_favorite_preset(preset_num: int) -> bool:
-    """Add the preset number to favorites if absent, remove if present.
-
-    Returns the new favorite state (``True`` if it's now a favorite).
-    """
-    global _settings_cache
-    current = _coerce_preset_list(_settings_cache.get("favorite_presets", []))
-    if preset_num in current:
-        current.remove(preset_num)
-        new_state = False
-    else:
-        if preset_num not in _VALID_PRESET_RANGE:
-            return False
-        current.append(preset_num)
-        current.sort()
-        new_state = True
-    _settings_cache["favorite_presets"] = current
-    if _save_settings():
-        return new_state
-    return False
+    return _toggle_preset(preset_num, "favorite_presets")
 
 
 def toggle_dashboard_preset(preset_num: int) -> bool:
-    """Add the preset number to the dashboard if absent, remove if present."""
-    global _settings_cache
-    current = _coerce_preset_list(_settings_cache.get("dashboard_presets", []))
-    if preset_num in current:
-        current.remove(preset_num)
-        new_state = False
-    else:
-        if preset_num not in _VALID_PRESET_RANGE:
-            return False
-        current.append(preset_num)
-        current.sort()
-        new_state = True
-    _settings_cache["dashboard_presets"] = current
-    if _save_settings():
-        return new_state
-    return False
+    return _toggle_preset(preset_num, "dashboard_presets")
 
 
 # =============================================================================
@@ -635,7 +655,7 @@ async def handle_set_favorite_presets(request: web.Request) -> web.Response:
     """PUT /api/device-settings/favorite-presets — replace the full favorites list.
 
     Body: ``{"favorite_presets": [1, 3, 5]}`` — only valid preset numbers (1-8)
-    are kept; others are silently dropped.
+    are kept. The optional boolean merge adds to the existing list.
     """
     try:
         body = await parse_json_object(request)
@@ -643,7 +663,12 @@ async def handle_set_favorite_presets(request: web.Request) -> web.Response:
             return _json_response(False, error="Missing 'favorite_presets' field", status=400)
         if not isinstance(body["favorite_presets"], list):
             return _json_response(False, error="'favorite_presets' must be a list", status=400)
-        if not set_favorite_presets(body["favorite_presets"]):
+        presets = body["favorite_presets"]
+        if "merge" in body and type(body["merge"]) is not bool:
+            return _json_response(False, error="'merge' must be a boolean", status=400)
+        if body.get("merge"):
+            presets = [*get_favorite_presets(), *presets]
+        if not set_favorite_presets(presets):
             return _json_response(False, error="Failed to save favorite presets", status=500)
         return _json_response(True, {"favorite_presets": get_favorite_presets()})
     except BadRequestError as exc:

@@ -13,6 +13,7 @@
 class SceneCecModal {
     constructor() {
         this.modal = null;
+        this.edit = null;
         this.currentScene = null;
         this.cecConfig = null;
         this.createModal();
@@ -162,10 +163,13 @@ class SceneCecModal {
             }
         });
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape key to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.isOpen()) {
-                this.close();
+                if (document.getElementById('target-picker')) this.closeTargetPicker();
+                else this.close();
             }
         });
     }
@@ -182,16 +186,21 @@ class SceneCecModal {
      * @param {Object} scene - The scene object
      */
     async open(scene) {
+        if (this.currentScene) this.close();
+        const edit = this.edit = {};
         this.currentScene = scene;
         
         // Get CEC config from scene or create default
         try {
             // UI-30: the dialog edits a profile's CEC targets (/api/profile/{id}/cec)
             const result = await api.getProfileCecConfig(scene.id);
+            if (this.edit !== edit) return;
             this.cecConfig = result?.data?.cec_config || this.getDefaultConfig();
         } catch (error) {
-            console.warn('Failed to load CEC config, using defaults:', error);
-            this.cecConfig = this.getDefaultConfig();
+            if (this.edit !== edit) return;
+            toast.error('Could not read CEC targets. Please reopen the profile.');
+            this.close();
+            return;
         }
         
         // Update UI
@@ -204,14 +213,18 @@ class SceneCecModal {
         // Show modal (UI-30: the overlay is shown by .visible, not by aria-hidden)
         this.modal.classList.add('visible');
         this.modal.setAttribute('aria-hidden', 'false');
+        this.focus?.enter();
     }
 
     /**
      * Close the modal
      */
     close() {
+        this.closeTargetPicker();
         this.modal.classList.remove('visible');
         this.modal.setAttribute('aria-hidden', 'true');
+        this.focus?.leave();
+        this.edit = null;
         this.currentScene = null;
         this.cecConfig = null;
     }
@@ -428,7 +441,10 @@ class SceneCecModal {
         picker.style.left = `${rect.left}px`;
         picker.style.minWidth = `${rect.width}px`;
         
-        document.body.appendChild(picker);
+        // Inside the window, so that its Tab and Escape handling covers the list.
+        this.modal.appendChild(picker);
+        this.pickerCategory = category;
+        picker.querySelector('.picker-option:not([disabled])')?.focus({ preventScroll: true });
         
         // Handle selection
         picker.querySelectorAll('.picker-option:not([disabled])').forEach(opt => {
@@ -454,7 +470,10 @@ class SceneCecModal {
     closeTargetPicker() {
         const picker = document.getElementById('target-picker');
         if (picker) {
+            const hadFocus = picker.contains(document.activeElement);
             picker.remove();
+            // Choosing a target renders the buttons again: look the button up.
+            if (hadFocus) (this.modal.querySelector(`.add-target-btn[data-category="${this.pickerCategory}"]`) || this.modal).focus();
         }
         if (this.handleOutsideClick) {
             document.removeEventListener('click', this.handleOutsideClick);
@@ -521,8 +540,11 @@ class SceneCecModal {
      * Auto-resolve targets based on scene configuration
      */
     async autoResolve() {
-        if (!this.currentScene) return;
-        
+        if (!this.currentScene || !this.cecConfig) return;
+        const edit = this.edit;
+        const save = this.modal.querySelector('#cec-save-btn');
+        if (save.disabled) return;
+        save.disabled = true;
         try {
             const resolveBtn = this.modal.querySelector('#cec-resolve-btn');
             resolveBtn.disabled = true;
@@ -533,7 +555,8 @@ class SceneCecModal {
                 Resolving...
             `;
             
-            const result = await api.autoResolveProfileCecConfig(this.currentScene.id);
+            const result = await api.previewProfileCecConfig(this.currentScene.id);
+            if (this.edit !== edit) return;
             
             if (result.success && result.data) {
                 this.cecConfig = result.data;
@@ -546,9 +569,11 @@ class SceneCecModal {
                 toast.error('Failed to auto-resolve targets');
             }
         } catch (error) {
+            if (this.edit !== edit) return;
             console.error('Auto-resolve failed:', error);
             toast.error(`Auto-resolve failed: ${error.message}`);
         } finally {
+            save.disabled = false;
             const resolveBtn = this.modal.querySelector('#cec-resolve-btn');
             resolveBtn.disabled = false;
             resolveBtn.innerHTML = `
@@ -568,14 +593,17 @@ class SceneCecModal {
         if (!this.currentScene || !this.cecConfig) return;
         
         try {
+            const edit = this.edit;
             const saveBtn = this.modal.querySelector('#cec-save-btn');
             saveBtn.disabled = true;
             saveBtn.textContent = 'Saving...';
             
-            await api.updateProfileCecConfig(this.currentScene.id, this.cecConfig);
+            const profileId = this.currentScene.id;
+            await api.updateProfileCecConfig(profileId, this.cecConfig);
+            if (state.activeScene?.id === profileId) state.emit('activeScene', state.activeScene);
             
             toast.success('CEC configuration saved');
-            this.close();
+            if (this.edit === edit) this.close();
             
             // Refresh the profiles list (UI-27)
             await state.loadProfiles();

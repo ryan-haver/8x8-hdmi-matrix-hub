@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -66,6 +68,72 @@ def test_compare_preset_catalog_reports_each_disagreement():
     assert compare_preset_catalog(hub[:7], device)[-1] == {"slot": 8, "problem": "missing from the hub's catalog"}
 
 
+def test_independent_reader_requires_one_complete_matching_slot():
+    from tools.hil.capture.snapshot import parse_preset
+
+    answer = "r preset 3!\r\n" + "".join(f"output{o}->input1\r\n" for o in range(1, 9))
+    empty = "preset 3 is none,please save a preset\r\n"
+    assert parse_preset(empty, 3) == {"saved": False, "routing": None}
+    assert parse_preset(answer, 3) == {"saved": True, "routing": [1] * 8}
+    for bad in (empty.replace("3", "7"), answer + empty, answer.replace("input1", "input9"),
+                answer + "output1->input2\r\n", answer.replace("output1", "output2"),
+                answer.replace("preset 3", "preset 5"), answer.rstrip(), empty + "E00\r\n"):
+        assert parse_preset(bad, 3) is None
+
+
+def test_only_eight_distinct_valid_slots_can_agree():
+    hub = [{"number": n, "routing": {}, "routing_source": "matrix"} for n in range(1, 9)]
+    device = dict.fromkeys(range(1, 9))
+    assert not compare_preset_catalog(hub, device)
+    for bad in ({}, {**device, 9: None}, dict.fromkeys([True, *range(2, 9)]), {**device, 1: []}):
+        assert compare_preset_catalog(hub, bad)
+    for bad_row in (hub[0], {}, dict(hub[0], number=True), dict(hub[0], number=9)):
+        assert compare_preset_catalog([*hub, bad_row], device)
+    assert compare_preset_catalog([dict(hub[0], routing=None), *hub[1:]], device)
+    assert compare_preset_catalog([dict(hub[0], number=True), *hub[1:]], device)
+
+
+@pytest.mark.parametrize(("first", "retry", "expected"), [("saved", "matrix", "fail"), ("matrix", "saved", "pass")])
+def test_catalog_checks_the_original_action_only(first, retry, expected):
+    from tools.validate.clients.base import ActionResult
+    from tools.validate.model import PresetCatalog
+
+    def body(source):
+        rows = [{"number": n, "routing": {}, "routing_source": source} for n in range(1, 9)]
+        return {"success": True, "data": {"presets": rows}}
+
+    scenario = discover()["preset_read.catalog_matches_device"]
+    dev = SimpleNamespace(preset_slots=AsyncMock(return_value=dict.fromkeys(range(1, 9))))
+    result = ActionResult(intent="request", ok=True, status=200, body=body(first), requests=[])
+    helper = SimpleNamespace(request=AsyncMock(return_value=(200, body(retry), {})))
+    exp = next(e for e in scenario.expect if isinstance(e, PresetCatalog))
+    check = asyncio.run(Runner._check(SimpleNamespace(device=dev), exp, scenario, SimpleNamespace(name="api"),
+                                      result, {}, 0, None, helper, 0, []))
+    assert check["result"] == expected
+    helper.request.assert_not_awaited()
+
+
+def test_strict_runner_requires_a_single_recorded_pass(tmp_path, monkeypatch):
+    from tools.validate.__main__ import main
+    from tools.validate.runner import Outcome
+
+    name = "preset_read.catalog_matches_device"
+    args = ["run", "--out", str(tmp_path), "--scenario", name]
+    (tmp_path / "record.json").write_text("{}")
+    ok = Outcome(name, "api", "pass", "V2", record="record.json")
+    run = AsyncMock()
+    monkeypatch.setattr(Runner, "run", run)
+    for cases in ([], [ok, ok], [Outcome(name, "api", "pass")], [Outcome(name, "api", "pass", record="missing")]):
+        run.return_value = cases
+        assert main([*args, "--strict"]) == 1
+    for status in ("skipped", "blocked", "fail"):
+        run.return_value = [Outcome(name, "api", status, record="record.json")]
+        assert main([*args, "--strict"]) == 1
+    assert main(args) == 0
+    run.return_value = [ok]
+    assert main([*args, "--strict"]) == 0
+
+
 def test_catalog_scenario_is_read_only_and_proves_v4_on_a_matrix(tmp_path: Path, fake_matrix):
     scenario = discover()["preset_read.catalog_matches_device"]
     assert "hardware" in scenario.targets and not scenario.writes
@@ -78,6 +146,24 @@ def test_catalog_scenario_is_read_only_and_proves_v4_on_a_matrix(tmp_path: Path,
     record = iter_records([tmp_path / "evidence"])[0].data
     check = next(c for c in record["checks"] if "every slot" in c["description"])
     assert check["result"] == "pass" and "8 slots agree" in check["detail"]
+
+    # The hardware adapter has no command log. Verify the entire simulated wire
+    # history too, including launch, sync, independent reads and teardown.
+    async def wire_log():
+        async with SimDevice(fake_matrix.control_url) as dev:
+            return await dev.log()
+
+    log = asyncio.run(wire_log())
+    http = {"login", "get status", "get system status", "get input status", "get output status",
+            "get video status", "get cec status", "get ext-audio status", "get network"}
+    presets = {f"r preset {n}" for n in range(1, 9)}
+    allowed = {"http": http, "telnet": {"<connect>", "status", *presets}}
+    assert all(not row.get("mutated") and row["command"] in allowed[row["channel"]] for row in log)
+    assert presets <= {row["command"] for row in log if row["channel"] == "telnet"}
+    assert "get video status" in {row["command"] for row in log if row["channel"] == "http"}
+    env = record["environment"]["hub"]["env"]
+    assert env["API_LOOPBACK_ONLY"] == "true"
+    assert env["MULTI_MATRIX_ENABLED"] == env["FLIC_ENABLED"] == "false"
 
 
 def test_preset_routing_verdict():

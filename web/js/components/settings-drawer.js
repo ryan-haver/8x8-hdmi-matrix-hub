@@ -409,10 +409,15 @@ class SettingsDrawer {
             btn.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 const id = btn.dataset.id;
-                if (confirm('Delete this scene?')) {
-                    await api.deleteScene(id);
+                if (!confirm('Delete this scene?')) return;
+                const name = (state.phase8Scenes || []).find(s => s.id === id)?.name || 'this scene';
+                try {
+                    const deleted = await RunAction.deleteWithPasscode(name, body => api.deleteScene(id, body));
+                    if (!deleted) return;  // the passcode prompt was cancelled
                     state.loadPhase8Scenes();
                     toast.success('Scene deleted');
+                } catch (error) {
+                    toast.error(`Failed to delete scene: ${error.message}`);
                 }
             });
         });

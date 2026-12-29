@@ -188,6 +188,11 @@ class SideNavDrawer {
                     </div>
                 </div>
                 
+                <div id="drawer-multi-matrix" class="drawer-section" hidden>
+                    <h4 class="drawer-section-title">Several matrices</h4>
+                    <a href="/ui/multi-matrix" class="utility-btn"><span>All matrices</span></a>
+                </div>
+
                 <!-- Interface configuration section (pinning, re-ordering) -->
                 <div class="drawer-section">
                     <h4 class="drawer-section-title">Personalize Tabs</h4>
@@ -203,6 +208,12 @@ class SideNavDrawer {
         this.backdrop = backdrop;
     }
 
+    /** The link to the page for several matrices, only when the hub has them switched on. */
+    async showMultiMatrixLink() {
+        const answer = await fetch("/api/multi-matrix").then((response) => response.json()).catch(() => null);
+        document.getElementById("drawer-multi-matrix").hidden = !answer?.data?.enabled;
+    }
+
     /**
      * Attach interaction handlers
      */
@@ -210,6 +221,7 @@ class SideNavDrawer {
         const toggleBtn = document.getElementById("menu-toggle");
         if (toggleBtn) {
             toggleBtn.addEventListener("click", () => this.toggle());
+            toggleBtn.addEventListener("click", () => this.showMultiMatrixLink(), { once: true });
         }
 
         // Close drawer handlers

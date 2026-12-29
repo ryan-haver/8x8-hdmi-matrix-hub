@@ -350,9 +350,7 @@ class ProfileManager {
                 const profileId = e.currentTarget.dataset.profileId;
                 this.close();
                 // Use existing profile editor
-                if (window.scenesPanel) {
-                    window.scenesPanel.editProfile(profileId);
-                }
+                window.app.components.scenesPanel.editProfile(profileId);
             });
         });
         
@@ -363,7 +361,9 @@ class ProfileManager {
                 const profile = state.scenes.find(s => s.id === profileId);
                 if (profile && confirm(`Delete profile "${profile.name}"?`)) {
                     try {
-                        await api.deleteProfile(profileId); // UI-27: this deleted a v2 scene id
+                        // UI-27: this deleted a v2 scene id
+                        const deleted = await RunAction.deleteWithPasscode(profile.name, body => api.deleteProfile(profileId, body));
+                        if (!deleted) return;  // the passcode prompt was cancelled
                         state.removeScene(profileId);
                         state.loadProfiles().catch(() => {});
                         toast.success('Profile deleted');

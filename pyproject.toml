@@ -9,7 +9,7 @@ description = "OREI BK-808 HDMI Matrix integration for Unfolded Circle Remote Tw
 readme = "README.md"
 license = "MPL-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "LICENSES/python/**/*"]
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [
     {name = "Ryan Haver", email = "13879652+ryan-haver@users.noreply.github.com"}
 ]
@@ -18,7 +18,6 @@ classifiers = [
     "Intended Audience :: End Users/Desktop",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Topic :: Home Automation",
 ]
@@ -27,6 +26,8 @@ dependencies = [
     "pyee>=11.0.0",
     "aiohttp>=3.9.0",
     "psutil>=5.9.0",
+    # Time zones of the schedules; Windows and slim containers have no database of their own
+    "tzdata>=2025.1",
 ]
 
 [project.optional-dependencies]
@@ -40,13 +41,19 @@ dev = [
     "ruff>=0.1.0",
     "mypy>=1.0.0",
     "cryptography>=42.0.0",
+    # tests/mcp
+    "mcp==2.3.0",
     # tools/validate (feature registry, evidence schema): docs/validation/README.md
     "pyyaml>=6.0",
     "jsonschema>=4.20",
 ]
 
+# The local MCP server for AI assistants: docs/clients/MCP.md
+mcp = ["mcp==2.3.0"]
+
 [project.scripts]
-orei-matrix-driver = "driver:main"
+orei-matrix-driver = "hub.cli:main"
+hdmi-hub-mcp = "hub.mcp:main"
 
 [project.urls]
 Homepage = "https://github.com/ryan-haver/8x8-hdmi-matrix-hub"
@@ -92,7 +99,7 @@ web = ["**/*.html", "**/*.json", "**/*.js", "**/*.css", "**/*.svg"]
 
 [tool.black]
 line-length = 120
-target-version = ["py311", "py312"]
+target-version = ["py312"]
 
 [tool.ruff]
 line-length = 120

@@ -20,8 +20,8 @@ from typing import Any
 
 from . import catalog as cmd
 
-_ROUTE_RE = re.compile(r"^output(\d+)->input(\d+)\s*$", re.IGNORECASE | re.MULTILINE)
-_PRESET_NONE_RE = re.compile(r"preset\s+\d+\s+is\s+none", re.IGNORECASE)
+_ROUTE_RE = re.compile(r"output([1-8])->input([1-8])", re.I)
+_PRESET_NONE_RE = re.compile(r"preset ([1-8]) is none(?:,\s*please save a preset)?", re.I)
 
 
 def _arr(doc: dict[str, Any] | None, key: str) -> list[Any] | None:
@@ -35,15 +35,21 @@ def _val(doc: dict[str, Any] | None, key: str) -> Any:
     return doc.get(key) if isinstance(doc, dict) else None
 
 
-def parse_preset(text: str | None) -> dict[str, Any] | None:
+def parse_preset(text: str | None, slot: int) -> dict[str, Any] | None:
     """A Telnet ``r preset N`` answer: ``{"saved": True, "routing": [8 x input]}``,
     ``{"saved": False, "routing": None}`` for an empty slot, or None if unreadable."""
-    if not text:
+    if not text or not text.endswith(("\n", "\r")) or type(slot) is not int or slot not in range(1, 9):
         return None
-    if _PRESET_NONE_RE.search(text):
-        return {"saved": False, "routing": None}
-    routes = {int(o): int(i) for o, i in _ROUTE_RE.findall(text)}
-    if sorted(routes) != list(range(1, 9)):
+    lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+    if lines and lines[0] in (f"r preset {slot}", f"r preset {slot}!"):
+        lines.pop(0)
+    if len(lines) == 1:
+        empty = _PRESET_NONE_RE.fullmatch(lines[0])
+        return {"saved": False, "routing": None} if empty and int(empty[1]) == slot else None
+    if len(lines) != 8:
+        return None
+    routes = {int(m[1]): int(m[2]) for line in lines if (m := _ROUTE_RE.fullmatch(line))}
+    if len(routes) != 8:
         return None
     return {"saved": True, "routing": [routes[o] for o in range(1, 9)]}
 

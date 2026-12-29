@@ -249,6 +249,32 @@ class TestSceneManagerSteps:
         assert len(result.steps) == 1
         assert result.steps[0].id == "m1"
 
+    def test_update_steps_drops_exclusions_of_removed_profiles(self, mgr):
+        """Steps sent without overrides keep the exclusions of the profiles that stay."""
+        p1, p2 = (SceneStep(type=STEP_TYPE_PROFILE, id=i) for i in ("p1", "p2"))
+        overrides = {"p1": {1: {"input": True}}, "p2": {2: {"arc": True}}}
+        scene, _ = mgr.create_scene(name="Test", steps=[p1, p2], overrides=overrides)
+        assert mgr.update_scene(scene.id, name="Renamed")[0].overrides == overrides
+        assert mgr.update_scene(scene.id, steps=[p2, p1])[0].overrides == overrides
+        assert mgr.update_scene(scene.id, steps=[p2])[0].overrides == {"p2": {2: {"arc": True}}}
+
+    def test_remove_profile_step_drops_its_exclusions(self, mgr, monkeypatch):
+        """Adding the profile again later must not bring old exclusions back; a failed save keeps them."""
+        scene, _ = mgr.create_scene(
+            name="Test",
+            steps=[SceneStep(type=STEP_TYPE_PROFILE, id="p1"), SceneStep(type=STEP_TYPE_PROFILE, id="p2")],
+            overrides={"p1": {1: {"input": True}}, "p2": {2: {"arc": True}}},
+        )
+        before = mgr.get_scene(scene.id).to_dict()
+        monkeypatch.setattr(mgr, "_save", lambda: False)
+        assert mgr.remove_step(scene.id, 0)[0] is None
+        assert mgr.get_scene(scene.id).to_dict() == before
+        monkeypatch.undo()
+
+        result, err = mgr.remove_step(scene.id, 0)
+        assert err is None
+        assert result.overrides == {"p2": {2: {"arc": True}}}
+
 
 class TestSceneManagerOverrides:
     """Tests for SceneManager override management."""
@@ -272,6 +298,90 @@ class TestSceneManagerOverrides:
         mgr.clear_override(scene.id, "p1", 1, "hdcp")
         updated = mgr.get_scene(scene.id)
         assert "hdcp" not in updated.overrides.get("p1", {}).get(1, {})
+
+    def test_create_with_overrides_survives_reload(self, mgr):
+        """Overrides given at creation are saved with the scene."""
+        overrides = {"p1": {1: {"input": True}, 2: {"audio_mute": False}}}
+        scene, err = mgr.create_scene(name="Test", overrides=overrides)
+        assert err is None
+        assert scene.overrides == overrides
+        reloaded = SceneManager(data_dir=mgr.data_dir).get_scene(scene.id)
+        assert reloaded is not None and reloaded.overrides == overrides
+
+    def test_create_does_not_share_the_callers_overrides(self, mgr):
+        """Changing the map after creation must not change the stored scene."""
+        overrides = {"p1": {1: {"input": True}}}
+        scene, _ = mgr.create_scene(name="Test", overrides=overrides)
+        overrides["p1"][1]["input"] = False
+        assert mgr.get_scene(scene.id).overrides == {"p1": {1: {"input": True}}}
+
+    def test_stored_steps_and_overrides_are_not_shared_with_the_caller(self, mgr):
+        def step():
+            return SceneStep(type="system_action", id="route_all_to_output", params={"output": 1})
+
+        first, added, replaced = step(), step(), step()
+        scene, err = mgr.create_scene(name="Own copy", steps=[first])
+        assert err is None
+        assert mgr.add_step(scene.id, added)[1] is None
+        first.params["output"] = added.params["output"] = 8
+        assert [s.params for s in mgr.get_scene(scene.id).steps] == [{"output": 1}, {"output": 1}]
+
+        overrides = {"p1": {1: {"input": True}}}
+        assert mgr.update_scene(scene.id, steps=[replaced], overrides=overrides)[1] is None
+        replaced.params["output"] = 8
+        overrides["p1"][1]["input"] = False
+        stored = mgr.get_scene(scene.id)
+        assert [s.params for s in stored.steps] == [{"output": 1}]
+        assert stored.overrides == {"p1": {1: {"input": True}}}
+
+    def test_create_with_invalid_overrides_stores_nothing(self, mgr):
+        """An invalid map is refused before anything is stored or written."""
+        mgr.create_scene(name="Existing")
+        before = mgr.scenes_file.read_bytes()
+        scene, err = mgr.create_scene(name="Test", overrides={"p1": {9: {"input": True}}})
+        assert scene is None and "must be 1-8" in err
+        assert [s.name for s in mgr.list_scenes()] == ["Existing"]
+        assert mgr.scenes_file.read_bytes() == before
+
+    def test_create_with_overrides_rolls_back_a_failed_save(self, mgr, monkeypatch):
+        """A failed save leaves no scene in memory for a later save to write."""
+        mgr.create_scene(name="Existing")
+        before = mgr.scenes_file.read_bytes()
+        with monkeypatch.context() as patch:
+            patch.setattr(mgr, "_save", lambda: False)
+            scene, err = mgr.create_scene(name="Test", overrides={"p1": {1: {"input": True}}})
+        assert scene is None and err == "Failed to save"
+        assert [s.name for s in mgr.list_scenes()] == ["Existing"]
+        assert mgr.scenes_file.read_bytes() == before
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            lambda m, sid: m.set_override(sid, "p1", 1, "input", disabled=False),  # replace a value
+            lambda m, sid: m.set_override(sid, "p1", 1, "hdcp"),  # add a setting
+            lambda m, sid: m.set_override(sid, "p2", 3, "hdcp"),  # add a profile
+            lambda m, sid: m.clear_override(sid, "p1", 1, "input"),
+            lambda m, sid: m.delete_scene(sid),
+        ],
+        ids=["replace", "add-setting", "add-profile", "clear", "delete"],
+    )
+    def test_a_failed_save_changes_nothing_now_or_later(self, mgr, monkeypatch, change):
+        """The refused change used to stay in memory, so the next good save wrote it."""
+        overrides = {"p1": {1: {"input": True}}}
+        scene, _ = mgr.create_scene(name="First", overrides=overrides)
+        other, _ = mgr.create_scene(name="Second")
+        with monkeypatch.context() as patch:
+            patch.setattr(mgr, "_save", lambda: False)
+            result = change(mgr, scene.id)
+        assert result is False or result == (None, "Failed to save")
+        assert [s.name for s in mgr.list_scenes()] == ["First", "Second"]
+        assert mgr.get_scene(scene.id).overrides == overrides
+
+        _, err = mgr.update_scene(other.id, name="Renamed")  # unrelated save that works
+        assert err is None
+        reloaded = SceneManager(data_dir=mgr.data_dir)
+        assert [s.name for s in reloaded.list_scenes()] == ["First", "Renamed"]
+        assert reloaded.get_scene(scene.id).overrides == overrides
 
 
 class TestSceneManagerPassword:
@@ -354,16 +464,17 @@ class TestScenePins:
         import json
 
         scene, _ = mgr.create_scene(name="Locked", password_protected=True, passcode="1234")
-        saved = json.loads((data_dir / "scenes.json").read_text(encoding="utf-8"))
+        # R2 contract §4: scene_manager.SceneManager persists to scenes_v2.json.
+        saved = json.loads((data_dir / "scenes_v2.json").read_text(encoding="utf-8"))
         assert saved["scenes"][0]["passcode_hash"].startswith("pbkdf2_sha256$")
         reloaded = SceneManager(data_dir=data_dir)
         assert reloaded.verify_scene_passcode(scene.id, "1234") is True
 
     def test_plaintext_pin_on_disk_is_hashed_on_load(self, data_dir):
-        """F-SEC-004: a raw PIN in scenes.json is hashed in memory and rewritten on disk."""
+        """F-SEC-004: a raw PIN in scenes_v2.json is hashed in memory and rewritten on disk."""
         import json
 
-        (data_dir / "scenes.json").write_text(
+        (data_dir / "scenes_v2.json").write_text(
             json.dumps({"scenes": [{"id": "s1", "name": "Hand edited", "password_protected": True,
                                     "passcode_hash": "4321"}]}),
             encoding="utf-8",
@@ -371,7 +482,7 @@ class TestScenePins:
         mgr = SceneManager(data_dir=data_dir)
         assert mgr.get_scene("s1").passcode_hash.startswith("pbkdf2_sha256$")
         assert mgr.verify_scene_passcode("s1", "4321") is True
-        on_disk = json.loads((data_dir / "scenes.json").read_text(encoding="utf-8"))["scenes"][0]["passcode_hash"]
+        on_disk = json.loads((data_dir / "scenes_v2.json").read_text(encoding="utf-8"))["scenes"][0]["passcode_hash"]
         assert on_disk.startswith("pbkdf2_sha256$") and "4321" != on_disk
 
     def test_inherited_protection_needs_the_profile_map(self, mgr):

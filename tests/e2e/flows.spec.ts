@@ -45,6 +45,139 @@ async function mainTab(page: Page, name: 'matrix' | 'dashboard' | 'inputs' | 'ou
 }
 
 test.describe('WP-E1 UI flows', () => {
+  test('audit: a delayed REST read and an unrelated settings edit preserve newer output state', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    await openUi(page);
+    const result = await page.evaluate(async () => {
+      const { app, state, api, outputSettingsModal: modal } = window as unknown as Json;
+      const sent: string[] = [];
+      api.setAudioMute = async () => { sent.push('mute'); };
+      api.setHdrMode = async () => { sent.push('hdr'); };
+      state.outputs[1].audioMuted = false;
+      state.outputs[1].hdrMode = 3;
+      modal.open(1);
+      const scope = app.beginStatusLoad();
+      app.handleWebSocketMessage({ type: 'audio_mute', data: { output: 1, muted: true } });
+      app.applyRestStatus({ routing: { 1: 1 }, power: 'on', inputs: [{ number: 1, signalActive: true }],
+        outputs_detail: [{ number: 1, connected: true, cableConnected: true, muted: false, enabled: false }] }, scope);
+      document.querySelector<HTMLSelectElement>('#hdr-mode-select')!.value = '1';
+      await modal.applyChanges();
+      return { sent, muted: state.outputs[1].audioMuted, signal: state.outputs[1].signalActive };
+    });
+    expect(result).toEqual({ sent: ['hdr'], muted: true, signal: false });
+  });
+
+  test('audit: late EDID options preserve the selected port and absent modes cannot be applied', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    await openUi(page);
+    const result = await page.evaluate(async () => {
+      const { state, api, inputSettingsModal: modal } = window as unknown as Json;
+      const sent: number[] = [];
+      api.setEdidMode = async (_port: number, mode: number) => { sent.push(mode); };
+      api.getEdidModes = async () => ({ success: false });
+      state.inputs[1].edidMode = 40;
+      modal.open(1);
+      await modal.loadingModes;
+      const select = document.querySelector<HTMLSelectElement>('#input-edid-select')!;
+      const unavailable = select.disabled;
+      await modal.applyChanges();
+      api.getEdidModes = async () => ({ success: true, data: { modes: { 1: 'HD', 40: 'Copy Output 1' } } });
+      modal.open(1);
+      await modal.loadingModes;
+      const value = select.value;
+      await modal.applyChanges();
+      return { unavailable, value, sent };
+    });
+    expect(result).toEqual({ unavailable: true, value: '40', sent: [] });
+  });
+
+  test('audit: CEC editor and tray discard stale profile replies and honor multiple targets', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true, storage: {
+      orei_dashboard_config: JSON.stringify({ pinnedWidgets: ['cec-remote'], hiddenMobileWidgets: [], widgetOrder: ['cec-remote'] }),
+    } });
+    await openUi(page);
+    await mainTab(page, 'dashboard');
+    await page.locator('#dashboard-widgets .cec-widget [data-target="navigation"]').first().waitFor();
+    const result = await page.evaluate(async () => {
+      const { sceneCecModal: modal, cecTray: tray, api, state } = window as unknown as Json;
+      const a = { id: 'a', name: 'A', routing: { 1: 1 } };
+      const b = { id: 'b', name: 'B', routing: { 1: 2 } };
+      const config = (port: number) => ({ success: true, data: { cec_config: { auto_resolved: false,
+        nav_targets: ['input_' + port, 'input:4', 'input_4'] } } });
+      let release!: (value: Json) => void;
+      const delayed = new Promise<Json>(resolve => { release = resolve; });
+      api.getProfileCecConfig = (id: string) => id === 'a' ? delayed : Promise.resolve(config(2));
+      const first = modal.open(a);
+      await modal.open(b);
+      const profile = modal.currentScene.id;
+      state.setRouting({ 1: 1 });
+      state.setActiveProfile(a);
+      state.setRouting({ 1: 2 });
+      release(config(1));
+      await first;
+      const selected = modal.cecConfig.nav_targets[0];
+      const cleared = !state.activeScene && !tray.activeSceneConfig;
+      modal.close();
+      const sent: number[] = [];
+      api.sendCecCommand = async (_type: string, port: number) => { sent.push(port); return { success: true }; };
+      await tray.onActiveSceneChanged(b);
+      const title = document.querySelector('#dashboard-widgets .cec-widget [data-target="navigation"]')?.getAttribute('title');
+      const accurate = title === 'Navigation target: ' + state.getInputName(2) + ', ' + state.getInputName(4);
+      await tray.executeCommand('nav', 'up');
+      return { profile, selected, cleared, accurate, sent };
+    });
+    expect(result).toEqual({ profile: 'b', selected: 'input_2', cleared: true, accurate: true, sent: [2, 4] });
+  });
+
+  test('a confirmation starts neutral, keeps Tab inside and returns focus on Escape', async ({ page }) => {
+    await openUi(page);
+    const opener = page.locator('#menu-toggle');
+    await opener.focus();
+    await expect(opener).toBeFocused();
+    const answer = page.evaluate(() => {
+      const dialog = (window as unknown as { ConfirmDialog: { confirm(options: object): Promise<boolean> } }).ConfirmDialog;
+      return dialog.confirm({ title: 'Delete?', message: 'This cannot be undone.', variant: 'danger' });
+    });
+    const dialog = page.getByRole('alertdialog', { name: 'Delete?' });
+    await expect(dialog).toBeFocused();
+    const prevented = await dialog.evaluate((node) => {
+      const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      node.dispatchEvent(space);
+      return space.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('button', { name: 'Confirm' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    expect(await answer).toBe(false);
+    await expect(dialog).toHaveCount(0);
+    await expect(opener).toBeFocused();
+  });
+
+  test('Enter activates only the focused confirmation dialog button', async ({ page }) => {
+    await openUi(page);
+    for (const button of ['cancel', 'confirm']) {
+      const answer = page.evaluate(() => {
+        const dialog = (window as unknown as { ConfirmDialog: { confirm(options: object): Promise<boolean> } }).ConfirmDialog;
+        return dialog.confirm({ title: 'Apply changes?', message: 'Choose an action.' });
+      });
+      const focused = page.locator(`.confirm-dialog--visible .confirm-dialog__${button}`);
+      // The class is added before the visibility transition lets the button take focus.
+      await expect(focused).toBeVisible();
+      await focused.focus();
+      await expect(focused).toBeFocused();
+      await page.keyboard.press('Enter');
+      expect(await answer).toBe(button === 'confirm');
+      await page.locator('.confirm-dialog').waitFor({ state: 'detached' });
+    }
+  });
+
   test.afterEach(async ({ sim }) => {
     await sim.reset();
   });
@@ -217,6 +350,116 @@ test.describe('WP-E1 UI flows', () => {
     await page.locator('#settings-drawer .execute-profile-btn[data-id="game_day"]').click();
     await expect.poll(() => toasts(page)).toContainEqual(expect.stringMatching(/^warning: .*Output 3/));
     expect(await toasts(page)).not.toContainEqual(expect.stringMatching(/^success:/));
+  });
+
+  test('audit: editing an unpinned profile in Manage Profiles opens the selected profile', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    await mainTab(page, 'profiles');
+    await page.locator('#manage-profiles-btn').click();
+    await page.locator('#unpinned-profiles-list .edit-profile-btn[data-profile-id="retro_hour"]').click();
+    await expect(page.locator('#profile-editor-modal')).toHaveClass(/visible/);
+    await expect(page.locator('#profile-name')).toHaveValue('Retro Hour');
+  });
+
+  test('audit: renaming after an unavailable macro catalog preserves assignments and a later edit can clear them', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    await mainTab(page, 'profiles');
+    const writes: Json[] = [];
+    await page.route('**/api/profile/movie_night', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      const payload = route.request().postDataJSON();
+      writes.push(payload);
+      await route.fulfill({ json: { success: true, data: { id: 'movie_night', ...payload } } });
+    });
+    await page.route('**/api/cec/macros', route => route.fulfill({ status: 503, json: { success: false } }), { times: 1 });
+    const edit = page.locator('#scenes-list .edit-scene-btn[data-scene-id="movie_night"]');
+    const save = page.locator('#save-profile-btn');
+    await edit.click();
+    await expect(page.locator('#profile-macro-list')).toContainText('Macros unavailable');
+    await expect(page.locator('#profile-power-on-macro')).toBeDisabled();
+    await expect(page.locator('#profile-power-off-macro')).toBeDisabled();
+    await page.locator('#profile-name').fill('Cinema');
+    await save.click();
+    await expect(save).toBeHidden();
+    expect(writes[0].name).toBe('Cinema');
+    for (const key of ['macros', 'power_on_macro', 'power_off_macro']) expect(writes[0]).not.toHaveProperty(key);
+
+    await edit.click();
+    const macro = page.locator('#profile-macro-list input[value="macro_tv_on"]');
+    await expect(macro).toBeChecked();
+    await macro.uncheck();
+    await page.locator('#profile-power-on-macro').selectOption('');
+    await page.locator('#profile-power-off-macro').selectOption('');
+    await save.click();
+    await expect(save).toBeHidden();
+    expect(writes[1]).toMatchObject({ macros: [], power_on_macro: null, power_off_macro: null });
+  });
+
+  test('audit: an older profile macro load cannot reset the current editor', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    await page.evaluate(async () => {
+      const { profileEditor: editor, api } = window as unknown as Json;
+      const old = (await api.getProfile('game_day')).data;
+      const current = (await api.getProfile('movie_night')).data;
+      const getMacros = api.getMacros.bind(api);
+      let release!: () => void;
+      api.getMacros = () => new Promise(resolve => { release = () => resolve({ success: false }); });
+      const pending = editor.openEdit(old);
+      api.getMacros = getMacros;
+      await editor.openEdit(current);
+      release();
+      await pending;
+    });
+    await expect(page.locator('#profile-name')).toHaveValue('Movie Night');
+    await expect(page.locator('#profile-macro-list input[value="macro_tv_on"]')).toBeChecked();
+    await expect(page.locator('#profile-power-on-macro')).toHaveValue('macro_tv_on');
+    await expect(page.locator('#profile-power-off-macro')).toHaveValue('macro_all_off');
+  });
+
+  test('audit: CEC macro commands offer only supported targets and discard incompatible selections', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    const { input_commands: inputs, output_commands: outputs } = (await (await page.request.get('/api/cec/commands')).json()).data;
+    await page.evaluate(() => (window as unknown as Json).cecMacroEditor.open());
+    await page.locator('#new-macro-btn').click();
+    await page.locator('#macro-name').fill('Display active');
+    await page.locator('#add-step-btn').click();
+    const command = page.locator('#step-list .step-command');
+    const targets = page.locator('#step-list .step-targets');
+    const commands = await command.locator('option').evaluateAll(options =>
+      options.map(option => (option as HTMLOptionElement).value.toLowerCase()).filter(Boolean));
+    expect(commands.sort()).toEqual([...new Set([...inputs, ...outputs])].sort());
+    for (const name of commands) {
+      await command.selectOption(name.toUpperCase());
+      await expect(targets.locator('option[value^="input_"]')).toHaveCount(inputs.includes(name) ? 8 : 0);
+      await expect(targets.locator('option[value^="output_"]')).toHaveCount(outputs.includes(name) ? 8 : 0);
+    }
+    await command.selectOption('POWER_ON');
+    await targets.selectOption(['input_1', 'output_2']);
+    await command.selectOption('PLAY');
+    await expect(targets).toHaveValues(['input_1']);
+    await command.selectOption('ACTIVE');
+    await expect(targets).toHaveValues([]);
+    const writes: Json[] = [];
+    await page.route('**/api/cec/macro', async route => {
+      writes.push(route.request().postDataJSON());
+      await route.fulfill({ json: { success: true } });
+    });
+    // An older draft might still carry an input selection for a display command.
+    await page.evaluate(() => {
+      (window as unknown as Json).cecMacroEditor.legacy.currentMacro.steps[0].targets = ['input_1'];
+    });
+    await page.locator('#save-macro-btn').click();
+    await expect(page.locator('#toast-container')).toContainText('Choose targets supported by this command');
+    expect(writes).toHaveLength(0);
+    await targets.selectOption('output_2');
+    await page.locator('#save-macro-btn').click();
+    await expect(page.locator('#new-macro-btn')).toBeVisible();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].steps).toEqual([{ command: 'ACTIVE', targets: ['output_2'], delay_ms: 500 }]);
   });
 
   // ----- UI-27: profiles and dashboard load -------------------------------------
@@ -501,6 +744,184 @@ test.describe('WP-E1 UI flows', () => {
     await expect(page.locator('#matrix-grid .matrix-route')).toHaveCount(0);
   });
 
+  test('startup, keyboard and menu refresh are read-only through timeout, disconnect and standby', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true, storage: {
+      orei_phase7_migration_done: null, orei_favorites: JSON.stringify({ presets: [2] }),
+    } });
+    const writes: string[] = [];
+    let reads = 0;
+    await page.route('**/api/**', async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (request.method() !== 'GET') {
+        writes.push(path);
+        await route.abort();
+      } else if (path === '/api/status') {
+        reads += 1;
+        if (reads === 1) await route.abort('timedout');
+        else if (reads === 2) await route.fulfill({ status: 503, json: { success: false, data: { connected: false } } });
+        else await route.fulfill({ json: { success: true, data: { connected: true, routing: { 1: 1 }, power: 'off' } } });
+      } else await route.fallback();
+    });
+    await openUi(page, { ready: false });
+    await expect(page.locator('#matrix-status-note')).toHaveText('Matrix not reachable');
+    expect(reads).toBe(1);
+    await page.keyboard.press('r');
+    await expect.poll(() => reads).toBe(2);
+    await page.locator('#menu-toggle').click();
+    await page.locator('#drawer-refresh-btn').click();
+    await expect(page.locator('#matrix-status-note')).toHaveText('Standby');
+    expect(reads).toBe(3);
+    expect(writes).toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Wake', exact: true }).click();
+    await expect.poll(() => writes).toEqual(['/api/power/on']);
+  });
+
+  test('power events supersede an older REST reply and update Wake', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    await openUi(page);
+    await page.evaluate(() => {
+      const { app } = window as unknown as Json;
+      const scope = app.beginStatusLoad();
+      app.handleWebSocketMessage({ type: 'status', data: {
+        routing: { 1: 1 }, inputs: [{ number: 1, signalActive: true }],
+        outputs_detail: [{ number: 1, connected: true, cableConnected: true }],
+      } });
+      app.handleWebSocketMessage({ type: 'power_change', data: { power: 'off' } });
+      app.applyRestStatus({ routing: { 1: 1 }, power: 'on', inputs: [{ number: 1, signalActive: false }],
+        outputs_detail: [{ number: 1, connected: false, cableConnected: false }] }, scope);
+    });
+    expect(await page.evaluate(() => (window as unknown as Json).state.outputs[1].signalActive)).toBe(true);
+    await expect(page.locator('#matrix-wake')).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as Json).app.handleWebSocketMessage({ type: 'power_change', data: { power: 'on' } });
+    });
+    await expect(page.locator('#matrix-wake')).toBeHidden();
+    await expect(page.locator('#matrix-status-note')).not.toHaveText('Standby');
+  });
+
+  test('a partial favorites import is repeatable and keeps the original until confirmed', async ({ page }) => {
+    const original = JSON.stringify({ presets: [2], scenes: ['desk'] });
+    await preparePage(page, { storage: { orei_phase7_migration_done: null, orei_favorites: original } });
+    await openUi(page);
+    let writes = 0;
+    await page.route('**/api/device-settings/favorite-presets', async (route) => {
+      if (route.request().method() === 'GET') return route.fallback();
+      expect(route.request().postDataJSON()).toEqual({ favorite_presets: [2], merge: true });
+      await route.fulfill({ json: { success: true, data: { favorite_presets: [2, 3] } } });
+    });
+    await page.route('**/api/profile/desk/favorite', async (route) => {
+      expect(route.request().method()).toBe('PUT');
+      writes++;
+      if (writes === 1) await route.fulfill({ status: 500, json: { success: false } });
+      else await route.fulfill({ json: { success: true, data: { favorite: true } } });
+    });
+    const button = page.locator('#import-favorites');
+    await button.click();
+    await expect(button).toBeEnabled();
+    expect(await page.evaluate(() => localStorage.getItem('orei_favorites'))).toBe(original);
+    await button.click();
+    await expect(button).toBeHidden();
+    expect(await page.evaluate(() => localStorage.getItem('orei_favorites'))).toBeNull();
+    expect(writes).toBe(2);
+  });
+
+  test('a single snapshot derives signal and failed refresh keeps stale routing without claiming success', async ({ page }) => {
+    await preparePage(page, { noWebSocket: true });
+    let cable = true;
+    let offline = false;
+    await page.route(/\/api\/status(?:\/(?:inputs|outputs))?$/, (route) => {
+      if (offline) return route.fulfill({ status: 503, json: { success: false } });
+      const path = new URL(route.request().url()).pathname;
+      const data = path.endsWith('/inputs') ? { inputs: [{ number: 1, signalActive: true }] }
+        : path.endsWith('/outputs') ? { outputs: [{ number: 1, connected: true, cableConnected: cable }] }
+        : { routing: { 1: 1 }, connected: true };
+      return route.fulfill({ json: { success: true, data } });
+    });
+    await openUi(page, { ready: false });
+    const signal = () => page.evaluate(() => (window as unknown as Json).state.outputs[1].signalActive);
+    await expect.poll(signal).toBe(true);
+    cable = false;
+    await page.evaluate(() => (window as unknown as Json).app.refresh());
+    expect(await signal()).toBe(false);
+    offline = true;
+    await page.evaluate(async () => {
+      document.querySelector('#toast-container')?.replaceChildren();
+      await (window as unknown as Json).app.refresh();
+    });
+    await expect(page.locator('#matrix-status-note')).toHaveText('Matrix data is stale');
+    expect(await page.evaluate(() => {
+      const state = (window as unknown as Json).state;
+      return [state.connected, state.routing[1]];
+    })).toEqual([false, 1]);
+    expect((await toasts(page)).join(' ')).not.toMatch(/Refreshed|Connected to matrix/);
+  });
+
+  test('integration setup follows UC health and regenerates both Flic examples for output CEC', async ({ page }) => {
+    await preparePage(page);
+    let integrations: Json = {};
+    await page.route('**/api/health', (route) => route.fulfill({ json: { success: true, data: { integrations } } }));
+    await openUi(page);
+    await page.locator('#menu-toggle').click();
+    await page.locator('#drawer-integrations-btn').click();
+    await page.locator('#flic-target-type').selectOption('cec');
+    await page.locator('#flic-cec-cmd').selectOption('play');
+    await expect(page.locator('#flic-out-url')).toContainText('/api/cec/input/1/play');
+    await page.locator('#flic-cec-target-type').selectOption('output');
+    await expect(page.locator('#flic-cec-cmd option:is([value="play"], [value="pause"])')).toHaveCount(0);
+    for (const id of ['flic-out-url', 'flic-sdk-code-block']) {
+      await expect(page.locator('#' + id)).toContainText('/api/cec/output/1/power_on');
+    }
+    const drawer = page.locator('#integrations-drawer');
+    await drawer.getByText('Unfolded Circle', { exact: true }).click();
+    await expect(drawer).toContainText('driver disabled');
+    await expect(drawer).not.toContainText('9095');
+    integrations = { unfolded_circle: { enabled: true, running: true, port: 19095, status: 'ok' } };
+    await drawer.getByText('Unfolded Circle', { exact: true }).click();
+    await expect(drawer).toContainText('Driver active');
+    await expect(drawer.locator('.info-value').first()).toHaveText('19095');
+    await expect(drawer).toContainText(':19095/');
+  });
+
+  test('a failed picture restore stays visible after reopening without repeating the save', async ({ page }) => {
+    await preparePage(page);
+    await openUi(page);
+    let saves = 0;
+    const warning = {
+      preset: 2, saved: true, restored: false, failed_restore: [3], expected: { '3': 5 },
+      reconciliation_required: true,
+    };
+    await page.route('**/api/presets', async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.data.restore_warning = saves ? warning : null;
+      await route.fulfill({ response, json: body });
+    });
+    await page.route('**/api/preset/2/save', async (route) => {
+      saves++;
+      await route.fulfill({ status: 500, json: { success: false, error: 'Restore failed', data: warning } });
+    });
+    async function open() {
+      await page.locator('#menu-toggle').click();
+      await page.locator('#drawer-presets-btn').click();
+      await page.locator('#presets-drawer.open').waitFor();
+    }
+    await open();
+    const drawer = page.locator('#presets-drawer');
+    await drawer.locator('.preset-row[data-preset-number="2"] .preset-expand-btn').click();
+    await drawer.locator('.btn-save-custom[data-preset="2"]').click();
+    const message = drawer.getByRole('alert');
+    await expect(message).toContainText('Preset 2 · saved');
+    await expect(message).toContainText('output 3 to input 5');
+    await drawer.locator('.drawer-close').click();
+    await page.reload();
+    await page.locator('#menu-toggle').waitFor();
+    await open();
+    await expect(message).toContainText('output 3 to input 5');
+    expect(saves).toBe(1);
+  });
+
   test('UI-04: a preset recall shows one toast on the page that recalled it and none on other pages', async ({ page, sim, browser }, info) => {
     await preparePage(page, { storage: { 'matrix-view-mode': 'grid' } });
     await openUi(page);
@@ -731,7 +1152,7 @@ test.describe('WP-E1 UI flows', () => {
     const sent = outputSettingRequests(page);
     await page.locator('#kioskGrid .kiosk-btn').nth(2).click();
     await page.locator('#wizardOutputsList .wizard-option-btn[data-output="3"]').click();
-    await page.locator('#routingMuteAudio').check();
+    await page.locator('#routingMuteAudio').selectOption('true');
     await page.locator('#toggleAdvancedRouting').click();
     await page.locator('#routingHdrMode').selectOption({ label: 'SDR' });
     await page.locator('#routingApplyBtn').click();
@@ -749,6 +1170,65 @@ test.describe('WP-E1 UI flows', () => {
     const expected = settingsOf(before);
     expected[2] = { ...expected[2], audio_mute: 1, hdr: 1 };
     expect(settingsOf(after)).toEqual(expected);
+  });
+
+  test('kiosk unmute and Auto affect only the chosen output', async ({ page, sim }) => {
+    await sim.patch({ outputs: { '0': { audio_mute: 1 }, '1': { audio_mute: 1 } } });
+    await preparePage(page);
+    await openKiosk(page);
+    const sent = outputSettingRequests(page);
+    await page.locator('#kioskGrid .kiosk-btn').nth(2).click();
+    await page.locator('#wizardOutputsList [data-output="1"]').click();
+    await expect(page.locator('#routingAudioFollowVideo')).toHaveCount(0);
+    await page.locator('#routingMuteAudio').selectOption({ label: 'Unmute' });
+    await page.locator('#toggleAdvancedRouting').click();
+    await page.locator('#routingHdrMode').selectOption({ label: 'Auto' });
+    await page.locator('#routingApplyBtn').click();
+    await expect(page.locator('#kioskToast')).toContainText('Routing and output parameters applied');
+    expect(sent.map((r) => [r.path, r.body]).sort()).toEqual([
+      ['/api/output/1/hdr', '{"mode":3}'], ['/api/output/1/mute', '{"muted":false}'],
+    ]);
+    expect((await sim.state()).outputs.slice(0, 2).map((o) => o.audio_mute)).toEqual([0, 1]);
+  });
+
+  test('kiosk takes one copy of edits and reports each unconfirmed output without retry', async ({ page }) => {
+    await preparePage(page);
+    await openKiosk(page);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const sent: number[] = [];
+    await page.route('**/api/switch', async (route) => {
+      await held;
+      await route.fulfill({ json: { success: true } });
+    });
+    await page.route('**/api/output/*/mute', async (route) => {
+      const output = Number(new URL(route.request().url()).pathname.split('/')[3]);
+      sent.push(output);
+      if (output === 1) await route.fulfill({ status: 500, json: { success: true } });
+      else if (output === 2) await route.fulfill({ json: { success: false } });
+      else if (output === 3) await route.fulfill({ body: 'unreadable' });
+      else if (output === 4) await route.abort();
+      else await route.fulfill({ json: { success: true } });
+    });
+    const begin = async () => {
+      await page.locator('#kioskGrid .kiosk-btn').first().click();
+      await page.locator('#routeToAllBtn').click();
+    };
+    await begin();
+    const apply = page.locator('#routingApplyBtn');
+    await apply.click();
+    await begin();
+    await page.locator('#routingMuteAudio').selectOption('true');
+    await expect(apply).toBeDisabled();
+    release();
+    await expect(apply).toBeEnabled();
+    expect(sent).toEqual([]);
+    await apply.click();
+    const result = page.locator('#kioskToast');
+    await expect(result).toHaveClass(/error/);
+    await expect(result).toContainText('Unconfirmed settings: Output 1: mute · Output 2: mute · Output 3: mute · Output 4: mute');
+    await expect(result).not.toContainText('Output 5');
+    expect(sent.sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
   // ----- UI-48: kiosk passcode -------------------------------------------------------
@@ -880,6 +1360,82 @@ test.describe('WP-E1 UI flows', () => {
     await expect(page.locator('#kioskGrid .kiosk-btn').nth(1)).toHaveClass(/status-signal/);
     await expect(page.locator('#kioskGrid .kiosk-btn').nth(0)).not.toHaveClass(/status-signal/);
   });
+
+  async function openKioskProfileWizard(page: Page, index: number, name: string) {
+    await page.locator('#profilesGrid .kiosk-btn').nth(index).click();
+    await page.locator('#slotMappingList .slot-mapping-item', { hasText: 'Create New Profile' }).click();
+    await page.locator('#profileNameInput').fill(name);
+    await page.locator('#profileNextBtn').click();
+    await page.locator('.profile-output-input-select[data-output="1"]').selectOption('3');
+    await page.locator('#profileNextBtn').click();
+  }
+
+  test('audit: kiosk creates distinct IDs for names that used to replace Movie Night', async ({ page }) => {
+    await preparePage(page);
+    await openKiosk(page);
+    await page.locator('.kiosk-tab-btn[data-tab="profiles"]').click();
+    await page.locator('#kioskEditBtn').click();
+    const ids: string[] = [];
+    const before = await page.evaluate(() => JSON.parse(localStorage.getItem('kiosk_profiles')!));
+    // Intercept the upsert, so a regression can never replace the shared fixture.
+    await page.route('**/api/profile', async route => {
+      const data = route.request().postDataJSON();
+      ids.push(data.id);
+      await route.fulfill({ json: { success: true, data } });
+    });
+    for (const index of [6, 7]) {
+      await openKioskProfileWizard(page, index, 'Movie-Night');
+      await page.locator('#profileSaveBtn').click();
+      await expect(page.locator('#profilesGrid .kiosk-btn').nth(index)).toContainText('Movie-Night');
+    }
+    expect(ids).toHaveLength(2);
+    expect(new Set(['movie_night', ...ids]).size).toBe(3);
+    for (const id of ids) expect(id).toMatch(/^[a-z0-9_]{1,64}$/);
+    const pinned = await page.evaluate(() => JSON.parse(localStorage.getItem('kiosk_profiles')!));
+    expect(pinned.slice(0, 6)).toEqual(before.slice(0, 6));
+    expect(pinned.slice(6)).toEqual(ids);
+  });
+
+  for (const sameSlot of [false, true]) {
+    test(`audit: late kiosk profile save respects a newer ${sameSlot ? 'profile choice' : 'shortcut dialog'}`, async ({ page }) => {
+      await preparePage(page);
+      await openKiosk(page);
+      await page.locator('.kiosk-tab-btn[data-tab="profiles"]').click();
+      await page.locator('#kioskEditBtn').click();
+      let release!: () => void;
+      const held = new Promise<void>(resolve => { release = resolve; });
+      await page.route('**/api/profile', async route => {
+        await held;
+        await route.fulfill({ json: { success: true, data: route.request().postDataJSON() } });
+      });
+      const layout = () => page.evaluate(() => ({
+        profiles: JSON.parse(localStorage.getItem('kiosk_profiles')!),
+        shortcuts: JSON.parse(localStorage.getItem('kiosk_shortcuts')!),
+      }));
+      const expected = await layout();
+      await openKioskProfileWizard(page, 6, 'Late profile');
+      const sending = page.waitForRequest(request => new URL(request.url()).pathname === '/api/profile');
+      await page.locator('#profileSaveBtn').click();
+      const payload = (await sending).postDataJSON();
+      try {
+        if (sameSlot) {
+          await page.locator('#profilesGrid .kiosk-btn').nth(6).click();
+          await page.locator('#slotMappingList .slot-mapping-item', { hasText: 'Game Day' }).click();
+          expected.profiles[6] = 'game_day';
+        } else {
+          await page.locator('.kiosk-tab-btn[data-tab="shortcuts"]').click();
+          await page.locator('#shortcutsGrid .kiosk-btn').nth(1).click();
+          await expect(page.locator('#slotMapperModal')).toHaveClass(/show/);
+          expected.profiles[6] = payload.id;
+        }
+      } finally {
+        release();
+      }
+      await expect(page.locator('#kioskToast')).toContainText('Profile created');
+      expect(await layout()).toEqual(expected);
+      if (!sameSlot) await expect(page.locator('#slotMapperModal')).toHaveClass(/show/);
+    });
+  }
 
   test('UI-25: the kiosk profile wizard opens with the hub macros', async ({ page, pageProblems }) => {
     await preparePage(page);
@@ -1372,6 +1928,12 @@ test.describe('WP-E1 UI flows', () => {
     expect(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.confirm-dialog')!).zIndex))).toBe(550);
     expect(await isTopmost('.confirm-dialog__content')).toBe(true);
     await page.locator('.confirm-dialog__cancel').click();
+    await page.locator('#hardware-reboot-btn').click();
+    await expect(page.locator('.confirm-dialog--visible')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.confirm-dialog')).toHaveCount(0);
+    await expect(page.locator('#hardware-drawer.open')).toBeVisible();
+    await expect(page.locator('#hardware-reboot-btn')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('#hardware-drawer.open')).toHaveCount(0);
     await expect(page.locator('#side-nav-drawer.open')).toBeVisible();

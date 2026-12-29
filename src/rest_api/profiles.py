@@ -11,8 +11,8 @@ from typing import Any
 
 from aiohttp import web
 
-from config import SCALER_FIELDS
-from device_codes import SCALER_MODES
+from hub.persistence.migrations import MigrationError, validate_payload
+from hub.runtime.actions import catalog_changes, pin_response, run_rest_action
 from password import (
     PIN_CLEAR,
     PIN_SET,
@@ -23,9 +23,8 @@ from password import (
     reset_pin_lockout,
     verify_passcode_async,
 )
-from profile_execution import apply_profile_state
 
-from .utils import _json_response, get_macro_manager, get_matrix_device, get_profile_manager
+from .utils import _json_response, get_macro_manager, get_matrix_device, get_profile_manager, safe_error_message
 
 _LOG = logging.getLogger("rest_api.profiles")
 
@@ -115,7 +114,6 @@ async def _pin_updates(action: str | None, new_pin: str | None) -> dict[str, Any
 PROFILE_UPDATE_FIELDS = frozenset({
     "name",
     "icon",
-    "description",
     "favorite",
     "dashboard_visible",
     "pinned",
@@ -134,58 +132,16 @@ REORDER_UPDATE_FIELDS = frozenset({
 })
 
 
-def _validate_outputs(outputs) -> str | None:
-    """Check a profile's ``outputs`` map; the one validator for create and edit (API-30).
-
-    Output numbers and inputs are 1-8, every output names its input, and the
-    optional settings pass :func:`_validate_output_settings`. Returns an error
-    string, or None if the map is valid.
-    """
-    if not isinstance(outputs, dict):
-        return "'outputs' must be an object"
-    for output_key, config in outputs.items():
-        try:
-            output_num = int(output_key)
-            if output_num < 1 or output_num > 8:
-                return f"Invalid output number: {output_num}"
-            if not isinstance(config, dict):
-                return f"Output {output_num} must be an object"
-            input_num = config.get("input")
-            if input_num is None:
-                return f"Output {output_num} missing 'input'"
-            if int(input_num) < 1 or int(input_num) > 8:
-                return f"Invalid input for output {output_num}"
-        except (ValueError, TypeError) as e:
-            return f"Invalid output configuration: {e}"
-    return _validate_output_settings(outputs)
-
-
-def _validate_output_settings(outputs) -> str | None:
-    """Check the optional ``scaler_mode`` / ``scaler`` and ``arc`` of each output (API-22).
-
-    Shared by create and edit. The scaler is the 1-based API value of
-    :data:`device_codes.SCALER_MODES` and may be sent as ``scaler_mode`` or as
-    its ``scaler`` alias (``config.SCALER_FIELDS``); ``arc`` is a boolean. Null
-    or absent leaves the setting unset. Other output fields keep their existing
-    checks.
-    """
-    if not isinstance(outputs, dict):
-        return None
-    modes = ", ".join(f"{key}={name}" for key, name in SCALER_MODES.items())
-    for output_key, config in outputs.items():
-        if not isinstance(config, dict):
-            continue
-        # Both spellings of the same setting: they have to agree, or the saved
-        # value would depend on which one the caller happened to send.
-        asked = {field: config[field] for field in SCALER_FIELDS if config.get(field) is not None}
-        if len(set(asked.values())) > 1:
-            return f"Output {output_key}: scaler_mode and scaler disagree ({asked})"
-        for field, value in asked.items():
-            if type(value) is not int or value not in SCALER_MODES:
-                return f"Output {output_key}: {field} must be one of {sorted(SCALER_MODES)} ({modes})"
-        arc = config.get("arc")
-        if arc is not None and not isinstance(arc, bool):
-            return f"Output {output_key}: arc must be true or false"
+def _validate_profile_fields(profile_id: str, fields: dict) -> str | None:
+    """Check only writable fields against the same record schema used on disk."""
+    if "description" in fields:
+        return "Profile descriptions are not supported"
+    record = {key: fields[key] for key in PROFILE_UPDATE_FIELDS if key in fields}
+    record["id"] = profile_id
+    try:
+        validate_payload("profiles.json", {"profiles": [record]})
+    except MigrationError as exc:
+        return str(exc)
     return None
 
 
@@ -228,8 +184,7 @@ async def handle_list_profiles(request: web.Request) -> web.Response:
         profiles = profile_manager.list_profiles()
         return _json_response(True, {"profiles": profiles})
     except Exception as e:
-        _LOG.exception(f"Error listing profiles: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "listing profiles"), status=500)
 
 
 async def handle_get_profile(request: web.Request) -> web.Response:
@@ -250,10 +205,10 @@ async def handle_get_profile(request: web.Request) -> web.Response:
 
         return _json_response(True, profile.to_dict())
     except Exception as e:
-        _LOG.exception(f"Error getting profile: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "getting profile"), status=500)
 
 
+@catalog_changes
 async def handle_create_profile(request: web.Request) -> web.Response:
     """Create or update a profile."""
     profile_manager = get_profile_manager()
@@ -285,9 +240,9 @@ async def handle_create_profile(request: web.Request) -> web.Response:
         if not outputs:
             return _json_response(False, error="Missing 'outputs' parameter", status=400)
 
-        outputs_error = _validate_outputs(outputs)
-        if outputs_error:
-            return _json_response(False, error=outputs_error, status=400)
+        error = _validate_profile_fields(profile_id, data)
+        if error:
+            return _json_response(False, error=error, status=400)
 
         # Validate macro references if provided
         if macros and macro_manager:
@@ -316,6 +271,8 @@ async def handle_create_profile(request: web.Request) -> web.Response:
             macros=macros,
             power_on_macro=power_on_macro,
             power_off_macro=power_off_macro,
+            pinned=data.get("pinned"),
+            pin_order=data.get("pin_order"),
             **await _pin_updates(action, new_pin),
         )
         _LOG.info(f"Profile '{name}' ({profile_id}) created/updated")
@@ -324,10 +281,10 @@ async def handle_create_profile(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON", status=400)
     except Exception as e:
-        _LOG.exception(f"Error creating profile: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "creating profile"), status=500)
 
 
+@catalog_changes
 async def handle_update_profile(request: web.Request) -> web.Response:
     """Update an existing profile's properties."""
     profile_manager = get_profile_manager()
@@ -348,6 +305,10 @@ async def handle_update_profile(request: web.Request) -> web.Response:
         if not isinstance(data, dict):
             return _json_response(False, error="Body must be a JSON object", status=400)
 
+        error = _validate_profile_fields(profile_id, data)
+        if error:
+            return _json_response(False, error=error, status=400)
+
         # FIX (F12.3): whitelist fields to prevent mass assignment of
         # internal fields like passcode_hash, created_at, etc.
         updates = {k: v for k, v in data.items() if k in PROFILE_UPDATE_FIELDS}
@@ -367,10 +328,6 @@ async def handle_update_profile(request: web.Request) -> web.Response:
                 error="No valid fields to update",
                 status=400,
             )
-        if "outputs" in updates:
-            outputs_error = _validate_outputs(updates["outputs"])
-            if outputs_error:
-                return _json_response(False, error=outputs_error, status=400)
 
         # PIN (SEC-05): set, change or clear; changing or clearing an existing
         # PIN needs the current one ("current_passcode" or the X-Passcode header).
@@ -397,10 +354,10 @@ async def handle_update_profile(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON", status=400)
     except Exception as e:
-        _LOG.exception(f"Error updating profile: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "updating profile"), status=500)
 
 
+@catalog_changes
 async def handle_delete_profile(request: web.Request) -> web.Response:
     """Delete a profile."""
     profile_manager = get_profile_manager()
@@ -434,14 +391,12 @@ async def handle_delete_profile(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON", status=400)
     except Exception as e:
-        _LOG.exception(f"Error deleting profile: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "deleting profile"), status=500)
 
 
 async def handle_recall_profile(request: web.Request) -> web.Response:
     """Recall a profile, applying all its settings to the matrix."""
     profile_manager = get_profile_manager()
-    macro_manager = get_macro_manager()
     matrix_device = get_matrix_device()
 
     if profile_manager is None:
@@ -462,69 +417,30 @@ async def handle_recall_profile(request: web.Request) -> web.Response:
         if profile is None:
             return _json_response(False, error=f"Profile '{profile_id}' not found", status=404)
 
-        # Password protection check: 429 while locked out after wrong
-        # passcodes, PBKDF2 off the event loop (SEC-06 / F-SEC-007)
+        passcode = None
         if profile.is_password_protected():
             try:
                 data = await _optional_json(request)
             except json.JSONDecodeError:
                 return _json_response(False, error="Invalid JSON", status=400)
-            denied = await _check_profile_pin(profile, data.get("passcode"))
-            if denied is not None:
-                return denied
-
-        # Execute power-on macro if configured
-        power_on_result = None
-        errors: list[str] = []
-        if profile.power_on_macro:
-            macro = macro_manager.get_macro(profile.power_on_macro) if macro_manager else None
-            if macro is None:
-                power_on_result = {"success": False, "error": f"Macro not found: {profile.power_on_macro}"}
-            else:
-                _LOG.info(f"Executing power-on macro '{macro.name}' for profile '{profile.name}'")
-                try:
-                    power_on_result = await macro_manager.execute_macro(profile.power_on_macro)  # type: ignore[union-attr]
-                except Exception as e:
-                    _LOG.warning(f"Power-on macro failed: {e}")
-                    power_on_result = {"success": False, "error": str(e)}
-            if not power_on_result.get("success"):
-                errors.append(
-                    f"Power-on macro '{profile.power_on_macro}': {power_on_result.get('error') or 'failed'}"
-                )
-
-        state_result = await apply_profile_state(profile, matrix_device)
-        applied = state_result.applied
-        failed_outputs = state_result.failed_outputs
-        errors.extend(state_result.errors)
-
-        _LOG.info(
-            f"Profile '{profile.name}' recalled: {len(applied)} outputs configured, {len(failed_outputs)} failed"
-        )
-
-        # 200 everything applied, 207 partly, 500 nothing (API-08).
-        if not errors:
-            status = 200
-        elif applied or (power_on_result or {}).get("success"):
-            status = 207
-        else:
-            status = 500
+            passcode = data.get("passcode")
+        result = await run_rest_action("profile", profile_id, passcode=passcode)
+        denied = pin_response(result)
+        if denied is not None:
+            return denied
+        if "profile" not in result.data:
+            return _json_response(False, error=result.error, status=result.status_code)
         return _json_response(
-            not errors,
-            {
-                "profile": profile.name,
-                "applied": applied,
-                "failed_outputs": failed_outputs,
-                "errors": errors if errors else None,
-                "power_on_macro": power_on_result,
-            },
-            error="; ".join(errors) if errors else None,
-            status=status,
+            result.success,
+            {**result.data, "errors": result.errors or None},
+            error=result.error,
+            status=result.status_code,
         )
     except Exception as e:
-        _LOG.exception(f"Error recalling profile: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "recalling profile"), status=500)
 
 
+@catalog_changes
 async def handle_profile_cec_config(request: web.Request) -> web.Response:
     """Get or update CEC configuration for a profile."""
     profile_manager = get_profile_manager()
@@ -574,10 +490,10 @@ async def handle_profile_cec_config(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON", status=400)
     except Exception as e:
-        _LOG.exception(f"Error handling profile CEC config: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "handling profile CEC config"), status=500)
 
 
+@catalog_changes
 async def handle_profile_macros(request: web.Request) -> web.Response:
     """Get or update the macros assigned to a profile."""
     profile_manager = get_profile_manager()
@@ -658,10 +574,10 @@ async def handle_profile_macros(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON", status=400)
     except Exception as e:
-        _LOG.exception(f"Error handling profile macros: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "handling profile macros"), status=500)
 
 
+@catalog_changes
 async def handle_reorder_profiles(request: web.Request) -> web.Response:
     """Bulk update pin order and pinned status for profiles."""
     profile_manager = get_profile_manager()
@@ -678,6 +594,7 @@ async def handle_reorder_profiles(request: web.Request) -> web.Response:
 
         updated = []
         errors = []
+        changes = []
 
         for item in profiles:
             profile_id = item.get("id")
@@ -690,18 +607,16 @@ async def handle_reorder_profiles(request: web.Request) -> web.Response:
                 errors.append(f"Profile '{profile_id}' not found")
                 continue
 
-            updates = {}
-            if "pinned" in item:
-                updates["pinned"] = item["pinned"]
-            if "pin_order" in item:
-                updates["pin_order"] = item["pin_order"]
-
+            updates = {key: item[key] for key in REORDER_UPDATE_FIELDS if key in item}
             if updates:
-                result = profile_manager.update_profile(profile_id, **updates)
-                if result:
-                    updated.append(profile_id)
-                else:
-                    errors.append(f"Failed to update '{profile_id}'")
+                error = _validate_profile_fields(profile_id, updates)
+                if error:
+                    return _json_response(False, error=error, status=400)
+                changes.append((profile_id, updates))
+                updated.append(profile_id)
+
+        if changes:
+            profile_manager.reorder_profiles(changes)
 
         _LOG.info(f"Reordered {len(updated)} profiles")
         return _json_response(
@@ -715,8 +630,7 @@ async def handle_reorder_profiles(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON", status=400)
     except Exception as e:
-        _LOG.exception(f"Error reordering profiles: {e}")
-        return _json_response(False, error=str(e), status=500)
+        return _json_response(False, error=safe_error_message(e, "reordering profiles"), status=500)
 
 
 # =============================================================================
@@ -738,10 +652,10 @@ async def handle_list_favorite_profiles(request: web.Request) -> web.Response:
             },
         )
     except Exception as exc:
-        _LOG.error("Error listing favorite profiles: %s", exc)
-        return _json_response(False, error=str(exc), status=500)
+        return _json_response(False, error=safe_error_message(exc, "listing favorite profiles"), status=500)
 
 
+@catalog_changes
 async def handle_toggle_profile_favorite(request: web.Request) -> web.Response:
     """POST /api/profile/{id}/favorite — toggle the favorite flag."""
     manager = get_profile_manager()
@@ -762,10 +676,10 @@ async def handle_toggle_profile_favorite(request: web.Request) -> web.Response:
             },
         )
     except Exception as exc:
-        _LOG.error("Error toggling profile favorite: %s", exc)
-        return _json_response(False, error=str(exc), status=500)
+        return _json_response(False, error=safe_error_message(exc, "toggling profile favorite"), status=500)
 
 
+@catalog_changes
 async def handle_set_profile_favorite(request: web.Request) -> web.Response:
     """PUT /api/profile/{id}/favorite — explicitly set favorite flag.
 
@@ -781,7 +695,9 @@ async def handle_set_profile_favorite(request: web.Request) -> web.Response:
         body = await request.json()
         if "favorite" not in body:
             return _json_response(False, error="Missing 'favorite' field", status=400)
-        favorite = bool(body["favorite"])
+        favorite = body["favorite"]
+        if not isinstance(favorite, bool):
+            return _json_response(False, error="favorite must be a boolean", status=400)
         profile = manager.set_favorite(profile_id, favorite)
         if profile is None:
             return _json_response(False, error=f"Profile '{profile_id}' not found", status=404)
@@ -795,10 +711,10 @@ async def handle_set_profile_favorite(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON body", status=400)
     except Exception as exc:
-        _LOG.error("Error setting profile favorite: %s", exc)
-        return _json_response(False, error=str(exc), status=500)
+        return _json_response(False, error=safe_error_message(exc, "setting profile favorite"), status=500)
 
 
+@catalog_changes
 async def handle_toggle_profile_dashboard(request: web.Request) -> web.Response:
     """POST /api/profile/{id}/dashboard — toggle dashboard-visible flag."""
     manager = get_profile_manager()
@@ -819,10 +735,10 @@ async def handle_toggle_profile_dashboard(request: web.Request) -> web.Response:
             },
         )
     except Exception as exc:
-        _LOG.error("Error toggling profile dashboard flag: %s", exc)
-        return _json_response(False, error=str(exc), status=500)
+        return _json_response(False, error=safe_error_message(exc, "toggling profile dashboard flag"), status=500)
 
 
+@catalog_changes
 async def handle_set_profile_dashboard(request: web.Request) -> web.Response:
     """PUT /api/profile/{id}/dashboard — explicitly set dashboard-visible flag.
 
@@ -838,7 +754,9 @@ async def handle_set_profile_dashboard(request: web.Request) -> web.Response:
         body = await request.json()
         if "dashboard_visible" not in body:
             return _json_response(False, error="Missing 'dashboard_visible' field", status=400)
-        visible = bool(body["dashboard_visible"])
+        visible = body["dashboard_visible"]
+        if not isinstance(visible, bool):
+            return _json_response(False, error="dashboard_visible must be a boolean", status=400)
         profile = manager.set_dashboard_visible(profile_id, visible)
         if profile is None:
             return _json_response(False, error=f"Profile '{profile_id}' not found", status=404)
@@ -852,8 +770,7 @@ async def handle_set_profile_dashboard(request: web.Request) -> web.Response:
     except json.JSONDecodeError:
         return _json_response(False, error="Invalid JSON body", status=400)
     except Exception as exc:
-        _LOG.error("Error setting profile dashboard flag: %s", exc)
-        return _json_response(False, error=str(exc), status=500)
+        return _json_response(False, error=safe_error_message(exc, "setting profile dashboard flag"), status=500)
 
 
 async def handle_profile_execution_log(request: web.Request) -> web.Response:

@@ -120,6 +120,18 @@ async def test_send_raw_detects_eof_mid_response(no_reconnect, monkeypatch):
     assert no_reconnect == [1]
 
 
+async def test_preset_rejects_contradiction_in_next_segment(monkeypatch):
+    client, _ = make_client(asyncio.StreamReader())
+    chunks = iter(["".join(f"output{o}->input1\r\n" for o in range(1, 9)), "output1->input2\r\n", ""])
+
+    async def read(timeout):
+        return next(chunks)
+
+    monkeypatch.setattr(client, "_read_available", read)
+    assert await client.get_preset_info(1) is None
+    assert list(chunks) == []
+
+
 async def test_send_raw_when_disconnected_raises():
     client = TelnetClient("127.0.0.1", 2323)
     with pytest.raises(telnet_client.ConnectionError):
@@ -254,8 +266,149 @@ async def test_set_command_error_code_is_failure(monkeypatch, answer):
     assert client.connected  # an error answer is not a connection problem
 
 
-async def test_set_command_without_answer_is_failure(monkeypatch):
+async def test_set_command_without_answer_is_failure(monkeypatch, no_reconnect):
     monkeypatch.setattr(telnet_client, "COMMAND_TIMEOUT", 0.2)
-    client, _ = make_client(asyncio.StreamReader())
+    client, writer = make_client(asyncio.StreamReader())
     assert await client.save_preset(2) is False
-    assert client.connected
+    assert not client.connected and writer.closed and no_reconnect == [1]
+    assert writer.written == b"s save preset 2!\r\n"
+
+
+@pytest.mark.parametrize("cancel_waiter", [False, True])
+async def test_only_command_owner_reads_while_other_senders_queue(monkeypatch, cancel_waiter):
+    reader = asyncio.StreamReader()
+    client, writer = make_client(reader)
+    entered = asyncio.Queue()
+    release = asyncio.Event()
+    push_reads = []
+
+    async def response(timeout):
+        await entered.put(bytes(writer.written))
+        await release.wait()
+        release.clear()
+        return "ok\r\n"
+
+    async def unexpected_read(size):
+        push_reads.append(size)
+        await asyncio.Future()
+
+    monkeypatch.setattr(client, "_read_available", response)
+    monkeypatch.setattr(reader, "read", unexpected_read)
+    first = asyncio.create_task(client._send_raw("power 1"))
+    assert await asyncio.wait_for(entered.get(), 1) == b"power 1!\r\n"
+    second = asyncio.create_task(client._send_raw("power 0"))
+    await asyncio.sleep(0)
+    if cancel_waiter:
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+    else:
+        release.set()
+        assert await asyncio.wait_for(entered.get(), 1) == b"power 1!\r\npower 0!\r\n"
+    listener = asyncio.create_task(client._listen_for_push())
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    listener.cancel()
+    await asyncio.gather(listener, return_exceptions=True)
+    release.set()
+    assert await first == "ok\r\n"
+    if not cancel_waiter:
+        assert await second == "ok\r\n"
+    assert not push_reads and client.connected and not writer.closed
+
+
+async def test_cancel_after_write_retires_stream(no_reconnect):
+    reader = asyncio.StreamReader()
+    client, writer = make_client(reader)
+    command = asyncio.create_task(client._send_raw("power 1"))
+    await asyncio.sleep(0)
+    assert writer.written
+    command.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await command
+    assert writer.closed and not client.connected and no_reconnect == [1]
+    reader.feed_data(b"power on\r\n")
+    with pytest.raises(telnet_client.ConnectionError):
+        await client._send_raw("power 0")
+
+
+async def test_timeout_keeps_partial_status_but_discards_stream(monkeypatch, no_reconnect):
+    reader = asyncio.StreamReader()
+    client, writer = make_client(reader)
+    monkeypatch.setattr(telnet_client, "COMMAND_TIMEOUT", 0.1)
+    reader.feed_data(b"hdmi input 1: connect\r\n")
+    assert await client._send_raw("status") == "hdmi input 1: connect\r\n"
+    assert writer.closed and not client.connected and no_reconnect == [1]
+
+
+async def test_long_outage_stays_at_capped_reconnect_delay(monkeypatch):
+    client = TelnetClient("127.0.0.1", 2323)
+    delays = []
+
+    async def sleep(seconds):
+        delays.append(seconds)
+
+    async def connect():
+        return len(delays) == 1030
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    monkeypatch.setattr("random.random", lambda: 0.5)
+    monkeypatch.setattr(client, "connect", connect)
+    await client._reconnect_loop()
+    assert delays[:7] == [5, 10, 20, 40, 80, 160, 300]
+    assert delays[-1] == 300
+
+
+async def test_disconnect_invalidates_opening_and_queued_connections(monkeypatch):
+    client = TelnetClient("127.0.0.1", 2323)
+    started, release = asyncio.Event(), asyncio.Event()
+    writers = []
+
+    async def connect():
+        writer = FakeWriter()
+        writers.append(writer)
+        started.set()
+        await release.wait()
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"ready\r\n")
+        return reader, writer
+
+    monkeypatch.setattr(client, "_open_validated_stream", connect)
+    opening = asyncio.create_task(client.connect())
+    await asyncio.wait_for(started.wait(), 1)
+    queued = asyncio.create_task(client.connect())
+    await asyncio.sleep(0)
+    await client.disconnect()
+    release.set()
+    assert await asyncio.gather(opening, queued) == [False, False]
+    assert len(writers) == 1 and writers[0].closed
+    assert not client.connected and client._listener_task is None
+    assert await client.connect()
+    assert len(writers) == 2 and not writers[1].closed
+    await client.disconnect()
+
+
+@pytest.mark.parametrize(("command", "initial"), [
+    ("r fw version", "fw version: 1.0\r\n"),
+    ("r preset 1", "".join(f"output{o}->input1\r\n" for o in range(1, 9))),
+])
+@pytest.mark.parametrize("first_at_deadline", [True, False])
+async def test_burst_without_quiet_period_retires_stream(
+    command, initial, first_at_deadline, monkeypatch, no_reconnect,
+):
+    client, writer = make_client(asyncio.StreamReader())
+    now = 0.0
+    chunks = [initial] if first_at_deadline else [initial, "more\r\n"]
+    expected = "".join(chunks)
+
+    async def read(timeout):
+        nonlocal now
+        value = chunks.pop(0)
+        if not chunks:
+            now = telnet_client.COMMAND_TIMEOUT
+        return value
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "time", lambda: now)
+    monkeypatch.setattr(client, "_read_available", read)
+    assert await client._send_raw(command) == expected
+    assert not chunks and writer.closed and not client.connected and no_reconnect == [1]

@@ -12,6 +12,8 @@ effect on the simulator, not only the HTTP answer.
 
 from __future__ import annotations
 
+import pytest
+
 from .conftest import CEC_IN_POWER_ON, CEC_OUT_POWER_ON, CEC_OUT_VOL_UP, body, cec_frames, sim_writes
 
 # ============================================================================= profile recall
@@ -150,3 +152,35 @@ async def test_scene_cec_auto_resolve_without_a_matrix_answer(data_hub, simulato
     assert resp.status == 200, await resp.text()
     cfg = (await body(resp))["data"]
     assert cfg["volume_targets"] == ["output_1"]
+
+
+@pytest.mark.parametrize("failure", ["route", "exception", "stream"])
+async def test_recall_does_not_expose_output_after_failed_write(data_hub, simulator, monkeypatch, failure):
+    from rest_api.utils import get_matrix_device
+
+    matrix = get_matrix_device()
+    out = simulator.state.outputs[0]
+    out.stream, out.audio_mute = 0, 1
+    route, enable = matrix.switch_input, matrix.set_output_enable
+
+    async def switch(source, port):
+        if port == 1 and failure == "exception":
+            raise OSError("lost reply")
+        if port == 1 and failure == "route":
+            return False
+        return await route(source, port)
+
+    async def stream(port, on):
+        if port == 1 and failure == "stream":
+            return False
+        return await enable(port, on)
+
+    monkeypatch.setattr(matrix, "switch_input", switch)
+    monkeypatch.setattr(matrix, "set_output_enable", stream)
+    resp = await data_hub.post("/api/profile/game_day/recall")
+    assert resp.status == 207, await resp.text()
+    assert (await body(resp))["data"]["failed_outputs"] == [1]
+    assert (out.stream, out.audio_mute) == (0, 1)
+    assert out.source == (5 if failure == "stream" else 2)
+    assert simulator.state.outputs[1].source == 5
+    assert simulator.state.outputs[2].audio_mute == 1

@@ -33,15 +33,27 @@ retired Quick Actions widget as an empty card. Loading a stored layout drops
 them once and saves the result (UI-55/UI-57, owner decision 2026-10-09).
 """
 
-import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from persistence import ensure_data_dir, get_data_dir, migrate_legacy_file
 
 _LOG = logging.getLogger("dashboard_layout")
+
+
+def _write_blocked(path) -> bool:
+    from hub.persistence.startup import is_write_blocked
+
+    return is_write_blocked(path)
+
+
+def _block_reason(path) -> str | None:
+    from hub.persistence.startup import block_reason
+
+    return block_reason(path)
+
 
 _LAYOUT_FILE = "dashboard_layout.json"
 
@@ -184,35 +196,45 @@ class DashboardLayoutManager:
 
     # ------------------------------------------------------------------ load/save
     def _ensure_loaded(self) -> None:
-        """Load from disk, seeding defaults if the file is missing or invalid."""
+        """Load validated storage; only a missing file permits defaults."""
         migrate_legacy_file(self.file_path, _LAYOUT_FILE)
         if not self.file_path.exists():
+            if _write_blocked(self.file_path):
+                _LOG.warning(
+                    "Not seeding default dashboard layout: %s",
+                    _block_reason(self.file_path),
+                )
+                return
             self._layout = _default_layout()
-            self._save()
+            if not self._save():
+                from hub.persistence import MigrationError
+
+                raise MigrationError(f"{self.file_path}: defaults could not be saved")
             return
-        try:
-            with open(self.file_path, encoding="utf-8") as fh:
-                payload = json.load(fh)
-        except (OSError, json.JSONDecodeError) as exc:
-            _LOG.warning("Failed to load dashboard_layout.json: %s — reseeding defaults", exc)
-            self._layout = _default_layout()
-            self._save()
-            return
+        from hub.persistence.migrations import load_versioned_json
+
+        payload = load_versioned_json(self.file_path)
         migrated = isinstance(payload, dict) and _drop_retired_cards(payload)
         self._layout = DashboardLayout.from_dict(payload)
-        if migrated:
+        if migrated and not _write_blocked(self.file_path):
             for i, c in enumerate(self._layout.cards):
                 c.order = i
-            self._save()
+            if not self._save():
+                from hub.persistence import MigrationError
 
-    def _save(self) -> bool:
-        """Persist the current layout to disk atomically."""
+                raise MigrationError(f"{self.file_path}: card migration could not be saved")
+
+    def _save(self, layout: DashboardLayout | None = None) -> bool:
+        """Persist a layout to disk atomically."""
+        if _write_blocked(self.file_path):
+            _LOG.error("Refusing to save dashboard_layout.json: %s", _block_reason(self.file_path))
+            return False
         try:
             ensure_data_dir(self.data_dir)
-            from _file_io import atomic_write_json
-            atomic_write_json(self.file_path, self._layout.to_dict())
-            return True
-        except OSError as exc:
+            from hub.persistence.migrations import save_versioned_json as atomic_write_json
+
+            return atomic_write_json(self.file_path, (layout or self._layout).to_dict())
+        except (OSError, ValueError) as exc:
             _LOG.error("Failed to save dashboard_layout.json: %s", exc)
             return False
 
@@ -231,6 +253,12 @@ class DashboardLayoutManager:
         return any(c.key() == target for c in self._layout.cards)
 
     # ------------------------------------------------------------------ mutations
+    def _commit(self, layout: DashboardLayout) -> bool:
+        if not self._save(layout):
+            raise OSError("Failed to save dashboard layout")
+        self._layout = layout
+        return True
+
     def add_card(self, card_type: str, card_id: str) -> bool:
         """Add a card to the end of the layout. No-op if already present."""
         if card_type not in VALID_CARD_TYPES:
@@ -240,21 +268,17 @@ class DashboardLayoutManager:
         if self.has_card(card_type, card_id):
             return False
         next_order = (max((c.order for c in self._layout.cards), default=-1)) + 1
-        self._layout.cards.append(DashboardCard(type=card_type, id=card_id, order=next_order))
-        return self._save()
+        card = DashboardCard(type=card_type, id=card_id, order=next_order)
+        return self._commit(replace(self._layout, cards=[*self._layout.cards, card]))
 
     def remove_card(self, card_type: str, card_id: str) -> bool:
         """Remove a card from the layout. No-op if not present."""
         target = (card_type, card_id)
-        before = len(self._layout.cards)
-        self._layout.cards = [c for c in self._layout.cards if c.key() != target]
-        if len(self._layout.cards) == before:
+        kept = [c for c in self._layout.cards if c.key() != target]
+        if len(kept) == len(self._layout.cards):
             return False
-        # Compact order values so we don't leave gaps
-        self._layout.cards.sort(key=lambda c: c.order)
-        for i, c in enumerate(self._layout.cards):
-            c.order = i
-        return self._save()
+        cards = [replace(c, order=i) for i, c in enumerate(sorted(kept, key=lambda c: c.order))]
+        return self._commit(replace(self._layout, cards=cards))
 
     def replace_layout(self, layout: DashboardLayout) -> bool:
         """Replace the full layout atomically. Used by the bulk PUT endpoint."""
@@ -270,9 +294,5 @@ class DashboardLayoutManager:
             if key in seen:
                 continue
             seen.add(key)
-            deduped.append(c)
-        # Recompact order
-        for i, c in enumerate(deduped):
-            c.order = i
-        self._layout = DashboardLayout(cards=deduped, version=layout.version or 1)
-        return self._save()
+            deduped.append(replace(c, order=len(deduped)))
+        return self._commit(DashboardLayout(cards=deduped, version=layout.version or 1))

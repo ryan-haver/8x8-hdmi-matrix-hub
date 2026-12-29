@@ -233,6 +233,14 @@ async def test_telnet_error_codes_mean_failure(matrix_with_telnet, simulator, mo
 async def test_telnet_unanswered_set_command_is_failure(matrix_with_telnet, simulator):
     m = matrix_with_telnet
     await m.connect()
+    writer = m._telnet._writer
     simulator.faults.update({"telnet_silent": True, "telnet_fault_count": 1})
     assert await m._telnet.cec_output_power_off(1) is False
-    assert m.telnet_connected  # silence is a timeout, not a dropped connection
+    assert not m.telnet_connected and writer.is_closing()
+    async with asyncio.timeout(5):
+        while not m.telnet_connected:
+            await asyncio.sleep(0.05)
+    assert m._telnet._writer is not writer
+    assert (await m.get_all_cable_status(force_refresh=True))["outputs"][1] is True
+    commands = [e["command"] for e in simulator.log if e["channel"] == "telnet"]
+    assert commands.count("s cec hdmi out 1 off") == 1

@@ -618,13 +618,6 @@ class IntegrationsDrawer {
                 <div class="form-row">
                     <label for="flic-cec-cmd">CEC Command</label>
                     <select id="flic-cec-cmd" class="select select-sm">
-                        <option value="power_on" ${this.flicConfig.cecCmd === 'power_on' ? 'selected' : ''}>Power On</option>
-                        <option value="power_off" ${this.flicConfig.cecCmd === 'power_off' ? 'selected' : ''}>Power Off / Standby</option>
-                        <option value="play" ${this.flicConfig.cecCmd === 'play' ? 'selected' : ''}>Play</option>
-                        <option value="pause" ${this.flicConfig.cecCmd === 'pause' ? 'selected' : ''}>Pause</option>
-                        <option value="mute" ${this.flicConfig.cecCmd === 'mute' ? 'selected' : ''}>Mute Toggle</option>
-                        <option value="volume_up" ${this.flicConfig.cecCmd === 'volume_up' ? 'selected' : ''}>Volume Up</option>
-                        <option value="volume_down" ${this.flicConfig.cecCmd === 'volume_down' ? 'selected' : ''}>Volume Down</option>
                     </select>
                 </div>
             `;
@@ -647,6 +640,17 @@ class IntegrationsDrawer {
         if (!row) return;
 
         const isInput = this.flicConfig.cecTargetType === 'input';
+        const commands = [
+            ['power_on', 'Power On'], ['power_off', 'Power Off / Standby'],
+            ...(isInput ? [['play', 'Play'], ['pause', 'Pause']] : []),
+            ['mute', 'Mute Toggle'], ['volume_up', 'Volume Up'], ['volume_down', 'Volume Down'],
+        ];
+        if (!commands.some(([command]) => command === this.flicConfig.cecCmd)) {
+            this.flicConfig.cecCmd = commands[0][0];
+        }
+        const menu = this.container.querySelector('#flic-cec-cmd');
+        menu.replaceChildren(...commands.map(([value, name]) => new Option(name, value, false, value === this.flicConfig.cecCmd)));
+
         row.innerHTML = `
             <label for="flic-cec-port">Port Number</label>
             <select id="flic-cec-port" class="select select-sm">
@@ -734,7 +738,8 @@ class IntegrationsDrawer {
                 urlPath = `/api/profile/${config.profileId}/recall`;
                 break;
             case 'switch_all':
-                urlPath = `/api/input/${config.inputNum}`;
+                urlPath = '/api/switch';
+                bodyObj = { input: config.inputNum };
                 break;
             case 'switch_output':
                 urlPath = `/api/output/${config.outputNum}/source`;
@@ -1008,12 +1013,31 @@ console.log("${modelName} Control script loaded successfully!");
     // ==========================================
     // UNFOLDED CIRCLE REMOTE 3 TAB RENDER
     // ==========================================
-    renderUcTab(container) {
-        const origin = window.location.origin;
-        // Strip http:// or https:// and port to get the IP address
-        const ip = origin.replace(/https?:\/\//, "").split(":")[0];
-        const driverPort = 9095; // Default WebSocket server port for driver
-
+    async renderUcTab(container) {
+        const loading = document.createElement('p');
+        loading.setAttribute('role', 'status');
+        loading.textContent = 'Checking Unfolded Circle driver…';
+        container.replaceChildren(loading);
+        const health = await api.get('/api/health').catch(() => null);
+        if (!container.contains(loading)) return; // Another tab or a newer check owns this view.
+        const integrations = health?.success === true && health.data?.integrations;
+        if (!integrations || typeof integrations !== 'object') {
+            loading.textContent = 'Unfolded Circle driver status unavailable.';
+            return;
+        }
+        const driver = integrations.unfolded_circle;
+        if (!driver || driver.enabled === false) {
+            loading.textContent = 'Unfolded Circle driver disabled. Enable the integration on the hub before pairing.';
+            return;
+        }
+        const driverPort = driver.port;
+        if (driver.running !== true || !['ok', 'degraded'].includes(driver.status)
+            || !Number.isInteger(driverPort) || driverPort < 1 || driverPort > 65535) {
+            loading.textContent = driver.status === 'stopped'
+                ? 'Unfolded Circle driver stopped.' : 'Unfolded Circle driver status unavailable.';
+            return;
+        }
+        const ip = window.location.hostname;
         const modelName = state.info.model || 'HDMI Matrix';
         const driverName = state.info.driverName || 'HDMI Matrix';
         const driverId = state.info.driverId || 'orei_hdmi_matrix';
@@ -1025,8 +1049,10 @@ console.log("${modelName} Control script loaded successfully!");
                 <ol class="onboarding-steps">
                     <li>Ensure this Hub server is running on the <strong>same network</strong> as your Remote.</li>
                     <li>On the Remote, go to <strong>Settings -> Integrations -> Add Integration</strong>.</li>
-                    <li>If discovery is active, the Remote will show <strong>"${Helpers.escapeHtml(driverName)}"</strong> (representing your ${Helpers.escapeHtml(modelName)}) under discovered integrations.</li>
-                    <li>If it doesn't appear, choose <strong>Manual Setup</strong> and enter:
+                    ${driver.mdns_published
+                        ? `<li>Look for <strong>"${Helpers.escapeHtml(driverName)}"</strong> (representing your ${Helpers.escapeHtml(modelName)}) under discovered integrations.</li>`
+                        : '<li>Discovery is off. Use manual setup.</li>'}
+                    <li>For <strong>Manual Setup</strong>, enter:
                         <ul>
                             <li><strong>IP Address:</strong> <code>${Helpers.escapeHtml(ip)}</code></li>
                             <li><strong>Port:</strong> <code>${driverPort}</code></li>
@@ -1038,16 +1064,16 @@ console.log("${modelName} Control script loaded successfully!");
             </div>
 
             <div class="settings-section">
-                <h4>Active Driver Metadata</h4>
+                <h4>Driver details</h4>
                 <div class="info-grid">
                     <span class="info-label">Driver Port:</span>
-                    <span class="info-value">9095</span>
+                    <span class="info-value">${driverPort}</span>
                     <span class="info-label">mDNS Identifier:</span>
                     <span class="info-value">${Helpers.escapeHtml(driverId)}</span>
                     <span class="info-label">Discovery URL:</span>
                     <span class="info-value">http://${Helpers.escapeHtml(ip)}:${driverPort}/</span>
                     <span class="info-label">Status:</span>
-                    <span class="info-value text-success">✓ Driver Active</span>
+                    <span class="info-value">${driver.status === 'ok' ? 'Driver active' : 'Driver running, connection degraded'}</span>
                 </div>
             </div>
         `;

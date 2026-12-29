@@ -17,8 +17,11 @@ failures. See ``_telnet_proto`` for the completion rules (BE-07, HIL-A).
 """
 
 import asyncio
+import ipaddress
 import logging
+import os
 import re
+import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
@@ -34,10 +37,9 @@ try:
         TelnetIACFilter,
         answer_lines,
         is_acknowledged,
-        is_preset_empty,
         is_response_complete,
         needs_settle,
-        preset_routing,
+        parse_preset_reply,
         response_error,
     )
 except ImportError:
@@ -46,10 +48,9 @@ except ImportError:
         TelnetIACFilter,
         answer_lines,
         is_acknowledged,
-        is_preset_empty,
         is_response_complete,
         needs_settle,
-        preset_routing,
+        parse_preset_reply,
         response_error,
     )
 
@@ -155,6 +156,159 @@ class MatrixStatus:
     routing: dict[int, int] = field(default_factory=dict)  # output -> input mapping
 
 
+_PERMITTED_MATRIX_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "fc00::/7",
+        "192.0.2.0/24",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+    )
+)
+_IPV4_LINK_LOCAL_NET = ipaddress.IPv4Network("169.254.0.0/16")
+_MatrixIp = ipaddress.IPv4Address | ipaddress.IPv6Address
+_BLOCKED_METADATA_IPS: frozenset[_MatrixIp] = frozenset(
+    (ipaddress.IPv4Address("169.254.169.254"), ipaddress.IPv6Address("fd00:ec2::254"))
+)
+_CANONICAL_LOOPBACK_ADDRS: frozenset[_MatrixIp] = frozenset(
+    (ipaddress.IPv4Address("127.0.0.1"), ipaddress.IPv6Address("::1"))
+)
+_SIMULATOR_LOOPBACK_PORTS: dict[int, int] = {}
+_MATRIX_HOSTNAME_RE = re.compile(
+    r"^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$"
+)
+_LEGACY_NUMERIC_IP_RE = re.compile(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", re.IGNORECASE)
+
+
+def register_simulator_loopback_port(port: int) -> None:
+    """Allow transport connections to canonical loopback on one exact local simulator port."""
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(f"Invalid simulator loopback port: {port!r}")
+    _SIMULATOR_LOOPBACK_PORTS[port] = _SIMULATOR_LOOPBACK_PORTS.get(port, 0) + 1
+
+
+def unregister_simulator_loopback_port(port: int) -> None:
+    """Remove a previously registered local simulator loopback port."""
+    count = _SIMULATOR_LOOPBACK_PORTS.get(port, 0)
+    if count <= 1:
+        _SIMULATOR_LOOPBACK_PORTS.pop(port, None)
+    else:
+        _SIMULATOR_LOOPBACK_PORTS[port] = count - 1
+
+
+def _env_simulator_loopback_ports() -> frozenset[int]:
+    raw = os.environ.get("OREI_SIMULATOR_LOOPBACK_PORTS", "").strip()
+    if not raw:
+        return frozenset()
+    ports: set[int] = set()
+    for token in raw.split(","):
+        token = token.strip()
+        if not token or not token.isdigit():
+            continue
+        port = int(token)
+        if 1 <= port <= 65535:
+            ports.add(port)
+    return frozenset(ports)
+
+
+def _is_registered_simulator_loopback(addr: _MatrixIp, port: int) -> bool:
+    """True only for canonical 127.0.0.1 / ::1 targeting an explicitly registered simulator port."""
+    if addr not in _CANONICAL_LOOPBACK_ADDRS:
+        return False
+    return port in _SIMULATOR_LOOPBACK_PORTS or port in _env_simulator_loopback_ports()
+
+
+def is_permitted_matrix_ip(addr: _MatrixIp) -> bool:
+    """Return True only when ``addr`` satisfies the matrix SSRF destination policy."""
+    check_addr: _MatrixIp = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped else addr
+    if check_addr in _BLOCKED_METADATA_IPS:
+        return False
+    if check_addr.is_loopback or check_addr.is_link_local or check_addr.is_unspecified or check_addr.is_multicast:
+        return False
+    if isinstance(check_addr, ipaddress.IPv4Address) and check_addr in _IPV4_LINK_LOCAL_NET:
+        return False
+    if any(check_addr in network for network in _PERMITTED_MATRIX_NETWORKS):
+        return True
+    return os.environ.get("ALLOW_PUBLIC_MATRIX_HOST", "").lower() == "true" and check_addr.is_global
+
+
+def validate_matrix_target_syntax(host: str, port: int) -> _MatrixIp | None:
+    """Validate matrix ``host`` and ``port`` before connecting.
+
+    Returns the parsed canonical IP address when ``host`` is an allowed IP
+    literal, or ``None`` when ``host`` is a syntactically valid hostname that
+    must be resolved and checked via :func:`resolve_matrix_endpoints`.
+    """
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError(f"Invalid matrix port: {port!r}")
+    if (
+        not isinstance(host, str)
+        or not host
+        or host != host.strip()
+        or "://" in host
+        or "/" in host
+        or "%" in host
+    ):
+        raise ValueError(f"Invalid matrix host: {host!r}")
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        if len(host) > 253 or not _MATRIX_HOSTNAME_RE.fullmatch(host) or _LEGACY_NUMERIC_IP_RE.fullmatch(host):
+            raise ValueError(f"Invalid matrix hostname: {host!r}") from None
+        return None
+    if not is_permitted_matrix_ip(literal) and not _is_registered_simulator_loopback(literal, port):
+        raise ValueError(f"Disallowed matrix destination address: {host!r}")
+    return literal
+
+
+async def resolve_matrix_endpoints(
+    host: str,
+    port: int,
+    *,
+    family: int = socket.AF_UNSPEC,
+) -> list[_MatrixIp]:
+    """Resolve ``host`` once and return validated numeric IPs (IPv4 preferred)."""
+    literal = validate_matrix_target_syntax(host, port)
+    if literal is not None:
+        if family == socket.AF_INET and not isinstance(literal, ipaddress.IPv4Address):
+            raise OSError(f"Address family mismatch for matrix host {host!r}")
+        if family == socket.AF_INET6 and not isinstance(literal, ipaddress.IPv6Address):
+            raise OSError(f"Address family mismatch for matrix host {host!r}")
+        return [literal]
+
+    loop = asyncio.get_running_loop()
+    if family == socket.AF_UNSPEC:
+        answers = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    else:
+        answers = await loop.getaddrinfo(host, port, family=family, type=socket.SOCK_STREAM)
+    if not answers:
+        raise socket.gaierror(socket.EAI_NONAME, f"Name resolution returned no address associated with {host!r}")
+
+    allow_localhost_sim = host.lower() == "localhost"
+    validated: list[_MatrixIp] = []
+    for answer in answers:
+        raw_ip = answer[4][0]
+        if not isinstance(raw_ip, str) or "%" in raw_ip:
+            raise OSError(f"Disallowed scoped or malformed DNS answer for {host!r}")
+        try:
+            ip_obj = ipaddress.ip_address(raw_ip)
+        except ValueError as exc:
+            raise OSError(f"Malformed DNS answer for {host!r}") from exc
+        if not is_permitted_matrix_ip(ip_obj) and not (
+            allow_localhost_sim and _is_registered_simulator_loopback(ip_obj, port)
+        ):
+            raise OSError(f"Disallowed matrix destination address {ip_obj} for {host!r}")
+        if ip_obj not in validated:
+            validated.append(ip_obj)
+
+    ipv4 = [addr for addr in validated if isinstance(addr, ipaddress.IPv4Address)]
+    ipv6 = [addr for addr in validated if isinstance(addr, ipaddress.IPv6Address)]
+    return ipv4 + ipv6
+
+
 class TelnetClient:
     """
     Async Telnet client for OREI BK-808 matrix.
@@ -193,13 +347,14 @@ class TelnetClient:
         # Single-flight connect() (BE-11): concurrent callers (the reconnect
         # loop, the matrix, REST handlers) must not open two sockets.
         self._connect_lock = asyncio.Lock()
+        self._generation = 0
+        self._disconnecting = 0
         # Set by disconnect(): a connection loss after an intentional close
         # must not schedule a reconnect.
         self._closing = False
 
         # Command queue for serialization
         self._command_lock = asyncio.Lock()
-        self._command_pending = False
         self._push_reading = False
 
         # IAC protocol filter (Item 1.1)
@@ -234,6 +389,19 @@ class TelnetClient:
                 except Exception as e:
                     _LOG.error(f"Error in connection change callback: {e}")
 
+    async def _open_validated_stream(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """Resolve and validate the target once, then dial a validated numeric IP."""
+        targets = await resolve_matrix_endpoints(self.host, self.port)
+        last_error: OSError | None = None
+        for target in targets:
+            try:
+                return await asyncio.open_connection(str(target), self.port)
+            except OSError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise ConnectionError(f"No validated Telnet destination for {self.host}:{self.port}")
+
     async def connect(self) -> bool:
         """
         Connect to the matrix Telnet interface.
@@ -244,7 +412,12 @@ class TelnetClient:
 
         :return: True if connection successful
         """
+        generation = self._generation
+        if self._disconnecting:
+            return False
         async with self._connect_lock:
+            if generation != self._generation:
+                return False
             if self._state == TelnetState.CONNECTED:
                 return True
 
@@ -255,8 +428,11 @@ class TelnetClient:
                 _LOG.info(f"Connecting to Telnet at {self.host}:{self.port}")
 
                 self._reader, self._writer = await asyncio.wait_for(
-                    asyncio.open_connection(self.host, self.port), timeout=COMMAND_TIMEOUT
+                    self._open_validated_stream(), timeout=COMMAND_TIMEOUT
                 )
+                if generation != self._generation:
+                    self._abort_transport()
+                    return False
                 # Fresh IAC parser state for a fresh connection.
                 self._filter = TelnetIACFilter()
 
@@ -264,6 +440,8 @@ class TelnetClient:
                 # and closed it) raises ConnectionLostError, so connect fails.
                 await asyncio.sleep(0.5)
                 banner = await self._read_available()
+                if generation != self._generation:
+                    return False
                 if banner:
                     _LOG.debug(f"Telnet banner: {banner}")
                     # Extract firmware version from banner
@@ -300,7 +478,14 @@ class TelnetClient:
         """Disconnect from the matrix (intentional: no reconnect afterwards)."""
         _LOG.info("Disconnecting Telnet")
         self._closing = True
+        self._generation += 1
+        self._disconnecting += 1
+        try:
+            await self._disconnect()
+        finally:
+            self._disconnecting -= 1
 
+    async def _disconnect(self) -> None:
         # Stop the reconnect loop first so it cannot reopen the socket.
         await cancel_and_wait(self._reconnect_task, "telnet_reconnect")
         self._reconnect_task = None
@@ -372,7 +557,10 @@ class TelnetClient:
             raise ConnectionLostError("Not connected")
 
         try:
-            data = await asyncio.wait_for(self._reader.read(8192), timeout=timeout)
+            reader = self._reader
+            data = await asyncio.wait_for(reader.read(8192), timeout=timeout)
+            if reader is not self._reader:
+                raise ConnectionLostError("Connection changed during read")
         except TimeoutError:
             return ""
         except OSError as e:
@@ -419,7 +607,7 @@ class TelnetClient:
         if not self.connected or not self._writer:
             raise ConnectionError("Not connected")
 
-        self._command_pending = True
+        writer = self._writer
         written = False
         try:
             async with self._command_lock:
@@ -428,8 +616,7 @@ class TelnetClient:
                     await asyncio.sleep(0.02)
 
                 # The connection may have been lost while we waited.
-                writer = self._writer
-                if not self.connected or writer is None:
+                if not self.connected or writer is not self._writer or self._closing:
                     raise ConnectionLostError("Not connected")
 
                 # FIX (F4.2): Removed pre-clear read here.
@@ -452,10 +639,14 @@ class TelnetClient:
                 deadline = loop.time() + COMMAND_TIMEOUT
 
                 while True:
+                    if writer is not self._writer:
+                        raise ConnectionLostError("Connection changed during command")
                     remaining = deadline - loop.time()
                     if remaining <= 0:
-                        _LOG.warning(f"Command timeout: {command}")
-                        break
+                        # No request IDs on this stream. A late reply could
+                        # otherwise acknowledge the following command.
+                        self._connection_lost("incomplete command response")
+                        return response
                     chunk = await self._read_available(timeout=min(0.5, remaining))
                     if chunk:
                         response += chunk
@@ -466,23 +657,34 @@ class TelnetClient:
                 # A multi-line read with no known last line (`r fw version`):
                 # take the rest of the burst too, or it would be read as the
                 # answer to the next command.
-                if needs_settle(command) and response_error(response) is None:
-                    while loop.time() < deadline:
-                        chunk = await self._read_available(timeout=READ_SETTLE_S)
+                # The eight lines of a preset arrive in separate TCP segments.
+                # Collect trailing contradictions in the same burst as well.
+                preset = command.lower().startswith("r preset ")
+                if (preset or needs_settle(command)) and response_error(response) is None:
+                    while writer is self._writer and loop.time() < deadline:
+                        chunk = await self._read_available(timeout=0.025 if preset else READ_SETTLE_S)
                         if not chunk:
                             break
                         response += chunk
+                    else:
+                        # The deadline cut off a burst before a quiet interval.
+                        # Its tail must never acknowledge the next command.
+                        if writer is self._writer:
+                            self._connection_lost("command response did not settle")
 
                 _LOG.debug(f"Telnet RX: {repr(response[:200])}...")
                 return response
 
+        except asyncio.CancelledError:
+            if written and writer is self._writer:
+                self._connection_lost("command cancelled after write")
+            raise
         except Exception as e:
             _LOG.error(f"Telnet command error ({command}): {e}")
             # Close the socket (BE-11), mark disconnected and trigger reconnect
-            self._connection_lost(str(e))
+            if writer is self._writer:
+                self._connection_lost(str(e))
             raise CommandError(f"Command failed: {e}", sent=written) from e
-        finally:
-            self._command_pending = False
 
     def _is_response_complete(self, response: str, command: str = "") -> bool:
         """Check if we've received a complete response (BE-07).
@@ -541,7 +743,7 @@ class TelnetClient:
         line_buffer = ""
 
         while self.connected and self._reader:
-            if self._command_pending:
+            if self._command_lock.locked():
                 await asyncio.sleep(0.05)
                 continue
 
@@ -680,7 +882,7 @@ class TelnetClient:
             self._set_state(TelnetState.RECONNECTING)
             attempt += 1
             # Exponential backoff: 5, 10, 20, 40, 80, 160, 300 (capped)
-            delay = min(RECONNECT_DELAY * (2 ** (attempt - 1)), self._MAX_RECONNECT_DELAY)
+            delay = min(RECONNECT_DELAY * (2 ** min(attempt - 1, 32)), self._MAX_RECONNECT_DELAY)
             # ±10% jitter to avoid thundering herd if many clients reconnect
             delay *= 0.9 + 0.2 * random.random()
 
@@ -1105,7 +1307,7 @@ class TelnetClient:
 
     async def get_preset_info(self, preset_num: int) -> dict | None:
         """Get information about a preset."""
-        if preset_num < 1 or preset_num > 8:
+        if type(preset_num) is not int or preset_num < 1 or preset_num > 8:
             _LOG.error(f"Invalid preset number: {preset_num}")
             return None
 
@@ -1113,14 +1315,13 @@ class TelnetClient:
             response = await self._send_raw(f"r preset {preset_num}")
             # V1.10.01: one "outputX->inputY" line per output, or
             # "preset N is none,please save a preset" for an empty slot.
-            empty = is_preset_empty(response)
-            routing = {} if empty else preset_routing(response)
-            if not empty and (response_error(response) is not None or set(routing) != set(range(1, 9))):
+            routing = parse_preset_reply(response, preset_num)
+            if routing is None:
                 # An error code, or an answer cut short (timeout): not a read
                 # of the slot. Never report part of it as the stored routing (BE-36).
                 _LOG.warning(f"Incomplete answer to 'r preset {preset_num}': {response!r}")
                 return None
-            return {"preset": preset_num, "routing": routing, "saved": not empty}
+            return {"preset": preset_num, "routing": routing, "saved": bool(routing)}
         except Exception as e:
             _LOG.error(f"Get preset info error: {e}")
             return None

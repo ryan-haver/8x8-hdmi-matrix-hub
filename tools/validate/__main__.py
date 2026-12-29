@@ -5,7 +5,7 @@
     python -m tools.validate ledger [--evidence DIR ...] [--run-summary FILE] [--out FILE]
     python -m tools.validate check  [--evidence DIR ...] [--run-summary FILE] [--expect-clients api,browser]
 
-Exit codes: ``run`` 0 unless the stack could not start; ``check`` 1 when the
+Exit codes: ``run --strict`` requires a single recorded pass; ``check`` 1 when the
 gate fails; ``ledger`` 0.
 """
 
@@ -37,6 +37,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
     scenarios = select(discover(), args.scenario, args.feature)
     if not scenarios:
         print("no scenarios selected", file=sys.stderr)
+        return 2
+    if args.strict and (len(scenarios) != 1 or len(args.client or ["api"]) != 1):
+        print("--strict requires one scenario and one client", file=sys.stderr)
         return 2
     answers = {}
     if args.answers:
@@ -79,6 +82,17 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if runner.aborted:
         print(f"[validate] ABORTED: {runner.aborted}", file=sys.stderr)
         return 3
+    if args.strict:
+        if len(outcomes) != 1:
+            print("Expected one outcome", file=sys.stderr)
+            return 1
+        result = outcomes[0]
+        if (result.scenario != scenarios[0].id or result.client != opts.clients[0]
+                or result.status != "pass" or result.failed_checks or not result.record
+                or not (opts.out_dir / result.record).is_file()
+                or (opts.target == "hardware" and result.level != "V4")):
+            print("Missing a recorded pass for the selected scenario and client", file=sys.stderr)
+            return 1
     return 0
 
 
@@ -131,6 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="list scenarios")
 
     r = sub.add_parser("run", help="run scenarios and write evidence records")
+    r.add_argument("--strict", action="store_true", help="require one recorded pass for one scenario and client")
     r.add_argument("--target", choices=("sim", "hardware"), default="sim")
     r.add_argument("--client", action="append", choices=("api", "browser", "ha", "uc", "flic"),
                    help="repeatable; default api")

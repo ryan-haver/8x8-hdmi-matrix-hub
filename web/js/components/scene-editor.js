@@ -9,6 +9,10 @@ class SceneEditor {
         this.sceneId = null;
         this.sceneData = null;
         this.conflicts = [];
+        this.formDraft = null;  // the draft whose fields the form shows
+        this.savingDraft = null;
+        this.openRequest = 0;
+        this.validationRequest = 0;
         this.createModal();
     }
 
@@ -43,16 +47,29 @@ class SceneEditor {
         this.modal.querySelector('#scene-editor-cancel').addEventListener('click', () => this.close());
         this.modal.querySelector('#scene-editor-save').addEventListener('click', () => this.save());
 
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.modal.classList.contains('open')) this.close();
+        });
+
         document.body.appendChild(this.modal);
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
     }
 
     async open(sceneId) {
+        const request = ++this.openRequest;
+        let result = null;
+        try {
+            if (sceneId) result = await api.getScene(sceneId);
+        } catch (err) {
+            if (request === this.openRequest) toast.error(`Failed to open scene: ${err.message}`);
+            return;
+        }
+        if (request !== this.openRequest) return;  // another scene was opened meanwhile
+
         this.sceneId = sceneId;
         this.conflicts = [];
 
         if (sceneId) {
-            // Load existing scene
-            const result = await api.getScene(sceneId);
             this.sceneData = result.data?.scene || result.data;
             document.getElementById('scene-editor-title').textContent = 'Edit Scene';
         } else {
@@ -72,20 +89,40 @@ class SceneEditor {
         window.settingsDrawer?.close();
         this.modal.classList.add('open');
         this.modal.setAttribute('aria-hidden', 'false');
+        this.focus?.enter();
         if (sceneId) await this.validateScene();
     }
 
     close() {
+        this.openRequest++;
+        this.validationRequest++;
+        this.formDraft = null;
+        const passcode = document.getElementById('scene-passcode');
+        if (passcode) passcode.value = '';  // never leave a typed passcode in the closed form
         this.modal.classList.remove('open');
         this.modal.setAttribute('aria-hidden', 'true');
+        this.focus?.leave();
         this.sceneId = null;
         this.sceneData = null;
         this.conflicts = [];
     }
 
+    /** Copy the typed fields into the draft, so that rendering again does not lose them. */
+    captureForm() {
+        if (!this.sceneData || this.formDraft !== this.sceneData) return;
+        this.sceneData.name = document.getElementById('scene-editor-name').value;
+        this.sceneData.description = document.getElementById('scene-desc').value;
+        this.sceneData.password_protected = document.getElementById('scene-password-protected').checked;
+    }
+
     render() {
         const body = document.getElementById('scene-editor-body');
+        const passcode = this.formDraft === this.sceneData ? document.getElementById('scene-passcode').value : '';
+        this.captureForm();
         const d = this.sceneData;
+        // Rendering can happen while someone types: give the field its focus and caret back.
+        const focused = body.contains(document.activeElement) ? document.activeElement : null;
+        const focus = focused?.id && { id: focused.id, start: focused.selectionStart, end: focused.selectionEnd };
 
         body.innerHTML = `
             <div class="form-group">
@@ -141,9 +178,18 @@ class SceneEditor {
             </div>` : ''}
         `;
 
+        document.getElementById('scene-passcode').value = passcode;
+        this.formDraft = d;
+        if (focus) {
+            const field = document.getElementById(focus.id);
+            field?.focus({ preventScroll: true });
+            if (typeof focus.start === 'number') field?.setSelectionRange(focus.start, focus.end);
+        }
+
         // Password toggle
         document.getElementById('scene-password-protected').addEventListener('change', (e) => {
             document.getElementById('scene-passcode-group').style.display = e.target.checked ? 'block' : 'none';
+            if (!e.target.checked) document.getElementById('scene-passcode').value = '';
         });
 
         // Add step buttons
@@ -157,8 +203,10 @@ class SceneEditor {
         body.onclick = (e) => {
             if (e.target.closest('.remove-step-btn')) {
                 const idx = parseInt(e.target.closest('.remove-step-btn').dataset.index);
-                this.sceneData.steps.splice(idx, 1);
+                const [removed] = this.sceneData.steps.splice(idx, 1);
+                this.dropOverridesOf(removed);
                 this.render();
+                this.validateScene();
                 return;
             }
             // Clear override buttons
@@ -167,17 +215,9 @@ class SceneEditor {
                 const pid = btn.dataset.pid;
                 const output = parseInt(btn.dataset.output);
                 const setting = btn.dataset.setting;
-                if (this.sceneData.overrides?.[pid]?.[output]?.[setting]) {
-                    delete this.sceneData.overrides[pid][output][setting];
-                    if (Object.keys(this.sceneData.overrides[pid][output]).length === 0) {
-                        delete this.sceneData.overrides[pid][output];
-                    }
-                    if (Object.keys(this.sceneData.overrides[pid]).length === 0) {
-                        delete this.sceneData.overrides[pid];
-                    }
-                }
+                this.clearDraftOverride(pid, output, setting);
                 this.render();
-                this.persistOverrides();
+                this.validateScene();
             }
         };
 
@@ -188,38 +228,33 @@ class SceneEditor {
                 const pid = cb.dataset.pid;
                 const output = parseInt(cb.dataset.output);
                 const setting = cb.dataset.setting;
-                if (!this.sceneData.overrides) this.sceneData.overrides = {};
-                if (!this.sceneData.overrides[pid]) this.sceneData.overrides[pid] = {};
-                if (!this.sceneData.overrides[pid][output]) this.sceneData.overrides[pid][output] = {};
-                this.sceneData.overrides[pid][output][setting] = cb.checked;
+                if (cb.checked) {
+                    if (!this.sceneData.overrides) this.sceneData.overrides = {};
+                    if (!this.sceneData.overrides[pid]) this.sceneData.overrides[pid] = {};
+                    if (!this.sceneData.overrides[pid][output]) this.sceneData.overrides[pid][output] = {};
+                    this.sceneData.overrides[pid][output][setting] = true;
+                } else {
+                    this.clearDraftOverride(pid, output, setting);
+                }
                 this.render();
-                this.persistOverrides();
             }
         };
     }
 
-    /**
-     * Persist overrides to the backend (if scene exists).
-     */
-    async persistOverrides() {
-        if (!this.sceneId) return;
-        try {
-            // Send the full override set; backend merges per-key
-            for (const [pid, outMap] of Object.entries(this.sceneData.overrides || {})) {
-                for (const [output, settings] of Object.entries(outMap)) {
-                    for (const [setting, disabled] of Object.entries(settings)) {
-                        await api.setOverride(this.sceneId, {
-                            profile_id: pid,
-                            output_num: parseInt(output),
-                            setting_key: setting,
-                            disabled: !!disabled,
-                        });
-                    }
-                }
-            }
-        } catch (err) {
-            console.warn('Failed to persist overrides:', err);
-        }
+    /** Remove one override from the draft, with the maps it leaves empty. Save sends the draft. */
+    clearDraftOverride(pid, output, setting) {
+        const outputs = this.sceneData.overrides?.[pid];
+        if (!outputs?.[output]) return;
+        delete outputs[output][setting];
+        if (Object.keys(outputs[output]).length === 0) delete outputs[output];
+        if (Object.keys(outputs).length === 0) delete this.sceneData.overrides[pid];
+    }
+
+    /** A profile that left the scene takes its exclusions along, so adding it again starts clean. */
+    dropOverridesOf(step) {
+        if (step?.type !== 'profile' || !this.sceneData.overrides) return;
+        if (this.sceneData.steps.some(s => s.type === 'profile' && s.id === step.id)) return;
+        delete this.sceneData.overrides[step.id];
     }
 
     renderStepsList() {
@@ -272,10 +307,6 @@ class SceneEditor {
     }
 
     addStep(type) {
-        // Preserve unsaved form fields across re-rendering the step list.
-        this.sceneData.name = document.getElementById('scene-editor-name').value;
-        this.sceneData.description = document.getElementById('scene-desc').value;
-        this.sceneData.password_protected = document.getElementById('scene-password-protected').checked;
         if (type === 'profile') {
             const profiles = state.profiles || [];
             const id = prompt(`Enter profile ID:\n${profiles.map(p => `${p.id}: ${p.name}`).join('\n')}`);
@@ -390,24 +421,43 @@ class SceneEditor {
         `).join('');
     }
 
+    /** Show the conflicts of the draft, saved or not. The hub only reads it. */
     async validateScene() {
-        if (!this.sceneId) return;
-        try {
-            const result = await api.validateScene(this.sceneId);
-            this.conflicts = result.data?.conflicts || [];
+        const draft = this.sceneData;
+        if (!draft) return;
+        const request = ++this.validationRequest;
+        const show = (conflicts) => {
+            // The editor was closed, shows another scene, or asked again since.
+            if (this.sceneData !== draft || request !== this.validationRequest) return;
+            if (JSON.stringify(conflicts) === JSON.stringify(this.conflicts)) return;
+            this.conflicts = conflicts;
             this.render();
+        };
+        const steps = draft.steps || [];
+        if (!steps.some(step => step.type === 'profile')) {
+            show([]);
+            return;
+        }
+        try {
+            const result = await api.validateSceneDraft({ steps, overrides: draft.overrides || {} });
+            show(result.data?.conflicts || []);
         } catch (err) {
-            // Validation endpoint may not exist yet - ignore
+            show([]);  // the old answer is about other steps
+            console.warn('Failed to check the scene for conflicts:', err);
         }
     }
 
     async save() {
+        if (!this.sceneData) return;  // already closed
         // UI-26: index.html has a hidden legacy #scene-name; this editor's field has its own id
         const name = document.getElementById('scene-editor-name').value.trim();
         if (!name) {
             toast.error('Scene name is required');
             return;
         }
+
+        const draft = this.sceneData;
+        if (this.savingDraft === draft) return;  // a second click must not save twice
 
         const data = {
             name,
@@ -422,18 +472,23 @@ class SceneEditor {
             data.passcode = passcode;
         }
 
+        this.savingDraft = draft;
         try {
             if (this.sceneId) {
-                await api.updateScene(this.sceneId, data);
+                const id = this.sceneId;
+                const saved = await RunAction.saveWithCurrentPasscode(name, current => api.updateScene(id, { ...data, ...current }), () => this.sceneData === draft);
+                if (!saved) return;  // the passcode prompt was cancelled; keep the draft open
                 toast.success('Scene updated');
             } else {
                 await api.createScene(data);
                 toast.success('Scene created');
             }
             state.loadPhase8Scenes();
-            this.close();
+            if (this.sceneData === draft) this.close();
         } catch (err) {
-            toast.error('Failed to save scene');
+            toast.error(`Failed to save scene: ${err.message}`);
+        } finally {
+            if (this.savingDraft === draft) this.savingDraft = null;
         }
     }
 }

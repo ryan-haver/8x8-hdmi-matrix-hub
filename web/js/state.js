@@ -419,8 +419,8 @@ class AppState {
     setOutputConnected(output, connected) {
         if (this.outputs[output]) {
             this.outputs[output].displayConnected = connected;
+            this.updateOutputSignals();
             this.emit('outputConnected', { output, connected });
-            this.emit('outputs', this.outputs);
         }
     }
     
@@ -813,6 +813,7 @@ class AppState {
             if (this.outputs[output]) {
                 this.outputs[output].input = input;
             }
+            this.updateOutputSignals();
             this.emit('route', { output, input, oldInput });
             this.emit('routing', this.routing);
             
@@ -822,7 +823,7 @@ class AppState {
             if (this.activeScene) {
                 const expected = this.activeScene.routing?.[String(output)];
                 if (expected === undefined || Number(expected) !== Number(input)) {
-                    this.setActiveScene(null);
+                    this.setActiveProfile(null);
                 }
             }
             
@@ -835,6 +836,12 @@ class AppState {
      * Update all routing at once
      */
     setRouting(routing) {
+        const scene = this.activeScene;
+        if (scene && Object.entries(routing).some(([output, input]) =>
+            Number(this.routing[output]) !== Number(input) &&
+            Number(scene.routing?.[output]) !== Number(input))) {
+            this.setActiveProfile(null);
+        }
         this.routing = { ...routing };
         // Also update outputs
         Object.entries(routing).forEach(([output, input]) => {
@@ -850,20 +857,18 @@ class AppState {
 
     /**
      * Recalculate output signal status based on cable connection and routed input signal
-     * Output has signal = (cable connected) AND (routed input has signal)
+     * Output has signal = (stream enabled) AND (cable connected) AND (routed input has signal)
      */
     updateOutputSignals() {
         for (let o = 1; o <= this.info.outputCount; o++) {
             if (this.outputs[o]) {
                 const routedInput = this.routing[o] || 0;
                 // Prefer Telnet-based cableConnected over HTTP displayConnected
-                const cableConnected = this.outputs[o].cableConnected !== null 
-                    ? this.outputs[o].cableConnected 
-                    : this.outputs[o].displayConnected;
+                const cableConnected = this.outputs[o].cableConnected ?? this.outputs[o].displayConnected;
                 const inputHasSignal = routedInput > 0 && this.inputs[routedInput]?.signalActive;
                 
-                // Output receives signal only if cable is connected AND routed input has signal
-                this.outputs[o].signalActive = cableConnected && inputHasSignal;
+                // A routed source cannot send a picture through a disabled output.
+                this.outputs[o].signalActive = Boolean(this.outputs[o].enabled !== false && cableConnected && inputHasSignal);
             }
         }
         this.emit('outputs', this.outputs);
@@ -1151,97 +1156,74 @@ class AppState {
     /**
      * Apply full status update from API
      */
-    applyStatus(status) {
+    applyStatus(status, { partial = false } = {}) {
         Logger.state('status', status);
-        
-        // Handle both direct response and nested data
-        const data = status.data || status;
-        
-        // Update routing from map format {output: input}
-        if (data.routing && typeof data.routing === 'object') {
-            Logger.state('routing (map)', data.routing);
-            this.setRouting(data.routing);
-        }
-        
-        // Update outputs array to routing map (legacy format)
-        if (data.outputs && Array.isArray(data.outputs)) {
-            const routing = {};
-            data.outputs.forEach((input, index) => {
-                routing[index + 1] = input;
-            });
-            Logger.state('routing (array)', routing);
-            this.setRouting(routing);
-        }
-        
-        // Update input names from map format {input: name}
-        if (data.input_names && typeof data.input_names === 'object') {
-            Logger.state('input_names', data.input_names);
-            this.setInputNames(data.input_names);
-        }
-        
-        // Update output names
-        if (data.output_names && typeof data.output_names === 'object') {
-            for (const [output, name] of Object.entries(data.output_names)) {
-                if (this.outputs[output]) {
-                    this.outputs[output].name = name;
-                }
-            }
-            this.emit('outputs', this.outputs);
-        }
-        
-        // Update preset names
-        if (data.preset_names && typeof data.preset_names === 'object') {
-            for (const [preset, name] of Object.entries(data.preset_names)) {
-                this.presets[preset] = { name, routing: {} };
-            }
-            this.emit('presets', this.presets);
+        const data = status?.data ?? status;
+        if (!data || status.success === false || data.connected === false) {
+            this.markStatusUnavailable();
+            return false;
         }
 
-        // Update full inputs state if provided (including signal, cable, edid)
-        if (data.inputs && Array.isArray(data.inputs)) {
-            data.inputs.forEach(input => {
-                const num = input.number;
-                if (this.inputs[num]) {
-                    this.inputs[num].signalActive = input.signalActive !== undefined ? input.signalActive : !input.inactive;
-                    this.inputs[num].cableConnected = input.cableConnected;
-                    if (input.edid !== undefined && input.edid !== null) this.inputs[num].edidMode = input.edid;
-                    if (input.name) this.inputs[num].name = input.name;
-                }
-            });
-            this.emit('inputs', this.inputs);
+        // The legacy array and routing map describe the same routes. Apply only once,
+        // after collecting all port fields, so observers never see half a snapshot.
+        const routing = Array.isArray(data.outputs) && data.outputs.length
+            ? Object.fromEntries(data.outputs.map((input, index) => [index + 1, input]))
+            : data.routing;
+        const hasRouting = routing && typeof routing === 'object' && Object.keys(routing).length > 0;
+        for (const [number, name] of Object.entries(data.input_names || {})) {
+            if (this.inputs[number]) this.inputs[number].name = name;
         }
-
-        // Update full outputs state if provided (including connected, cable, hdcp, hdr, scaler, arc, mute)
-        if (data.outputs_detail && Array.isArray(data.outputs_detail)) {
-            data.outputs_detail.forEach(output => {
-                const num = output.number;
-                if (this.outputs[num]) {
-                    this.outputs[num].displayConnected = output.connected;
-                    this.outputs[num].cableConnected = output.cableConnected;
-                    this.outputs[num].enabled = output.enabled;
-                    this.outputs[num].audioMuted = output.muted;
-                    this.outputs[num].hdcpMode = output.hdcp;
-                    this.outputs[num].hdrMode = output.hdr;
-                    this.outputs[num].scalerMode = output.scaler;
-                    this.outputs[num].arcEnabled = output.arc;
-                    if (output.name) this.outputs[num].name = output.name;
-                }
-            });
-            this.emit('outputs', this.outputs);
+        for (const [number, name] of Object.entries(data.output_names || {})) {
+            if (this.outputs[number]) this.outputs[number].name = name;
         }
-        
-        // UI-29: a real routing arrived; until then the grid shows a placeholder
-        if (data.routing && typeof data.routing === 'object' && Object.keys(data.routing).length) {
+        if (Array.isArray(data.inputs)) {
+            for (const input of data.inputs) {
+                const port = this.inputs[input.number];
+                if (!port) continue;
+                port.signalActive = input.signalActive ?? (input.inactive === false);
+                port.cableConnected = input.cableConnected ?? (port.signalActive ? true : null);
+                if (input.edid != null) port.edidMode = input.edid;
+                if (input.name) port.name = input.name;
+            }
+        }
+        if (Array.isArray(data.outputs_detail)) {
+            for (const output of data.outputs_detail) {
+                const port = this.outputs[output.number];
+                if (!port) continue;
+                if (output.connected !== undefined) port.displayConnected = output.connected === true;
+                if (output.cableConnected !== undefined || output.connected !== undefined) {
+                    port.cableConnected = output.cableConnected ?? null;
+                }
+                if (output.enabled !== undefined) port.enabled = output.enabled;
+                if (output.muted !== undefined) port.audioMuted = output.muted;
+                if (output.hdcp !== undefined) port.hdcpMode = output.hdcp;
+                if (output.hdr !== undefined) port.hdrMode = output.hdr;
+                if (output.scaler !== undefined) port.scalerMode = output.scaler;
+                if (output.arc !== undefined) port.arcEnabled = output.arc;
+                if (output.name) port.name = output.name;
+            }
+        }
+        for (const [preset, name] of Object.entries(data.preset_names || {})) {
+            this.presets[preset] = { name, routing: {} };
+        }
+        if (hasRouting) {
             this.ui.statusLoaded = true;
-            this.ui.statusError = null;
+            this.ui.statusError = partial ? 'Port data may be stale' : null;
+            if (data.power !== undefined) this.power = data.power;
+            this.setRouting(routing);
+            this.setConnected(true);
+            this.setLoading(false);
+        } else {
+            this.updateOutputSignals();
         }
+        if (data.inputs || data.input_names) this.emit('inputs', this.inputs);
+        if (data.preset_names) this.emit('presets', this.presets);
+        return Boolean(hasRouting);
+    }
 
-        // Mark as loaded
-        this.setLoading(false);
-        this.setConnected(true);
-        
-        // Save state to cache for instant loading next time
-        this.saveCachedState();
+    markStatusUnavailable() {
+        this.setStatusError(this.ui.statusLoaded ? 'Matrix data is stale' : 'Matrix not reachable');
+        this.setConnected(false);
     }
 
     /**

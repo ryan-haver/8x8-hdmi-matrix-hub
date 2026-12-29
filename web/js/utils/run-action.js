@@ -266,6 +266,49 @@ async function runProfileOrScene(kind, id, { name, successMessage } = {}) {
     return { status: 'partial', result };
 }
 
+/**
+ * Save a profile or scene. Changing or removing its passcode needs the current
+ * one, so when the hub asks for it, prompt and send the same save again.
+ * @param {string} label - name shown in the prompt
+ * @param {(current?: {current_passcode: string}) => Promise<*>} send - sends the save with these extra fields
+ * @param {() => boolean} isOpen - whether the editor still shows this draft; a closed one is not sent again
+ * @param {string} [purpose] - what the passcode is for, as shown in the prompt
+ * @returns {Promise<*|null>} the answer, or null when the prompt was cancelled
+ */
+async function saveWithCurrentPasscode(label, send, isOpen, purpose = 'change its protection') {
+    const requireOpen = () => {
+        if (!isOpen()) throw new Error('it needs the current passcode, but the editor was closed');
+    };
+    try {
+        return await send();
+    } catch (err) {
+        if (err?.status !== 403 || err?.code !== 'passcode_required') throw err;
+    }
+    requireOpen();
+    const passcode = await promptPasscode({
+        title: 'Current Passcode Required',
+        message: `Enter the current passcode of "${label}" to ${purpose}:`,
+    });
+    if (!passcode) return null;
+    requireOpen();
+    try {
+        return await send({ current_passcode: passcode });
+    } catch (err) {
+        if (err?.code === 'invalid_passcode') err.message = 'the current passcode is wrong';
+        throw err;
+    }
+}
+
+/**
+ * Delete a profile or scene; a protected one needs its passcode.
+ * @param {string} label - name shown in the prompt
+ * @param {(current?: {current_passcode: string}) => Promise<*>} send - sends the deletion with this body
+ * @returns {Promise<*|null>} the answer, or null when the prompt was cancelled
+ */
+function deleteWithPasscode(label, send) {
+    return saveWithCurrentPasscode(label, send, () => true, 'delete it');
+}
+
 if (typeof window !== 'undefined') {
     ensureConfirmDialogPromptPasscode();
     if (typeof document !== 'undefined') {
@@ -277,5 +320,7 @@ if (typeof window !== 'undefined') {
         promptPasscode,
         promptAndUnlock,
         runWithAuth,
+        saveWithCurrentPasscode,
+        deleteWithPasscode,
     };
 }

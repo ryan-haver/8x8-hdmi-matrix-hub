@@ -36,7 +36,19 @@ from .const import (
 from .coordinator import HdmiMatrixConfigEntry
 from .entity import call_hub
 
-_PORT = vol.All(vol.Coerce(int), vol.Range(min=1, max=PORT_COUNT))
+
+def _selector(value: object) -> int:
+    """Accept whole port/preset numbers and decimal strings, never truncate a target."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str) and value.strip().isdecimal():
+        return int(value)
+    raise vol.Invalid("Expected an integer port or preset number")
+
+
+_PORT = vol.All(_selector, vol.Range(min=1, max=PORT_COUNT))
 
 _TARGET = {
     vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
@@ -44,7 +56,7 @@ _TARGET = {
 }
 
 RECALL_PRESET_SCHEMA = vol.Schema(
-    {**_TARGET, vol.Required(ATTR_PRESET): vol.All(vol.Coerce(int), vol.Range(min=1, max=PRESET_COUNT))}
+    {**_TARGET, vol.Required(ATTR_PRESET): vol.All(_selector, vol.Range(min=1, max=PRESET_COUNT))}
 )
 SWITCH_INPUT_SCHEMA = vol.Schema({**_TARGET, vol.Required(ATTR_OUTPUT): _PORT, vol.Required(ATTR_INPUT): _PORT})
 SEND_CEC_SCHEMA = vol.Schema(

@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <DefineConstants>$(DefineConstants);LINUX_DISPLAY_BENCH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Platforms/Linux/*.cs" />
+    <Compile Include="../Platforms/Mac/*.cs" />
+  </ItemGroup>
+</Project>

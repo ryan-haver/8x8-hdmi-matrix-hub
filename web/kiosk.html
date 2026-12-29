@@ -1368,48 +1368,55 @@
                 </div>
                 <div class="routing-wizard-step hidden" id="routingStep2">
                     <p class="wizard-instruction">Configure Routing Options:</p>
-                    <label class="wizard-checkbox-label">
-                        <input type="checkbox" id="routingAudioFollowVideo" checked>
-                        <span>Audio Follow Video (AFV)</span>
-                    </label>
-                    <label class="wizard-checkbox-label">
-                        <input type="checkbox" id="routingMuteAudio">
-                        <span>Mute output audio</span>
-                    </label>
+                    <div class="settings-row">
+                        <label for="routingMuteAudio">Output audio</label>
+                        <select id="routingMuteAudio">
+                            <option value="">Leave unchanged</option>
+                            <option value="true">Mute</option>
+                            <option value="false">Unmute</option>
+                        </select>
+                    </div>
                     <button class="wizard-link-btn" id="toggleAdvancedRouting">Show Advanced Settings...</button>
                     
                     <div class="wizard-advanced-settings hidden" id="advancedRoutingSettings">
                         <div class="settings-row">
-                            <label>HDCP Mode</label>
+                            <label for="routingHdcpMode">HDCP Mode</label>
                             <!-- UI-23: the hub's API values (HDCP 1 = 1.4, 2 = 2.2, 3 = follow sink); 0 ("Disable") does not exist -->
                             <select id="routingHdcpMode">
-                                <option value="3" selected>Auto</option>
+                                <option value="">Leave unchanged</option>
+                                <option value="3">Auto</option>
                                 <option value="1">HDCP 1.4</option>
                                 <option value="2">HDCP 2.2</option>
                             </select>
                         </div>
                         <div class="settings-row">
-                            <label>HDR Mode</label>
+                            <label for="routingHdrMode">HDR Mode</label>
                             <!-- UI-23: HDR API values 1 = passthrough, 2 = HDR to SDR, 3 = auto (follow sink EDID) -->
                             <select id="routingHdrMode">
-                                <option value="3" selected>Auto</option>
+                                <option value="">Leave unchanged</option>
+                                <option value="3">Auto</option>
                                 <option value="1">HDR 10</option>
                                 <option value="2">SDR</option>
                             </select>
                         </div>
                         <div class="settings-row">
-                            <label>Scaler Mode</label>
+                            <label for="routingScalerMode">Scaler Mode</label>
                             <!-- UI-23: scaler API values 1 = passthrough, 3 = 8K/4K to 1080p, 4 = auto (follow sink EDID) -->
                             <select id="routingScalerMode">
-                                <option value="4" selected>Auto (Display EDID)</option>
+                                <option value="">Leave unchanged</option>
+                                <option value="4">Auto (Display EDID)</option>
                                 <option value="1">Bypass</option>
                                 <option value="3">Force 1080p Downscale</option>
                             </select>
                         </div>
-                        <label class="wizard-checkbox-label">
-                            <input type="checkbox" id="routingArc">
-                            <span>Enable Audio Return Channel (ARC)</span>
-                        </label>
+                        <div class="settings-row">
+                            <label for="routingArc">Audio Return Channel (ARC)</label>
+                            <select id="routingArc">
+                                <option value="">Leave unchanged</option>
+                                <option value="true">Enable</option>
+                                <option value="false">Disable</option>
+                            </select>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -1520,7 +1527,7 @@
         </div>
     </div>
 
-    <div class="kiosk-toast" id="kioskToast"></div>
+    <div class="kiosk-toast" id="kioskToast" role="status"></div>
 
     <script src="/js/websocket.js"></script>
     <script>
@@ -1574,8 +1581,8 @@
             let selectedProfileIcon = '📺';
 
             // Slot Mapper state
-            let selectedSlotType = null; // 'shortcut' or 'profile'
-            let selectedSlotIndex = null; // 0-7
+            let selectedSlot = null;
+            const profileSlotEdits = []; // newest edit for each of the eight slots
 
             // Preset Config state
             let selectedPresetForConfig = null;
@@ -1583,12 +1590,14 @@
             /**
              * Show toast notification
              */
+            let toastTimer;
             function showToast(message, type = 'info') {
+                clearTimeout(toastTimer);
                 toastEl.textContent = message;
                 toastEl.className = 'kiosk-toast show ' + type;
-                setTimeout(() => {
+                toastTimer = setTimeout(() => {
                     toastEl.classList.remove('show');
-                }, 2500);
+                }, type === 'error' ? 10000 : 2500);
             }
 
             /**
@@ -1888,25 +1897,27 @@
              * option is sent only if the user changed its control in this wizard.
              * The controls start from their defaults each time the wizard opens.
              */
-            const ROUTING_OPTION_CONTROLS = ['routingMuteAudio', 'routingHdcpMode', 'routingHdrMode', 'routingScalerMode', 'routingArc'];
-            let routingOptionsAtOpen = {};
-
-            function readRoutingOption(id) {
-                const el = document.getElementById(id);
-                return el.type === 'checkbox' ? el.checked : el.value;
-            }
+            const routingOptions = [
+                ['routingHdcpMode', 'hdcp', 'mode'],
+                ['routingHdrMode', 'hdr', 'mode'],
+                ['routingScalerMode', 'scaler', 'mode'],
+                ['routingArc', 'arc', 'enabled'],
+                ['routingMuteAudio', 'mute', 'muted'],
+            ];
 
             function resetRoutingOptions() {
-                ROUTING_OPTION_CONTROLS.forEach((id) => {
-                    const el = document.getElementById(id);
-                    if (el.type === 'checkbox') el.checked = el.defaultChecked;
-                    else el.value = [...el.options].find((o) => o.defaultSelected)?.value ?? el.options[0].value;
-                });
-                routingOptionsAtOpen = Object.fromEntries(ROUTING_OPTION_CONTROLS.map((id) => [id, readRoutingOption(id)]));
+                for (const [id] of routingOptions) document.getElementById(id).value = '';
             }
 
-            function routingOptionChanged(id) {
-                return readRoutingOption(id) !== routingOptionsAtOpen[id];
+            function selectedRoutingOptions() {
+                const changes = [];
+                for (const [id, setting, key] of routingOptions) {
+                    const value = document.getElementById(id).value;
+                    if (value !== '') {
+                        changes.push({ setting, body: { [key]: key === 'mode' ? Number(value) : value === 'true' } });
+                    }
+                }
+                return changes;
             }
 
             function openRoutingWizard() {
@@ -2003,78 +2014,60 @@
                 }
             }
 
+            // A timeout or unreadable reply leaves the result unknown. Never replay the write.
+            async function sendRoutingChange(path, body) {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 30000);
+                try {
+                    const res = await apiCall(`${API_BASE}/${path}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(body),
+                        signal: controller.signal,
+                    });
+                    const data = await res.json();
+                    return res.ok && res.status !== 207 && data?.success === true;
+                } catch {
+                    return false;
+                } finally {
+                    clearTimeout(timeout);
+                }
+            }
+
             routingApplyBtn.addEventListener('click', async () => {
+                if (routingApplyBtn.disabled || selectedRoutingDestination === null) return;
+                const input = selectedInputForRouting;
+                const dest = selectedRoutingDestination;
+                const targets = dest === 'all' ? [1,2,3,4,5,6,7,8] : [dest];
+                const changes = selectedRoutingOptions();
+                routingApplyBtn.disabled = true;
                 closeModal('routingModal');
                 showToast('Applying routing configuration...', 'info');
 
-                const input = selectedInputForRouting;
-                const dest = selectedRoutingDestination;
-
-                const afv = document.getElementById('routingAudioFollowVideo').checked;
-                const mute = document.getElementById('routingMuteAudio').checked;
-                const hdcp = document.getElementById('routingHdcpMode').value;
-                const hdr = document.getElementById('routingHdrMode').value;
-                const scaler = document.getElementById('routingScalerMode').value;
-                const arc = document.getElementById('routingArc').checked;
-
                 try {
-                    let success = false;
-                    if (dest === 'all') {
-                        const res = await apiCall(`${API_BASE}/switch`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ input: input })
-                        });
-                        const data = await res.json();
-                        success = data.success;
-                        if (success) {
-                            for (let o = 1; o <= 8; o++) routing[o] = input;
-                        }
-                    } else {
-                        const res = await apiCall(`${API_BASE}/output/${dest}/source`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ input: input })
-                        });
-                        const data = await res.json();
-                        success = data.success;
-                        if (success) {
-                            routing[dest] = input;
-                        }
+                    const path = dest === 'all' ? 'switch' : `output/${dest}/source`;
+                    if (!await sendRoutingChange(path, { input })) {
+                        showToast(`Route to outputs ${targets.join(', ')} unconfirmed. Check routing before trying again.`, 'error');
+                        return;
                     }
+                    for (const target of targets) routing[target] = input;
+                    render();
 
-                    if (success) {
-                        const targets = dest === 'all' ? [1,2,3,4,5,6,7,8] : [dest];
-                        // UI-46: only the options the user changed; UI-23: the body keys
-                        // the hub reads ("muted", "enabled") and its API values.
-                        const changed = [
-                            ['routingHdcpMode', 'hdcp', { mode: parseInt(hdcp) }],
-                            ['routingHdrMode', 'hdr', { mode: parseInt(hdr) }],
-                            ['routingScalerMode', 'scaler', { mode: parseInt(scaler) }],
-                            ['routingArc', 'arc', { enabled: arc }],
-                            ['routingMuteAudio', 'mute', { muted: mute }],
-                        ].filter(([control]) => routingOptionChanged(control));
-                        const promises = [];
-
-                        targets.forEach(t => {
-                            changed.forEach(([, setting, body]) => {
-                                promises.push(apiCall(`${API_BASE}/output/${t}/${setting}`, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify(body)
-                                }).catch(() => {}));
-                            });
-                        });
-
-                        await Promise.all(promises);
-                        showToast(changed.length ? 'Routing and output parameters applied' : 'Routing applied', 'success');
-                        render();
+                    const results = await Promise.all(targets.map(async (target) => {
+                        const failed = [];
+                        for (const { setting, body } of changes) {
+                            if (!await sendRoutingChange(`output/${target}/${setting}`, body)) failed.push(setting);
+                        }
+                        return failed.length ? `Output ${target}: ${failed.join(', ')}` : null;
+                    }));
+                    const failures = results.filter(Boolean);
+                    if (failures.length) {
+                        showToast(`Routing applied. Unconfirmed settings: ${failures.join(' · ')}`, 'error');
                     } else {
-                        showToast('Failed to execute matrix switch', 'error');
+                        showToast(changes.length ? 'Routing and output parameters applied' : 'Routing applied', 'success');
                     }
-                } catch (err) {
-                    console.error('Route wizard execution error:', err);
-                    showToast(`Error: ${err.message}`, 'error');
+                } finally {
+                    routingApplyBtn.disabled = false;
                 }
             });
 
@@ -2159,9 +2152,9 @@
              * Tab 3 & 4: Slot-based Grids and Slot Mapper (Edit Layout)
              */
             function handleSlotClick(type, index) {
-                selectedSlotType = type;
-                selectedSlotIndex = index;
                 if (editModeActive) {
+                    selectedSlot = { type, index };
+                    if (type === 'profile') profileSlotEdits[index] = selectedSlot;
                     openSlotMapper();
                 } else {
                     const id = type === 'shortcut' ? pinnedShortcuts[index] : pinnedProfiles[index];
@@ -2491,14 +2484,13 @@
                 const listEl = document.getElementById('slotMappingList');
                 listEl.innerHTML = '';
                 
-                document.getElementById('slotMapperModalTitle').textContent = `Configure Slot ${selectedSlotIndex + 1}`;
-                
-                const currentId = selectedSlotType === 'shortcut' 
-                    ? pinnedShortcuts[selectedSlotIndex] 
-                    : pinnedProfiles[selectedSlotIndex];
+                const { type, index } = selectedSlot;
+                document.getElementById('slotMapperModalTitle').textContent = `Configure Slot ${index + 1}`;
+
+                const currentId = type === 'shortcut' ? pinnedShortcuts[index] : pinnedProfiles[index];
                 document.getElementById('slotMapperClearBtn').classList.toggle('hidden', !currentId);
 
-                if (selectedSlotType === 'shortcut') {
+                if (type === 'shortcut') {
                     document.getElementById('slotMapperInstruction').textContent = 'Choose Shortcut:';
                     if (shortcuts.length === 0) {
                         listEl.innerHTML = '<p class="empty-message">No shortcuts configured in Full UI.</p>';
@@ -2542,11 +2534,15 @@
 
             function mapSlot(id) {
                 closeModal('slotMapperModal');
-                if (selectedSlotType === 'shortcut') {
-                    pinnedShortcuts[selectedSlotIndex] = id;
+                storeSlot(selectedSlot, id);
+            }
+
+            function storeSlot({ type, index }, id) {
+                if (type === 'shortcut') {
+                    pinnedShortcuts[index] = id;
                     localStorage.setItem('kiosk_shortcuts', JSON.stringify(pinnedShortcuts));
                 } else {
-                    pinnedProfiles[selectedSlotIndex] = id;
+                    pinnedProfiles[index] = id;
                     localStorage.setItem('kiosk_profiles', JSON.stringify(pinnedProfiles));
                 }
                 render();
@@ -2631,6 +2627,7 @@
                 const name = document.getElementById('profileNameInput').value.trim();
                 if (!name) return;
 
+                const slot = selectedSlot;
                 closeModal('profileModal');
                 showToast('Creating profile...', 'info');
 
@@ -2646,10 +2643,12 @@
 
                 const onMacro = document.getElementById('profilePowerOnMacro').value;
                 const offMacro = document.getElementById('profilePowerOffMacro').value;
-                const slug = name.toLowerCase().replace(/[^a-z0-9]/g, '_');
+                // POST replaces an existing ID. A display name is never a unique key.
+                const random = crypto.getRandomValues(new Uint8Array(16));
+                const profileId = 'profile_' + Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
 
                 const profilePayload = {
-                    id: slug,
+                    id: profileId,
                     name: name,
                     icon: selectedProfileIcon,
                     outputs: outputsConfig,
@@ -2665,19 +2664,15 @@
                     });
                     const data = await res.json();
                     if (data.success) {
-                        showToast('Profile created successfully', 'success');
-                        
-                        // Refetch profiles
-                        const profRes = await fetch(`${API_BASE}/profiles`);
-                        if (profRes.ok) {
-                            const profData = await profRes.json();
-                            if (profData.success) {
-                                profiles = profData.data.profiles || [];
-                            }
+                        // The POST returns the saved profile. Keep concurrent creations
+                        // and leave any newer slot mapper open.
+                        profiles.push(data.data);
+                        if (profileSlotEdits[slot.index] !== slot) {
+                            showToast('Profile created. The newer slot selection was kept.', 'info');
+                            return;
                         }
-
-                        // Set slot configuration
-                        mapSlot(slug);
+                        storeSlot(slot, profileId);
+                        showToast('Profile created successfully', 'success');
                     } else {
                         showToast(`Failed: ${data.error}`, 'error');
                     }

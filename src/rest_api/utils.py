@@ -121,6 +121,42 @@ _profile_manager: ProfileManager | None = None  # Profile manager
 _macro_manager: MacroManager | None = None  # Macro manager
 _system_shortcut_manager: SystemShortcutManager | None = None  # System shortcuts
 _dashboard_layout_manager: DashboardLayoutManager | None = None  # Dashboard layout
+_runtime = None
+
+
+def bind_runtime(runtime) -> None:
+    """Inject prepared managers; never reconstruct a persistence reader here."""
+    global _runtime, _matrix_device, _profile_manager, _scene_manager, _macro_manager
+    global _system_shortcut_manager, _dashboard_layout_manager, _config_file
+    global _input_names, _output_names
+    _runtime = runtime
+    _matrix_device = runtime.matrix
+    _profile_manager = runtime.managers.profiles
+    # Legacy scene routes alias the profile surface.
+    _scene_manager = runtime.managers.profiles
+    _macro_manager = runtime.managers.macros
+    _system_shortcut_manager = runtime.managers.shortcuts
+    _dashboard_layout_manager = runtime.managers.dashboard
+    _config_file = runtime.prepared.paths.config_dir / "config_state.json"
+    _input_names = runtime.service.names.overrides()["inputs"]
+    _output_names = runtime.service.names.overrides()["outputs"]
+    from . import control
+    control._cycle_locks = runtime.commands.cycle_locks
+
+
+def get_runtime():
+    return _runtime
+
+
+def get_action_runner():
+    if _runtime is not None:
+        return _runtime.action_runner
+    from hub.domain.action_runner import ActionRunner
+    return ActionRunner.from_runtime()
+
+
+def get_hub_client():
+    return _runtime.local if _runtime is not None else None
 
 # WebSocket client connections
 _ws_clients: set[web.WebSocketResponse] = set()
@@ -388,6 +424,8 @@ def set_matrix_device(
     global _matrix_device, _input_names, _output_names, _config_file
     global _scene_manager, _profile_manager, _macro_manager
     global _system_shortcut_manager, _dashboard_layout_manager
+    global _runtime
+    _runtime = None
     _matrix_device = device
     if input_names:
         _input_names = input_names.copy()
@@ -432,34 +470,35 @@ async def update_output_names(output_names: dict[int, str]):
         _output_names = output_names.copy()
 
 
-def _save_names_to_config():
-    """
-    Save current input and output names to config file.
-    Called when names are changed via the web UI.
-    """
-    if _config_file is None:
-        _LOG.warning("Cannot save names: config file path not set")
-        return False
-
+def _save_names_to_config(kind: str, port: int, name: str, *, hardware_updated: bool) -> bool:
+    """Called inside the rename transaction, while the target is still bound."""
     try:
-        # Load existing config
-        config = {}
-        if _config_file.exists():
-            with open(_config_file) as f:
-                config = json.load(f)
+        if _runtime is not None:
+            if not _runtime.persist_uc_names(rename=(kind, port, name)):
+                return False
+            getattr(_runtime.service.names, f"set_{kind}_name")(port, name)
+            _runtime.notify_catalog_changed()
+            return True
 
-        # Update names (convert int keys to strings for JSON)
-        config["input_names"] = {str(k): v for k, v in _input_names.items()}
-        config["output_names"] = {str(k): v for k, v in _output_names.items()}
-
-        # Save back atomically
+        # Standalone deployments have no runtime or UC persistence owner.
+        labels = _input_names if kind == "input" else _output_names
+        if hardware_updated:
+            labels[port] = name
+        if _config_file is None:
+            return False
+        config = json.loads(_config_file.read_text(encoding="utf-8")) if _config_file.exists() else {}
+        if config.get("host") and (config["host"], int(config.get("port") or 443)) != (
+            _matrix_device.host, _matrix_device.port
+        ):
+            return False
+        config.setdefault(f"{kind}_names", {})[str(port)] = name
         from _file_io import atomic_write_json
-        atomic_write_json(_config_file, config)
 
-        _LOG.info(f"Saved port names to {_config_file}")
+        atomic_write_json(_config_file, config)
+        labels[port] = name
         return True
-    except Exception as e:
-        _LOG.exception(f"Failed to save port names: {e}")
+    except Exception:
+        _LOG.exception("Failed to save port name")
         return False
 
 
@@ -495,11 +534,15 @@ def get_matrix_device() -> OreiMatrix | None:
 
 def get_input_names() -> dict[int, str]:
     """Get input names mapping."""
+    if _runtime is not None:
+        return _runtime.service.inputs
     return _input_names.copy()
 
 
 def get_output_names() -> dict[int, str]:
     """Get output names mapping."""
+    if _runtime is not None:
+        return _runtime.service.outputs
     return _output_names.copy()
 
 
@@ -573,6 +616,19 @@ async def rate_limit_middleware(request: web.Request, handler):
     client_ip = _get_client_ip(request)
 
     bucket = "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write"
+    if path == "/api/multi-matrix/computers/session" and request.method == "POST":
+        # Several clients can share a trusted loopback proxy. Only a verified
+        # enrollment gets an independent bounded bucket. Never key by the raw token.
+        from hub.runtime.computers import ComputerError
+
+        hub = getattr(request.app.get("hub_runtime"), "multi_matrix", None)
+        if hub and hub.running:
+            try:
+                client_id = hub.computers.authorize(request.headers.get("X-Computer-Token", ""))
+            except ComputerError:
+                pass  # invalid or absent credentials still consume the normal peer allowance
+            else:
+                client_ip = "paired-" + client_id
     if not await _check_rate_limit(client_ip, bucket):
         _LOG.warning(f"Rate limit exceeded for {client_ip}")
         return _json_response(False, error="Rate limit exceeded. Please slow down.", status=429)

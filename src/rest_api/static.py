@@ -47,6 +47,11 @@ async def handle_kiosk_ui(request: web.Request) -> web.StreamResponse:
     return web.Response(text="Kiosk UI not found", status=404)
 
 
+async def handle_multi_matrix_ui(request: web.Request) -> web.StreamResponse:
+    """Serve the page for several matrices. It says so itself when the hub has them switched off."""
+    return web.FileResponse(_WEB_DIR / "multi-matrix.html")
+
+
 def _resolve_static_path(request_path: str) -> Path | None:
     """Return the resolved file path ``request_path`` names, or None if it is outside the web directory.
 

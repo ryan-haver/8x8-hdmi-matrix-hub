@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AssemblyName>MatrixHub</AssemblyName>
+    <ApplicationIcon>MatrixHub.ico</ApplicationIcon>
+    <RootNamespace>MatrixHub.Client</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Core/Core.csproj" />
+    <EmbeddedResource Include="MatrixHub.ico" />
+    <ProjectReference Include="../Display/Display.csproj" />
+    <ProjectReference Include="../Presenter/Presenter.csproj" />
+    <InternalsVisibleTo Include="ClientChecks" />
+  </ItemGroup>
+</Project>

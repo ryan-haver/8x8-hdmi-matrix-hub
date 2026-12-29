@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -105,6 +106,38 @@ def _docker(*args: str, check: bool = True, timeout: float = 600) -> subprocess.
     )
 
 
+class ImagePullError(Exception):
+    """The image could not be downloaded.
+
+    Not a RuntimeError: the runner takes that for "no Docker here" and skips the client's scenarios.
+    """
+
+
+#: One try; three of them and the waits stay well inside the CI job's 25 minutes.
+#: On a slow connection, ``docker pull`` the image first: one that is there is not downloaded.
+PULL_TIMEOUT = 300
+
+
+def _pull(image: str, delays: tuple[float, ...] = (10, 30)) -> None:
+    """Download the image; a registry or network fault gets one more try after each delay."""
+    reason = ""
+    for delay in (*delays, None):
+        try:
+            result = _docker("pull", "-q", image, check=False, timeout=PULL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            reason = f"no result after {PULL_TIMEOUT} seconds"
+        else:
+            if result.returncode == 0:
+                return
+            reason = (result.stderr or result.stdout or "").strip() or f"exit status {result.returncode}"
+        if delay is not None:
+            time.sleep(delay)
+    # Docker's message can hold a proxy login or a signed download address.
+    message = f"docker pull {image} failed {len(delays) + 1} times: {reason}"
+    message = re.sub(r"(https?://[^\s?\"']+)\?[^\s\"']+", r"\1?***", message)
+    raise ImagePullError(re.sub(r"//[^/\s?#\"']+@", "//***@", message))
+
+
 class HomeAssistantClient(Client):
     name = "ha"
     observes = True
@@ -164,7 +197,7 @@ class HomeAssistantClient(Client):
             raise RuntimeError(f"the 'ha' client needs a running Docker engine: {exc}") from exc
         if _docker("image", "inspect", self.image, check=False, timeout=60).returncode != 0:
             self.setup_steps.append(f"docker pull {self.image}")
-            _docker("pull", "-q", self.image, timeout=1200)
+            _pull(self.image)
         inspect = json.loads(_docker("image", "inspect", self.image, timeout=60).stdout)[0]
         self.image_digest = (inspect.get("RepoDigests") or [inspect.get("Id")])[0]
         self.port = free_port()
@@ -410,18 +443,31 @@ class HomeAssistantClient(Client):
                        result: ActionResult) -> None:
         t0 = time.perf_counter()
         msg = await self._ws_message("call_service", domain=domain, service=service, service_data=data)
-        error = msg.get("error") or {}
-        result.status = 200 if msg.get("success") else _ERROR_STATUS.get(str(error.get("code")), 500)
+        error = msg.get("error") if isinstance(msg, dict) else {}
+        if not isinstance(error, dict):
+            error = {}
+        error_code = str(error.get("code")) if error.get("code") is not None else None
+        result.status = 200 if (isinstance(msg, dict) and msg.get("success")) else _ERROR_STATUS.get(str(error_code), 500)
         result.ok = result.status == 200
         if error:
             result.error = f"{error.get('code')}: {error.get('message')}"
+            if (
+                isinstance(msg, dict)
+                and msg.get("success") is False
+                and error_code in _ERROR_STATUS
+                and isinstance(error.get("message"), str)
+                and bool(error.get("message").strip())
+            ):
+                result.error_kind = "application"
+        elif not result.ok:
+            result.error = "call_service failed without error details"
         result.requests.append({
             "method": "call_service", "path": f"{domain}.{service}", "body": data, "status": result.status,
-            "response": {"success": msg.get("success"), "error": error or None},
+            "response": {"success": msg.get("success") if isinstance(msg, dict) else None, "error": error or None},
             "via": "home assistant websocket api", "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
         })
         result.steps.append(f"call_service {domain}.{service} {data} -> "
-                            + ("ok" if result.ok else f"{error.get('code')}: {error.get('message')}"))
+                            + ("ok" if result.ok else (result.error or "error")))
 
     async def _service_call(self, action: Action) -> tuple[str, str, dict[str, Any]]:
         """``(domain, service, service_data)`` for an intent."""

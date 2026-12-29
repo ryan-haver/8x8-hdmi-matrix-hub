@@ -13,6 +13,14 @@
  *   location.reload();
  */
 
+/** A copy for the log with passcodes, PINs, passwords, keys and tokens masked: the debug panel keeps it in the page. */
+function maskSecrets(data) {
+    if (data === undefined) return undefined;
+    return JSON.parse(JSON.stringify(data, (key, value) => (
+        typeof value === 'string' && value && /(passcode|password|pin|token|secret)$|^(api_?)?key$/i.test(key) ? '***' : value
+    )));
+}
+
 const Logger = {
     // Check if debug mode is enabled
     get debug() {
@@ -60,6 +68,7 @@ const Logger = {
      * @param {any} body - Request body (optional)
      */
     api(method, path, body) {
+        body = maskSecrets(body);
         const message = body !== undefined 
             ? `[Matrix API] ${method} ${path} ${JSON.stringify(body)}`
             : `[Matrix API] ${method} ${path}`;
@@ -85,6 +94,7 @@ const Logger = {
      * @param {any} data - Response data
      */
     apiResponse(path, data) {
+        data = maskSecrets(data);
         // Truncate large responses for display
         const dataStr = JSON.stringify(data);
         const truncated = dataStr.length > 500 ? dataStr.substring(0, 500) + '...' : dataStr;

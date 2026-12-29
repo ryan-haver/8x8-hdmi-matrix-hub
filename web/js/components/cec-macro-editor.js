@@ -26,14 +26,15 @@ class CecMacroEditor {
         return {
             power: {
                 label: 'Power',
+                targets: ['input', 'output'],
                 commands: [
                     { id: 'POWER_ON', name: 'Power On', icon: '⚡' },
                     { id: 'POWER_OFF', name: 'Power Off', icon: '⭘' },
-                    { id: 'POWER_TOGGLE', name: 'Power Toggle', icon: '⏻' },
                 ]
             },
             playback: {
                 label: 'Playback',
+                targets: ['input'],
                 commands: [
                     { id: 'PLAY', name: 'Play', icon: '▶' },
                     { id: 'PAUSE', name: 'Pause', icon: '⏸' },
@@ -46,6 +47,7 @@ class CecMacroEditor {
             },
             navigation: {
                 label: 'Navigation',
+                targets: ['input'],
                 commands: [
                     { id: 'UP', name: 'Up', icon: '▲' },
                     { id: 'DOWN', name: 'Down', icon: '▼' },
@@ -54,18 +56,32 @@ class CecMacroEditor {
                     { id: 'SELECT', name: 'Select/OK', icon: '⏺' },
                     { id: 'BACK', name: 'Back', icon: '↩' },
                     { id: 'MENU', name: 'Menu', icon: '☰' },
-                    { id: 'HOME', name: 'Home', icon: '🏠' },
                 ]
             },
             volume: {
                 label: 'Volume',
+                targets: ['input', 'output'],
                 commands: [
                     { id: 'VOLUME_UP', name: 'Volume Up', icon: '🔊' },
                     { id: 'VOLUME_DOWN', name: 'Volume Down', icon: '🔉' },
                     { id: 'MUTE', name: 'Mute', icon: '🔇' },
                 ]
+            },
+            display: {
+                label: 'Display',
+                targets: ['output'],
+                commands: [{ id: 'ACTIVE', name: 'Active', icon: '📺' }]
             }
         };
+    }
+
+    // Match the input/output command sets in rest_api/macros.py.
+    static targetTypes(command) {
+        if (!command) return ['input', 'output']; // targets may be picked first
+        const group = Object.values(CecMacroEditor.COMMANDS).find(
+            item => item.commands.some(cmd => cmd.id === command)
+        );
+        return group?.targets || [];
     }
 
     /**
@@ -208,6 +224,8 @@ class CecMacroEditor {
         // Test macro button
         this.modal.querySelector('#test-macro-btn').addEventListener('click', () => this.testMacro());
         
+        this.focus = window.ModalFocus && new window.ModalFocus(this.modal);
+
         // Escape to close
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && this.modal.getAttribute('aria-hidden') === 'false') {
@@ -223,6 +241,7 @@ class CecMacroEditor {
         this.modal.setAttribute('aria-hidden', 'false');
         this.modal.classList.add('visible');
         document.body.style.overflow = 'hidden';
+        this.focus?.enter();
         await this.loadMacros();
         this.showListView();
         if (macroId) await this.editMacro(macroId);
@@ -235,6 +254,7 @@ class CecMacroEditor {
         this.modal.setAttribute('aria-hidden', 'true');
         this.modal.classList.remove('visible');
         document.body.style.overflow = '';
+        this.focus?.leave();
         this.currentMacro = null;
         this.isEditing = false;
     }
@@ -275,7 +295,9 @@ class CecMacroEditor {
         this.modal.querySelector('.macro-edit-view').style.display = '';
         
         this.isEditing = !!macro;
-        this.currentMacro = macro ? { ...macro, steps: [...(macro.steps || [])] } : {
+        this.currentMacro = macro ? { ...macro, steps: (macro.steps || []).map(step => ({
+            ...step, command: (step.command || '').toUpperCase()
+        })) } : {
             icon: '⚡',
             name: '',
             description: '',
@@ -407,7 +429,7 @@ class CecMacroEditor {
                             ${this.renderCommandOptions(step.command)}
                         </select>
                         <select class="step-targets" data-field="targets" multiple>
-                            ${this.renderTargetOptions(step.targets || [])}
+                            ${this.renderTargetOptions(step.command, step.targets || [])}
                         </select>
                     </div>
                     <div class="step-row delay-row">
@@ -431,7 +453,11 @@ class CecMacroEditor {
             const index = parseInt(item.dataset.index);
             
             item.querySelector('.step-command').addEventListener('change', (e) => {
-                this.currentMacro.steps[index].command = e.target.value;
+                const step = this.currentMacro.steps[index];
+                step.command = e.target.value;
+                const targets = item.querySelector('.step-targets');
+                targets.innerHTML = this.renderTargetOptions(step.command, step.targets);
+                step.targets = Array.from(targets.selectedOptions, option => option.value);
             });
             
             item.querySelector('.step-targets').addEventListener('change', (e) => {
@@ -470,28 +496,19 @@ class CecMacroEditor {
     /**
      * Render target dropdown options
      */
-    renderTargetOptions(selectedTargets) {
+    renderTargetOptions(command, selectedTargets) {
         let html = '';
-        
-        // Input targets
-        html += '<optgroup label="Inputs (Sources)">';
-        for (let i = 1; i <= 8; i++) {
-            const value = `input_${i}`;
-            const selected = selectedTargets.includes(value) ? 'selected' : '';
-            const name = state?.getInputName?.(i) || `Input ${i}`;
-            html += `<option value="${value}" ${selected}>${Helpers.escapeHtml(name)}</option>`;
+        for (const type of CecMacroEditor.targetTypes(command)) {
+            const input = type === 'input';
+            html += `<optgroup label="${input ? 'Inputs (Sources)' : 'Outputs (Displays)'}">`;
+            for (let i = 1; i <= 8; i++) {
+                const value = `${type}_${i}`;
+                const selected = selectedTargets.includes(value) ? 'selected' : '';
+                const name = input ? state?.getInputName?.(i) || `Input ${i}` : state?.getOutputName?.(i) || `Output ${i}`;
+                html += `<option value="${value}" ${selected}>${Helpers.escapeHtml(name)}</option>`;
+            }
+            html += '</optgroup>';
         }
-        html += '</optgroup>';
-        
-        // Output targets
-        html += '<optgroup label="Outputs (Displays)">';
-        for (let i = 1; i <= 8; i++) {
-            const value = `output_${i}`;
-            const selected = selectedTargets.includes(value) ? 'selected' : '';
-            const name = state?.getOutputName?.(i) || `Output ${i}`;
-            html += `<option value="${value}" ${selected}>${Helpers.escapeHtml(name)}</option>`;
-        }
-        html += '</optgroup>';
         
         return html;
     }
@@ -562,6 +579,11 @@ class CecMacroEditor {
             }
             if (!step.targets || step.targets.length === 0) {
                 toast.error(`Step ${i + 1}: Please select at least one target`);
+                return;
+            }
+            const types = CecMacroEditor.targetTypes(step.command);
+            if (!step.targets.every(target => /^(input|output)_[1-8]$/.test(target) && types.includes(target.split('_')[0]))) {
+                toast.error(`Step ${i + 1}: Choose targets supported by this command`);
                 return;
             }
         }

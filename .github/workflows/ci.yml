@@ -30,6 +30,132 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  desktop:
+    name: Windows HDMI client (offline)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile and check without accessing a desktop or matrix
+        shell: pwsh
+        run: ./desktop/windows/Build.ps1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            pyproject.toml
+      - name: Require the Windows client to complete a loopback hub session
+        shell: pwsh
+        env:
+          CHECK_WINDOWS_CLIENT: '1'
+          USE_MOCK_MATRIX: '1'
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pytest -p no:tests.route_inventory -q --tb=short --junitxml=client.xml tests/sim/test_sim_computers.py::test_windows_client_contract_with_running_hub tests/sim/test_sim_windows_sender_ui.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content -Raw -LiteralPath client.xml
+          $suite = $report.testsuites.testsuite
+          if ($suite.tests -ne '13' -or $suite.skipped -ne '0') { throw 'Missing Windows loopback contract' }
+
+  portable:
+    name: Desktop core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check the portable contract
+        run: dotnet run -c Release --project desktop/CoreChecks
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Build headless controls for the loopback hub
+        run: |
+          dotnet restore desktop/AppChecks --locked-mode
+          dotnet build --no-restore -c Release desktop/AppChecks
+      - name: Build Windows senders for the shared dashboard test
+        if: runner.os == 'Windows'
+        run: dotnet build -c Release desktop/windows/ClientChecks
+      - name: Exercise the compiled control station against the loopback hub
+        env:
+          CHECK_PORTABLE_CLIENT: '1'
+          CHECK_DESKTOP_UI: '1'
+          CHECK_WINDOWS_CLIENT: '1'
+          USE_MOCK_MATRIX: '1'
+        run: |
+          python -m pip install --require-hashes -r requirements-dev.txt
+          python -m pytest -p no:tests.route_inventory -q --tb=short tests/sim/test_sim_computers.py::test_portable_control_client_with_running_hub tests/sim/test_sim_portable_ui.py
+
+  desktop-packages:
+    name: Desktop test package (${{ matrix.rid }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-latest, rid: win-x64}
+          - {os: windows-11-arm, rid: win-arm64}
+          - {os: macos-latest, rid: osx-arm64}
+          - {os: macos-15-intel, rid: osx-x64}
+          - {os: ubuntu-24.04, rid: linux-x64}
+          - {os: ubuntu-24.04-arm, rid: linux-arm64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check desktop UI and local platform fixtures without physical devices
+        shell: pwsh
+        run: |
+          dotnet restore desktop/AppChecks --locked-mode
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --no-restore -c Release --project desktop/AppChecks
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run -c Release --project desktop/PlatformChecks
+      - name: Compile the Metal bench and test its frame deadline without capturing
+        if: runner.os == 'macOS'
+        run: |
+          xcrun swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macosx15.2" desktop/Platforms/Mac/*.swift -o "$RUNNER_TEMP/WindowBench"
+          "$RUNNER_TEMP/WindowBench" --self-test
+      - name: Check the portal guard and prepare the AppImage tools
+        if: runner.os == 'Linux'
+        run: |
+          python3 -I -B desktop/LinuxBench/window_preview.py --self-test
+          if ! command -v mksquashfs >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends squashfs-tools
+          fi
+      - name: Verify unsigned native packages without installing or publishing them
+        shell: pwsh
+        run: |
+          ./desktop/Packaging/Build.ps1 -Rid '${{ matrix.rid }}' -Version "1.0.0-preview.$env:GITHUB_RUN_NUMBER" -AppImage:$IsLinux
+
   lint:
     name: Lint (ruff)
     runs-on: ubuntu-latest
@@ -88,7 +214,8 @@ jobs:
   test:
     name: Tests (pytest)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The full suite reached 99% at the old 15-minute limit on a hosted runner.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -263,22 +390,39 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      # Lists the commits of a PR to scan.
-      pull-requests: read
+    env:
+      # Not covered by Dependabot: update the version and checksum together.
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # gitleaks-action needs a licence key only for organisation-owned
-      # repositories; this is a personal (User) repository, so none is needed.
-      # The repo-root .gitleaks.toml is picked up automatically.
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITLEAKS_ENABLE_COMMENTS: 'false'
+      - name: Install gitleaks
+        run: |
+          archive="${RUNNER_TEMP}/gitleaks.tar.gz"
+          curl -fsSL --retry 3 -o "${archive}" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "${archive}" -C "${RUNNER_TEMP}" gitleaks
+
+      # gitleaks-action reads only the first 30 commits of a PR, so later ones
+      # went unscanned. This scans every commit the checked-out ref contains,
+      # and what each merge commit adds to its parents (remerge).
+      # Verified false positives are listed in .gitleaksignore.
+      # gitleaks exits 0 when git fails, so an error or an empty scan fails here.
+      - name: Scan every commit
+        run: |
+          set -o pipefail
+          log="${RUNNER_TEMP}/gitleaks.log"
+          "${RUNNER_TEMP}/gitleaks" git --redact --verbose --no-banner --no-color \
+            --config .gitleaks.toml --log-opts="--diff-merges=remerge HEAD" . 2>&1 | tee "${log}"
+          if grep -qE ' (ERR|FTL) ' "${log}" || ! grep -qE ' [1-9][0-9]* commits scanned' "${log}"; then
+            echo "::error::gitleaks did not scan the history"
+            exit 1
+          fi
 
   # The one image (D11), built once and started for real (WP-D2, V3 deployment):
   # tests/deploy runs it with the integrations off and with the Remote 3
@@ -444,14 +588,11 @@ jobs:
           out=$(bash tools/ui/container-setup.sh | tee /dev/stderr)
           echo "E2E_PYTHON=${out##*E2E_PYTHON=}" >> "$GITHUB_ENV"
 
-      # Report-only until the web/ code is cleaned up (Phase 5): both commands
-      # fail only on findings above the checked-in baselines.
-      - name: ESLint (non-blocking)
-        continue-on-error: true
+      # Blocking UI lint checks against the checked-in baselines.
+      - name: ESLint
         run: npm run lint:js
 
-      - name: Stylelint (non-blocking)
-        continue-on-error: true
+      - name: Stylelint
         run: npm run lint:css
 
       - name: Smoke + visual tests
@@ -511,6 +652,10 @@ jobs:
         run: |
           echo "::error::UI smoke/visual tests failed. Review the ui-review and playwright-report artifacts; approve intended changes with npm run visual:update."
           exit 1
+
+      # A hub of its own with three simulated matrices (tools/multi_matrix_stack.py).
+      - name: Multi-matrix screens
+        run: npx playwright test -c tests/e2e/multi-matrix/playwright.config.ts
 
   # Separate job so only this small script gets a write token.
   ui-comment:
@@ -606,8 +751,10 @@ jobs:
           out=$(bash tools/ui/container-setup.sh | tee /dev/stderr)
           echo "VALIDATE_PYTHON=${out##*E2E_PYTHON=}" >> "$GITHUB_ENV"
 
-      - name: Verify locked validation dependencies
-        run: '"$VALIDATE_PYTHON" -m pip check'
+      - name: Install the hub and verify locked validation dependencies
+        run: |
+          "$VALIDATE_PYTHON" -m pip install --no-deps --no-build-isolation -e .
+          "$VALIDATE_PYTHON" -m pip check
 
       - name: Run scenarios (simulator, api + browser + uc)
         run: >-
@@ -695,6 +842,9 @@ jobs:
     # block publishing). `ui` gates too: its baselines are owner-approved and
     # checked on every PR.
     needs:
+      - desktop
+      - portable
+      - desktop-packages
       - lint
       - typecheck
       - test

@@ -26,6 +26,12 @@ MAX_SCAN_INTERVAL = 300
 #: held up by an unreachable hub.
 REQUEST_TIMEOUT = 10
 
+#: How long a press waits for the end of a shared scene, how often it looks, and how often
+#: one start is sent (with the same key) before it gives up.
+SHARED_SCENE_LIMIT = 30
+SHARED_SCENE_INTERVAL = 1
+SHARED_SCENE_ATTEMPTS = 3
+
 LOGGER = logging.getLogger(__package__)
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SELECT, Platform.SWITCH]
